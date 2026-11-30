@@ -340,14 +340,14 @@ function bindResourceOpen(wrap){
  if(wrap.resourceOpenBound)return;wrap.resourceOpenBound=true;let press;
  const cancel=()=>{press=null;wrap.classList.remove('resource-hold')};
  wrap.addEventListener('pointerdown',e=>{
-  cancel();if(blockSelection||!e.isPrimary||e.button!==0)return;
+  cancel();if(!e.isPrimary||e.button!==0)return;
   const pane=current?.panes.find(p=>p.id===wrap.dataset.paneFocus),output=wrap.querySelector('.terminal');if(!output||!pane)return;
   const selection=getSelection(),text=selection?.toString();let resource;
   if(text){
    if(!output.contains(selection.anchorNode)||!output.contains(selection.focusNode)||!selection.rangeCount)return;
    resource=terminalReference(text);if(!resource)return;
    const range=selection.getRangeAt(0);if(![...range.getClientRects()].some(r=>e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom))return;
-  }else{const url=grids.get(pane.active)?.urlAt(output,e.clientX,e.clientY);if(url)resource={url}}
+  }else{const grid=blockSelection?.output===output?blockSelection.grid:grids.get(pane.active),url=grid?.urlAt(output,e.clientX,e.clientY);if(url)resource={url}}
   if(!resource)return;
   press={id:e.pointerId,x:e.clientX,y:e.clientY,at:performance.now(),workspace:current.id,surface:pane.active,resource,text,output};
   wrap.classList.add('resource-hold');e.preventDefault();
@@ -1141,7 +1141,8 @@ function bindBlockGesture(wrap){
  };
  wrap.addEventListener('pointerdown',e=>{
   cancelBlockContact();const output=e.target.closest('.terminal');if(preferences.blockSelection===false||!e.isPrimary||e.button!==0||!output||getSelection()?.toString())return;
-  const dismissed=!!blockSelection;if(dismissed){blockSelection.close();e.preventDefault()}else if(e.defaultPrevented)return;
+  const dismissed=!!blockSelection;if(dismissed)blockSelection.close();
+  if(e.defaultPrevented)return;if(dismissed)e.preventDefault();
   const contact=blockSelectionContact={wrap,id:e.pointerId,start:e,latest:e,workspace:current.id,surface:output.dataset.surfaceId,dismissed};
   contact.timer=setTimeout(()=>activate(contact),500);
  });

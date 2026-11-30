@@ -36,6 +36,16 @@ test('URL lookup rejects unsafe schemes, styled labels, invisible spans and ambi
   const wrapped=painted(frame([{row:0,column:0,text:'https://example.test/'},{row:1,column:0,text:'remaining-path'}],{columns:21}));
   try{assert.equal(wrapped.at(5),null,'No wrap metadata means the first row cannot prove a complete destination');assert.equal(wrapped.at(5,1),null)}finally{wrapped.dom.window.close()}
 });
+test('a URL ending in the last column opens only when the following cells prove its end',()=>{
+  const value='https://example.test/path';
+  const columns=value.length;
+  for (const [next,expected] of [[' next line',value],['',value],['wrapped-path',null]]) {
+    const fixture=painted(frame([{row:0,column:0,text:value},...(next?[{row:1,column:0,text:next}]:[])],{columns}));
+    try{assert.equal(fixture.at(6),expected)}finally{fixture.dom.window.close()}
+  }
+  const query=painted(frame([{row:0,column:0,text:value+'?'},{row:1,column:0,text:'continuation=value'}],{columns:columns+1}));
+  try{assert.equal(query.at(6),null,'Trailing URL punctuation still reaches the edge before trimming')}finally{query.dom.window.close()}
+});
 test('historical links can open without turning scrollback into live mouse cells and stale paints cannot identify links',()=>{
   const fixture=painted(frame([{row:0,column:0,text:'https://current.test'}],{scrollback_rows:1,scrollback_spans:[{row:0,column:0,text:'https://history.test'}]}));
   try{
@@ -111,6 +121,18 @@ test('held URL release opens on the client without entering the competing block-
     assert.equal(w.document.querySelector('.block-select-stage'),null,'A URL hold belongs to resource opening');
     pointer(w,wrap,'pointerup',5);
     assert.deepEqual(w.opened,[['https://example.test/report','_blank','noopener,noreferrer']]);
+    assert.equal(w.actions.length,0);
+  }finally{w.close()}
+});
+test('holding a URL while a previous box is open uses the displayed link and does not start another box',async()=>{
+  const dom=terminal(),w=dom.window,wrap=w.document.querySelector('.terminalwrap');
+  try{
+    pointer(w,wrap,'pointerdown',5,1);await new Promise(r=>w.setTimeout(r,550));pointer(w,wrap,'pointerup',5,1);
+    assert.ok(w.document.querySelector('.block-select-stage'));
+    w.fixture.model.apply(frame([{row:0,column:0,text:'https://replacement.test/'}],{render_revision:2}));
+    pointer(w,wrap,'pointerdown',5);await new Promise(r=>w.setTimeout(r,550));pointer(w,wrap,'pointerup',5);
+    assert.deepEqual(w.opened,[['https://example.test/report','_blank','noopener,noreferrer']]);
+    assert.equal(w.document.querySelector('.block-select-stage'),null);
     assert.equal(w.actions.length,0);
   }finally{w.close()}
 });

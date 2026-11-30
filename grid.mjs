@@ -41,7 +41,8 @@ export class RenderGrid {
   urlAt(element, x, y) {
     const cell = this.cellAt(element, x, y, true);
     if (!cell) return null;
-    const spans = cell.row < 0 ? this.history[this.history.length + cell.row] : this.screen[cell.row];
+    const row = cell.row;
+    const spans = row < 0 ? this.history[this.history.length + row] : this.screen[row];
     let text = '', column = 0, hit = -1;
     const cells = [];
     for (const span of spans) {
@@ -62,9 +63,16 @@ export class RenderGrid {
       if (text[match.index + match[0].length] === '\\') continue;
       let value = match[0].replace(/[.,;:!?]+$/u, '');
       for (const [open, close] of [['(', ')'], ['[', ']'], ['{', '}']]) while (value.endsWith(close) && value.split(close).length > value.split(open).length) value = value.slice(0, -1);
-      const end = match.index + value.length, last = cells.findLast(item => item.index < end);
-      // The grid has no soft-wrap metadata, so an edge-truncated destination is ambiguous.
-      if (hit < match.index || hit >= end || !last || last.end >= this.columns) continue;
+      const end = match.index + value.length;
+      if (hit < match.index || hit >= end) continue;
+      const last = cells.findLast(item => item.index < match.index + match[0].length);
+      if (last.end > this.columns) continue;
+      if (last.end === this.columns) {
+        // With no soft-wrap metadata, the next painted cell must establish a boundary.
+        const next = row < -1 ? this.history[this.history.length + row + 1] : this.screen[row + 1];
+        const first = next?.find(span => span.column === 0);
+        if (!next || first && !/^[\s<>"'`]/u.test(first.text)) continue;
+      }
       let url;
       try { url = new URL(value); } catch (error) { if (error instanceof TypeError) continue; throw error; }
       if (['http:', 'https:'].includes(url.protocol) && url.hostname) return url.href;
