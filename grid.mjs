@@ -1,3 +1,4 @@
+import { columnFormat, unpackGrid } from './grid-wire.mjs';
 import { eastAsianWidth } from './vendor/width/index.js';
 const segments = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 function width(segment) { return /\p{Emoji_Presentation}|\uFE0F/u.test(segment) ? 2 : /^\p{Mark}+$/u.test(segment) ? 0 : eastAsianWidth(segment.codePointAt(0)); }
@@ -7,6 +8,7 @@ export function cursorOffset(text, column) {
   return text.length;
 }
 export class RenderGrid {
+  static wireFormat = columnFormat;
   revision = 0;
   history = [];
   copyRectangle(start, end) {
@@ -79,7 +81,8 @@ export class RenderGrid {
     }
     return null;
   }
-  apply(frame) {
+  apply(wire) {
+    const frame = unpackGrid(wire);
     if (frame.format !== 'cmux.render-grid.v1' || !Array.isArray(frame.row_spans) || frame.rows < 1 || frame.columns < 1) throw new Error('Invalid cmux render grid');
     if (frame.render_epoch === this.epoch && frame.render_revision <= this.revision) return false;
     if (!frame.full && (frame.render_epoch !== this.epoch || frame.delta_base_render_revision !== this.revision)) throw new Error('cmux stream lost continuity; reconnect for a full replay');

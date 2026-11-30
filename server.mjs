@@ -1,4 +1,7 @@
 import { createServer } from 'node:http';
+import { createBrotliCompress, createGzip, constants as zlib } from 'node:zlib';
+import Negotiator from 'negotiator';
+import { columnFormat, serializeGrid } from './grid-wire.mjs';
 import { readFile, open } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
@@ -17,6 +20,7 @@ const assets = new Map([
   ['/desktop.mjs', ['desktop.mjs', 'text/javascript']],
   ['/vendor/screen-relay/index.js', ['node_modules/screen-relay/dist/protocol/index.js', 'text/javascript']],
   ['/grid.mjs', ['grid.mjs', 'text/javascript']],
+  ['/grid-wire.mjs', ['grid-wire.mjs', 'text/javascript']],
   ['/block-selection.mjs', ['block-selection.mjs', 'text/javascript']],
   ['/keyboard.mjs', ['keyboard.mjs', 'text/javascript']],
   ['/vendor/english/model.mjs', ['vendor/english/model.mjs', 'text/javascript']],
@@ -41,16 +45,36 @@ async function body(req) {
   try { return JSON.parse((await bytes(req, 100000)).toString()); }
   catch (error) { if (error instanceof SyntaxError) throw new RequestError(400, 'Invalid JSON'); throw error; }
 }
+const eventEncodings = ['br', 'gzip', 'identity'];
+
+function eventOutput(req, res) {
+  const encoding = new Negotiator(req).encoding(eventEncodings, { preferred: eventEncodings });
+  res.setHeader('Vary', 'Accept-Encoding');
+  if (!encoding) throw new RequestError(406, 'No acceptable terminal stream encoding');
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (encoding === 'identity') return res;
+  res.setHeader('Content-Encoding', encoding);
+  const compressor = encoding === 'br'
+    ? createBrotliCompress({ params: { [zlib.BROTLI_PARAM_QUALITY]: 6 }, flush: zlib.BROTLI_OPERATION_FLUSH })
+    : createGzip({ flush: zlib.Z_SYNC_FLUSH });
+  compressor.on('error', error => { console.error('Terminal stream compression failed:', error.message); res.destroy(error); });
+  res.once('close', () => compressor.destroy());
+  compressor.pipe(res);
+  return compressor;
+}
+
 export function application({ bridge, auth, updates, desktop = new DesktopEngine({ origin: auth.origin }) }) {
   const streams = new Set();
   bridge.on('event', frame => {
     for (const stream of streams) {
       if (frame.topic !== 'workspace.updated' && frame.payload?.surface_id !== stream.surface) continue;
-      if (!auth.session(stream.req)?.authenticated) { stream.res.end(); continue; }
-      stream.res.write(`event: ${frame.topic}\ndata: ${JSON.stringify(frame.payload)}\n\n`);
+      if (stream.output.writableEnded || stream.output.destroyed) continue;
+      if (!auth.session(stream.req)?.authenticated) { stream.output.end(); continue; }
+      stream.output.write(`event: ${frame.topic}\ndata: ${JSON.stringify(frame.payload)}\n\n`);
     }
   });
-  bridge.on('disconnected', () => { for (const stream of streams) stream.res.end(); });
+  bridge.on('disconnected', () => { for (const stream of streams) stream.output.end(); });
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -133,16 +157,22 @@ export function application({ bridge, auth, updates, desktop = new DesktopEngine
           const target = { workspace_id: url.searchParams.get('workspace'), surface_id: url.searchParams.get('surface') };
           await bridge.target(target);
           if (res.destroyed) return;
-          res.writeHead(200, { 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' });
-          const stream = { req, res, surface: target.surface_id }; streams.add(stream);
-          const heartbeat = setInterval(() => { if (!auth.session(req)?.authenticated) res.end(); else if (!res.writableNeedDrain) res.write(': keepalive\n\n'); }, 20000);
+          const compact = url.searchParams.get('grid') === columnFormat;
+          const output = eventOutput(req, res);
+          const stream = { req, output, surface: target.surface_id }; streams.add(stream);
+          const heartbeat = setInterval(() => {
+            if (output.writableEnded || output.destroyed) return;
+            if (!auth.session(req)?.authenticated) output.end();
+            else if (!output.writableNeedDrain) output.write(': keepalive\n\n');
+          }, 20000);
           const stop = bridge.watch(target, async frame => {
-            if (!auth.session(req)?.authenticated) { res.end(); return; }
-            if (!res.write(`event: terminal.render_grid\ndata: ${JSON.stringify(frame)}\n\n`) && !res.destroyed) await new Promise(resolve => {
-              const ready = () => { res.off('drain', ready); res.off('close', ready); resolve(); };
-              res.once('drain', ready); res.once('close', ready);
+            if (output.writableEnded || output.destroyed) return;
+            if (!auth.session(req)?.authenticated) { output.end(); return; }
+            if (!output.write(`event: terminal.render_grid\ndata: ${serializeGrid(frame, compact)}\n\n`) && !output.destroyed) await new Promise(resolve => {
+              const ready = () => { output.off('drain', ready); output.off('close', ready); resolve(); };
+              output.once('drain', ready); output.once('close', ready);
             });
-          }, error => { console.error('cmux terminal mirror failed:', error.message); res.end(); });
+          }, error => { console.error('cmux terminal mirror failed:', error.message); output.end(); });
           res.on('close', () => { stop(); clearInterval(heartbeat); streams.delete(stream); });
           return;
         }

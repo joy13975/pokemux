@@ -1170,7 +1170,7 @@ function subscribeTerminal(force=false){
  if(!current||activeSurface().kind!=='terminal')return;
  const target=activeSurface().id;if(!force&&subscribedTarget===target&&eventStream?.readyState!==EventSource.CLOSED)return;
  eventStream?.close();subscribedTarget=target;
- const stream=eventStream=new EventSource(`/api/events?workspace=${encodeURIComponent(current.id)}&surface=${encodeURIComponent(target)}`),active=()=>eventStream===stream;
+ const stream=eventStream=new EventSource(`/api/events?workspace=${encodeURIComponent(current.id)}&surface=${encodeURIComponent(target)}&grid=${RenderGrid.wireFormat}`),active=()=>eventStream===stream;
  stream.addEventListener('terminal.render_grid',event=>{if(!active())return;try{let grid=grids.get(target);if(!grid){grid=new RenderGrid();grids.set(target,grid)}if(grid.apply(JSON.parse(event.data))){paintTerminal();if($('search').value)renderSidebar()}}catch(error){setConnection(false);stream.close();say(error.message)}});
  stream.addEventListener('workspace.updated',event=>{if(active())try{applyTree(JSON.parse(event.data))}catch(error){setConnection(false);stream.close();say(error.message)}});
  stream.onerror=async()=>{if(!active())return;stream.interrupted=true;setConnection(false);if(!document.hidden)say('Stream interrupted. Reconnecting…');try{const auth=await api('auth');if(active()&&!auth.authenticated){stream.close();location.replace('/setup')}}catch(error){if(active())say(error.message)}};
