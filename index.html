@@ -115,7 +115,7 @@ const maximumTerminalSize=22;
 let manualScale=null,cursorFollowing=false,cursorPress;
 let scratchpadOpen=false,scratchRevision=0,scratchSaveTimer,scratchSending=false;
 let current=null,selectedWindow=null,connected=false,mods=new Map(),toastTimer,keyboardVisible=false,terminalTyping=false;let restingHeight=window.visualViewport.height*window.visualViewport.scale,viewportWidth=document.documentElement.clientWidth;
-const grids=new Map();let eventStream,subscribedTarget,connectionGeneration=0,sendQueue=Promise.resolve(),pendingText;
+const grids=new Map();let eventStream,subscribedTarget,connectionGeneration=0,sendQueue=Promise.resolve(),pendingInput;
 const modifierKeys=['Ctrl','Alt','Shift','Cmd'],navigationKeys=['Home','End','PgUp','PgDn','Ins','←','↓','↑','→'];
 const defaultKeyGroups=[['Esc','Tab',...modifierKeys.filter(k=>k!=='Cmd'),'Del'],['Ctrl-C','Ctrl-A','Ctrl-E','Ctrl-W','Ctrl-U','Ctrl-K'],['Cmd','`']];
 const preferenceKey='cmux-pocket-customizations';const preferences=JSON.parse(localStorage.getItem(preferenceKey)||'{"shortcuts":[],"snippets":[]}');if(Object.hasOwn(preferences,'tabOrder')){delete preferences.tabOrder;persistPreferences()}
@@ -371,7 +371,7 @@ async function openDesktop(){
  blockSelection?.close();
  if(!DesktopView)({DesktopView}=await import('./desktop.mjs'));
  if(desktopActive)return;
- releasePhoneFit();eventStream?.close();eventStream=null;subscribedTarget=null;connectionGeneration++;pendingText=null;stopTerminalScroll();setCursorWings(false);clearKana();mods.clear();
+ releasePhoneFit();eventStream?.close();eventStream=null;subscribedTarget=null;connectionGeneration++;pendingInput=null;stopTerminalScroll();setCursorWings(false);clearKana();mods.clear();
  desktopActive=true;desktopReady=false;terminalTyping=false;closeSidebar();
  $('content').innerHTML=`<header class="workspacehead"><button class="iconbtn" id="desktopBack" aria-label="Back to terminals">←</button><button class="iconbtn" id="desktopSidebar" aria-label="Open sidebar">${icon('host')}</button><span class="desktop-title">Desktop</span><button class="iconbtn desktop-reconnect" id="desktopSettings">Settings</button><button class="iconbtn desktop-reconnect" id="desktopReconnect">Reconnect</button></header><p class="desktop-hint">Drag to move · tap to click · hold and drag to grab · double-tap to right-click · two fingers to scroll or pinch</p><div class="panegrid desktop-stage" id="desktopStage" aria-label="Remote desktop touchpad"><canvas id="desktopCanvas" width="1280" height="720"></canvas><svg id="desktopCursor" class="desktop-cursor" viewBox="0 0 24 28" aria-hidden="true"><path d="M2 1v23l6-6 5 9 4-2-5-9h9Z" fill="white" stroke="#111" stroke-width="1.5"/></svg><p class="desktop-status" id="desktopStatus" role="status"></p><textarea class="desktop-input" id="desktopInput" aria-label="Desktop keyboard input" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false"></textarea></div>`;
  const dock=document.createElement('template');dock.innerHTML=inputDockHTML();setDock(dock.content.firstElementChild);bindKeys($('viewportDock'));bindRailExpansion();
@@ -387,7 +387,7 @@ function closeDesktop(redraw=true){
 function render(keepEditor=false){if(blockSelection&&(desktopActive||!current||activeSurface().id!==blockTarget))blockSelection.close();if(desktopActive){renderSidebar();return}if(phoneFit&&(phoneFit.target.workspace_id!==current?.id||phoneFit.target.surface_id!==activeSurface().id))releasePhoneFit();if(!connected||(kanaTarget&&(kanaTarget.workspace_id!==current?.id||kanaTarget.surface_id!==activeSurface().id)))clearKana();renderSidebar();if(!current){eventStream?.close();eventStream=null;subscribedTarget=null;terminalTyping=false;stopTerminalScroll();setDock(null);syncDock();syncFloating();$('content').innerHTML='<header class="workspacehead"><h1>Pokemux</h1></header><p style="padding:16px">No workspace. Create one from the sidebar.</p>';return}const selected=activeSurface(),panes=[activePane()];const previous=inputSurface(),sameTerminal=previous?.dataset.surfaceId===selected.id&&selected.kind==='terminal';
  const retainedTerminal=sameTerminal||keepEditor&&previous&&!previous.composing&&selected.kind==='terminal';
  const markup=`<div class="pullindicator" id="pullIndicator" hidden><span class="pullmark" aria-hidden="true">↓</span><span id="pullLabel" role="status" aria-live="polite">Pull to refresh</span></div><header class="workspacehead" aria-label="${esc(current.name)}"><button class="iconbtn" id="sidebarToggle" aria-label="Open sidebar"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM9 5v14"/></svg></button><nav class="panetabs" aria-label="Workspace tabs">${orderedTabs().map(({surface:s,pane:part})=>`<button class="surfacetab ${part.id===current.activePane&&s.id===part.active?'active':''}" data-surface="${s.id}" data-pane="${part.id}" aria-pressed="${part.id===current.activePane&&s.id===part.active}" title="${esc(s.name)}">${esc([...s.name].length>24?[...s.name].slice(0,24).join('')+'…':s.name)}${statusIndicator(s.notification?'attention':null)}</button>`).join('')}</nav><button class="iconbtn" id="appActions" aria-label="App menu">···</button></header><div class="panegrid">${panes.map((p,i)=>paneHTML(p,i>0)).join('')}</div>${inputDockHTML(selected.kind==='terminal')}`;
- if(!sameTerminal){phoneFitPaused=null;pendingText=null;inputDiagnostic('terminal-replaced');cancelKeyboardContacts();manualScale=null;cursorFollowing=scratchpadOpen;}
+ if(!sameTerminal){phoneFitPaused=null;pendingInput=null;inputDiagnostic('terminal-replaced');cancelKeyboardContacts();manualScale=null;cursorFollowing=scratchpadOpen;}
  if(retainedTerminal){
   const next=document.createElement('template'),wrap=previous.closest('.terminalwrap');
   next.innerHTML=markup;
@@ -418,6 +418,7 @@ function render(keepEditor=false){if(blockSelection&&(desktopActive||!current||a
  terminalResize.disconnect();const wrap=$('content').querySelector('.panebox.focused .terminalwrap');if(wrap)terminalResize.observe(wrap);if(!retainedTerminal)bindSwipes();syncPanelLayout();scrollHintResize.disconnect();scrollHintResize.observe($('dialogBody'));const rail=$('viewportDock').querySelector('.keygroups');if(rail){rail.onscroll=updateScrollHints;scrollHintResize.observe(rail)}updateScrollHints();paintTerminal();subscribeTerminal();
 }
 function terminalWheelMode(){const grid=grids.get(activeSurface().id);return connected&&grid?.activeScreen==='alternate'&&phoneGridReady(grid)&&grid.modes?.some(m=>!m.ansi&&m.on&&[9,1000,1002,1003,1007].includes(m.code))}
+const maxWheelLines=100;
 let scrollMomentum,scrollGeneration=0;
 function stopTerminalScroll(){scrollGeneration++;if(scrollMomentum)cancelAnimationFrame(scrollMomentum.frame);scrollMomentum=null}
 document.addEventListener('pointerdown',stopTerminalScroll,true);window.addEventListener('blur',stopTerminalScroll);document.addEventListener('visibilitychange',()=>{if(document.hidden)stopTerminalScroll()});
@@ -437,7 +438,7 @@ function bindSwipes(){
  content.onpointercancel=()=>{start=null;reset()};
  if(activeSurface().kind!=='terminal')return;
  const wrap=content.querySelector('.terminalwrap');let pinch,pan,remote;
- const wheel=(lines,x,y)=>{const output=inputSurface(),grid=grids.get(activeSurface().id),box=output.getBoundingClientRect(),cell=box.width/grid.columns,line=box.height/output.children.length;for(let remaining=lines;remaining;){const step=Math.sign(remaining)*Math.min(100,Math.abs(remaining));sendTerminal('scroll',{delta_lines:step,col:Math.max(0,Math.min(grid.columns-1,Math.floor((x-box.left)/cell))),row:Math.max(0,Math.min(grid.rows-1,Math.floor((y-box.top)/line)))});remaining-=step}};
+ const wheel=(lines,x,y)=>{const output=inputSurface(),grid=grids.get(activeSurface().id),box=output.getBoundingClientRect(),cell=box.width/grid.columns,line=box.height/output.children.length;for(let remaining=lines;remaining;){const step=Math.sign(remaining)*Math.min(maxWheelLines,Math.abs(remaining));sendTerminal('scroll',{delta_lines:step,col:Math.max(0,Math.min(grid.columns-1,Math.floor((x-box.left)/cell))),row:Math.max(0,Math.min(grid.rows-1,Math.floor((y-box.top)/line)))});remaining-=step}};
  const localScroll=pixels=>{const before=wrap.scrollTop;wrap.scrollTop=Math.max(0,Math.min(wrap.scrollHeight-wrap.clientHeight,before+pixels));return wrap.scrollTop-before};
  const scrollWheel=(lines,x,y)=>{const unit=terminalPixelsPerLine()*window.visualViewport.scale,pixels=-lines*unit,remaining=pixels-localScroll(pixels);if(remaining)wheel(-remaining/unit,x,y)};
  wrap.onwheel=e=>{if(scratchpadOpen&&e.deltaY&&!e.ctrlKey)cursorFollowing=false;if(!terminalWheelMode()||e.ctrlKey||Math.abs(e.deltaX)>Math.abs(e.deltaY)||!e.deltaY)return;e.preventDefault();cursorFollowing=false;const lines=e.deltaMode===1?-e.deltaY*(preferences.scrollSensitivity??2):-e.deltaY/terminalPixelsPerLine();scrollWheel(lines,e.clientX,e.clientY)};
@@ -503,13 +504,20 @@ function syncModsUI(){updateKeyboardLabels();document.querySelectorAll('[data-ke
 function sendKey(k,hardware=[]){if(!inputReady())return;if(modifierKeys.includes(k)){toggleModifier(k);return}const prefix=k.match(/^(?:(?:Ctrl|Alt|Shift|Cmd)[+-])+/)?.[0]||'',chord=[...new Set([...mods.keys(),...hardware,...prefix.split(/[+-]/).filter(Boolean)])].join('+'),base=k.slice(prefix.length);consumeModifiers();const key=chord?chord+'+'+base:base;if(kanaActive()&&kana.snapshot().raw&&!chord){if(['Space','Enter'].includes(k)){commitKana();return}if(k==='Backspace'){kana.backspace();updateKeyboardLabels();return}if(['Esc','Escape'].includes(k)){clearKana();return}}if(!desktopActive&&key.toLowerCase().replaceAll('+','-')==='ctrl-c'){interruptDialog();return}sendTerminal('key',key)}
 function normalizedKey(key){const names={'←':'Left','→':'Right','↑':'Up','↓':'Down',Esc:'Escape',PgUp:'PageUp',PgDn:'PageDown',Ins:'Insert',Del:'Delete'},prefix=key.match(/^(?:(?:Ctrl|Alt|Shift|Cmd)[+-])+/)?.[0]||'',base=key.slice(prefix.length);return prefix.replaceAll('+','-')+(names[base]||base)}
 function sendTerminal(action,value,target=inputTarget()){if(target.desktop){if(action==='key'){preferences.lastShortcut=normalizedKey(value);persistPreferences()}return desktopView?.send(action,value)}if(!connected)return;if(action==='input'){for(const character of value)keyboardDecoder?.accept(character,{literal:!customInput()||kanaActive()})}else if(action==='key'&&value==='Backspace')keyboardDecoder?.accept('Backspace');else keyboardDecoder?.reset();if(action!=='scroll')stopTerminalScroll();if(action==='input'||action==='key')inputQueued++;if(action!=='input'&&action!=='scroll'&&kanaTarget?.workspace_id===target.workspace_id&&kanaTarget?.surface_id===target.surface_id)commitKana();const selection=getSelection();if(selection?.toString()&&target.workspace_id===current.id&&target.surface_id===activeSurface().id){if(!customInput()&&document.activeElement===inputSurface())caretToEnd(inputSurface());else selection.removeAllRanges()}const generation=connectionGeneration,motion=scrollGeneration,data=action==='key'?{key:normalizedKey(value)}:action==='scroll'||action==='mouse'?value:{text:value};const printable=action==='input'&&!customInput()&&!/[\u0000-\u001f\u007f-\u009f]/u.test(value)&&value.length<=4096;
- if(printable&&pendingText?.generation===generation&&pendingText.workspace===target.workspace_id&&pendingText.surface===target.surface_id&&pendingText.data.text.length+value.length<=4096){
-  pendingText.data.text+=value;pendingText.count++;return;
+ const batchable=printable||action==='scroll'&&Number.isInteger(data.delta_lines);
+ if(batchable&&pendingInput?.action===action&&pendingInput.generation===generation&&pendingInput.workspace===target.workspace_id&&pendingInput.surface===target.surface_id){
+  const queued=pendingInput.data;
+  if(printable&&queued.text.length+value.length<=4096){
+   queued.text+=value;pendingInput.count++;return sendQueue;
+  }
+  if(action==='scroll'&&pendingInput.motion===motion&&queued.row===data.row&&queued.col===data.col&&Math.sign(queued.delta_lines)===Math.sign(data.delta_lines)&&Math.abs(queued.delta_lines+data.delta_lines)<=maxWheelLines){
+   queued.delta_lines+=data.delta_lines;return sendQueue;
+  }
  }
- const input={data,count:1,generation,workspace:target.workspace_id,surface:target.surface_id};
- pendingText=printable?input:null;
+ const input={action,data,count:1,generation,motion,workspace:target.workspace_id,surface:target.surface_id};
+ pendingInput=batchable?input:null;
  const delivery=sendQueue.then(async()=>{
-  if(pendingText===input)pendingText=null;
+  if(pendingInput===input)pendingInput=null;
   if(!connected||generation!==connectionGeneration||action==='scroll'&&motion!==scrollGeneration)return;if(action==='paste')inputDiagnostic('paste-send');await (action==='image'?api('image?'+new URLSearchParams({workspace:target.workspace_id,surface:target.surface_id}),value):api('action',{action,...target,...data}));if(action==='input'||action==='key'){inputDelivered+=input.count;clearTimeout(inputDiagnosticTimer);inputDiagnosticTimer=setTimeout(()=>inputDiagnostic('input-counts'),100)}if(action==='paste')inputDiagnostic('paste-delivered');if(action==='key'){preferences.lastShortcut=data.key;persistPreferences();syncFloating()}return true});
  sendQueue=delivery.catch(error=>{if(action==='image'&&error.status>=400&&error.status<500){say(error.message);return false}if(action==='paste')inputDiagnostic('paste-delivery-failed');setConnection(false);say(error.message);subscribeTerminal(true)});
  return sendQueue;

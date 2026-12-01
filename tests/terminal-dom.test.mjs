@@ -710,6 +710,26 @@ test('TUI release coasts, and a new touch cancels the remaining motion',async()=
  }finally{w.close()}
 });
 
+test('a fast TUI drag catches up in one round trip after a delayed scroll, preserving direction changes',async()=>{
+ const {w,touch}=scrollFixture({scrollInertia:0});
+ try{
+  const fetch=w.fetch;
+  let resume;
+  w.fetch=async(path,options)=>{
+   const response=await fetch(path,options);
+   if(path==='/api/action'&&w.actions.length===1)await new Promise(resolve=>{resume=resolve});
+   return response;
+  };
+  touch('touchstart',300,0);touch('touchmove',288,16);
+  await new Promise(r=>w.setTimeout(r,0));
+  for(let step=2;step<=20;step++)touch('touchmove',300-step*12,step*16);
+  touch('touchmove',72,336);touch('touchend',72,337);
+  assert.deepEqual(w.actions.map(a=>a.delta_lines),[-1]);
+  resume();await new Promise(r=>w.setTimeout(r,0));
+  assert.deepEqual(w.actions.map(a=>a.delta_lines),[-1,-19,1]);
+ }finally{w.close()}
+});
+
 test('cancelled TUI motion cannot dispatch behind an in-flight scroll request',async()=>{
  const {w,d,touch}=scrollFixture();let release;
  try{
