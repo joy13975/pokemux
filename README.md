@@ -77,7 +77,8 @@ are redacted. [Still screenshot](docs/screenshots/mac-desktop-redacted.png).
 <img src="docs/screenshots/mac-desktop-redacted.gif" alt="Pokemux controlling a real macOS desktop with menu bar status icons redacted, Dock and a Chrome Incognito window, showing pointer control, scrolling and pinch zoom" width="900">
 
 - Drag one finger to move the pointer; tap to click.
-- Double-tap to right-click; holding still also right-clicks. Hold and move to drag.
+- Double-tap to double-click. Hold still or tap with two fingers to right-click.
+  Hold and move to drag.
 - Use two fingers to scroll; pinch to zoom into the screen.
 - The pointer stays centered while the zoomed desktop pans beneath it, until
   a desktop edge is reached. Lifting one finger returns to pointer movement.

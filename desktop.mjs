@@ -21,7 +21,6 @@ export class DesktopPointer {
   if (this.contacts.size === 1) { this.dragging = false; this.multi = null; this.holdTimer = setTimeout(() => { if (this.contacts.size===1&&!this.contacts.get(id)?.moved) { this.holding=true;this.paint(); } },holdDelay); }
   if (this.contacts.size === 2) {
    const [a,b] = [...this.contacts.values()];
-   this.lastTap = null;
    this.multi = { origins: new Map([...this.contacts].map(([id,p])=>[id,{x:p.x,y:p.y}])), distance: Math.hypot(a.x-b.x,a.y-b.y), x: (a.x+b.x)/2, y: (a.y+b.y)/2, zoom: this.zoom, scrollY: (a.y+b.y)/2, scrollX: (a.x+b.x)/2, mode: null, moved: false };
    if (this.dragging) { this.send({ type: 'buttonUp', button: 1, x: this.x, y: this.y }); this.dragging = false; }
   }
@@ -29,7 +28,7 @@ export class DesktopPointer {
  move(id, x, y, at) {
   const contact = this.contacts.get(id); if (!contact) return;
   const dx = x-contact.x, dy = y-contact.y; let firstMove = !contact.moved; contact.x = x; contact.y = y;
-  if (Math.hypot(x-contact.startX,y-contact.startY) > 6) { contact.moved = true; this.lastTap = null; }
+  if (Math.hypot(x-contact.startX,y-contact.startY) > 6) contact.moved = true;
   if (this.multi && this.contacts.size === 1) { this.multi = null; contact.moved = true; firstMove = false; }
   if (this.multi) {
    if (this.contacts.size !== 2) return;
@@ -63,13 +62,10 @@ export class DesktopPointer {
   const contact = this.contacts.get(id); if (!contact) return; this.updateMulti(); this.contacts.delete(id);
   if (this.multi) { if (!this.contacts.size) { if (!this.multi.moved) this.click(3); this.multi = null; } return; }
   if (this.dragging) this.send({ type: 'buttonUp', button: 1, x: this.x, y: this.y });
-  else if (!contact.moved) {
-   const held = at-contact.at>=holdDelay, twice = this.lastTap && at-this.lastTap.at<=300 && Math.hypot(x-this.lastTap.x,y-this.lastTap.y)<24;
-   this.click(held || twice ? 3 : 1); this.lastTap = held || twice ? null : {x,y,at};
-  }
+  else if (!contact.moved) this.click(at-contact.at >= holdDelay ? 3 : 1);
   this.holding = this.dragging = false; this.paint();
  }
- cancel() { clearTimeout(this.holdTimer);clearTimeout(this.multiTimer);this.multiTimer=null;this.lastTap=null;this.contacts.clear(); this.multi = null; this.dragging = this.holding = false; this.send({ type: 'releaseAll' }); this.paint(); }
+ cancel() { clearTimeout(this.holdTimer);clearTimeout(this.multiTimer);this.multiTimer=null;this.contacts.clear(); this.multi = null; this.dragging = this.holding = false; this.send({ type: 'releaseAll' }); this.paint(); }
  resetZoom() { this.zoom = this.zoom===1 ? 2 : 1; this.paint(); }
 }
 
