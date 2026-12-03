@@ -28,13 +28,15 @@
 .viewport-dock .dialog.keyboard{height:var(--panel-height,var(--panel-rest-height,260px));overflow:hidden;pointer-events:auto;position:absolute;top:auto;bottom:calc(var(--inputdock-bottom,0px) + var(--rail-height,0px));left:0;margin:0;width:100%;max-width:100%;border-radius:10px 10px 0 0;border:0;border-top:1px solid var(--line);background:var(--chrome);box-shadow:0 -6px 22px #0006;max-height:min(260px,calc(var(--ui-height,100dvh) * .4))}.viewport-dock .dialog.keyboard .dialogbody{touch-action:none;overscroll-behavior:none;scroll-behavior:auto;height:100%;max-height:none;padding:4px}.viewport-dock .dialog.keyboard .sheetnav{touch-action:none;margin-bottom:3px}.inputdock{display:flex;flex-direction:column-reverse;touch-action:none}.inputdock>*{flex:none}.dock-grip{display:grid;place-items:center;width:calc(100% - var(--dock-action-width));height:var(--dock-grip-height);padding:0;border:0;background:transparent;color:var(--muted);touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.dock-grip .icon{width:16px;height:16px}.dock-keyboard{position:absolute;top:calc(-1 * (var(--dock-grip-height) + var(--rail-bottom-pad)));right:var(--rail-inline-padding);width:var(--dock-action-width);height:calc(2 * var(--dock-grip-height));padding:0;display:grid;place-items:center;border:1px solid var(--line);border-radius:8px;background:var(--raised);color:var(--ink);pointer-events:auto;touch-action:manipulation}.dock-keyboard[aria-pressed="true"]{color:var(--blue);background:var(--wash)}.dock-keyboard .icon{width:21px;height:21px}.dock-grip[aria-expanded="true"]{color:var(--blue)}.inputdock.strip-hidden:not(.rail-pulling) .keybar{display:none}.inputdock.rail-pulling{height:var(--rail-pull-height);overflow:hidden}
 @media(max-height:520px){.software-keyboard{--typing-key-height:36px;--typing-gap:2px}.viewport-dock.shortcuts-open .software-keyboard{display:none}}
 .key svg.shift-icon,.typing-key svg.shift-icon{stroke-width:2}.key svg{width:var(--shortcut-icon-size);height:var(--shortcut-icon-size);flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.viewport-dock .dialog.keyboard .dialogheader{touch-action:none}.dialog.keyboard .dialogheader .iconbtn:focus-visible{outline-offset:-3px}.navigationkeys{margin-top:5px;padding-top:5px;border-top:1px solid var(--line)}.panel-pulling .scrollcue{display:none}
-.edge-layer{position:fixed;left:0;top:0;z-index:11;transform-origin:0 0;pointer-events:none}.edge-zone{position:absolute;top:0;bottom:var(--edge-dock-height,0px);width:18px;pointer-events:auto;touch-action:none}.edge-zone[data-edge="left"]{left:0}.edge-zone[data-edge="right"]{right:0}.swipe-guide{position:absolute;display:grid;top:var(--swipe-top);height:var(--swipe-height);width:22px;color:var(--blue);pointer-events:none}
-.swipe-guide[data-side="left"]{left:var(--safe-left,0px)}
-.swipe-guide[data-side="right"]{right:var(--safe-right,0px);transform:scaleX(-1)}
-.swipe-band{position:relative;display:grid;place-items:center;opacity:calc(.36 + .64 * var(--swipe-progress,0))}
-.swipe-band::before{content:"";position:absolute;inset:3px auto 3px 0;width:2px;border-radius:2px;background:linear-gradient(transparent,currentColor 20%,currentColor 80%,transparent)}
-.swipe-band .icon{width:13px;height:13px}
-.swipe-guide[data-armed] .swipe-band{filter:drop-shadow(0 0 4px var(--blue))}
+.edge-layer{position:fixed;left:0;top:0;z-index:11;transform-origin:0 0;pointer-events:none}.edge-zone{position:absolute;top:0;bottom:var(--edge-dock-height,0px);width:18px;pointer-events:auto;touch-action:none}.edge-zone[data-edge="left"]{left:0}.edge-zone[data-edge="right"]{right:0}.swipe-guide{position:absolute;top:var(--swipe-top);height:var(--swipe-height);max-width:70%;display:flex;align-items:center;pointer-events:none}
+.swipe-guide[data-side="left"]{left:0}
+.swipe-guide[data-side="right"]{right:0;justify-content:flex-end}
+.swipe-chip{display:flex;align-items:center;gap:10px;box-sizing:border-box;min-width:0;max-width:100%;height:56px;padding:0 22px 0 calc(14px + var(--safe-left,0px));background:var(--chrome);color:var(--ink);border:1px solid var(--line);border-left:0;border-radius:0 28px 28px 0;box-shadow:0 6px 24px #000a;font-size:15px;font-weight:600;opacity:calc(.55 + .45 * var(--swipe-progress,0));transform:translateX(calc((1 - var(--swipe-progress,0)) * -40px));transition:background-color .1s,border-color .1s,color .1s}
+.swipe-guide[data-side="right"] .swipe-chip{flex-direction:row-reverse;padding:0 calc(14px + var(--safe-right,0px)) 0 22px;border-left:1px solid var(--line);border-right:0;border-radius:28px 0 0 28px;transform:translateX(calc((1 - var(--swipe-progress,0)) * 40px))}
+.swipe-chip .icon{flex:none;width:24px;height:24px}
+.swipe-guide[data-side="right"] .swipe-chip .icon{transform:scaleX(-1)}
+.swipe-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.swipe-guide[data-armed] .swipe-chip{background:var(--action);border-color:var(--blue);color:#fff;box-shadow:0 0 0 2px #80aaff66,0 6px 24px #000a}
 .menu-scrim{position:fixed;inset:0;z-index:9;border:0;background:#0008;opacity:calc(var(--drawer-opacity,0) * var(--drawer-fade,1));touch-action:none}.dialog.app-drawer{position:fixed;z-index:10;top:var(--viewport-top,0px);right:calc(100% - var(--viewport-left,0px) - var(--viewport-width,100%));bottom:auto;left:auto;margin:0;width:var(--drawer-width);max-width:none;height:var(--ui-height,100dvh);max-height:none;border-radius:10px 0 0 10px;transform-origin:top right;transform:scale(var(--ui-compensation,1)) translateX(calc((1 - var(--drawer-progress,1))*100%));z-index:10;touch-action:pan-y}.dialog.app-drawer{opacity:var(--drawer-fade,1)}.dialog.app-drawer::backdrop{background:rgb(0 0 0 / calc(var(--drawer-opacity,1)*.55))}.dialog.app-drawer .dialogbody{max-height:calc(var(--ui-height,100dvh) - 72px)}.edge-dragging .sidebar,.edge-dragging .app-drawer{transition:none!important}.compact-layout .sidebar{touch-action:pan-y}.compact-layout .shell.sidebar-open .sidebar,.compact-layout .shell.sidebar-preview .sidebar{transform:translateX(calc((var(--sidebar-progress,1) - 1)*100%));opacity:var(--sidebar-fade,1)}.compact-layout .shell.sidebar-preview .scrim{display:block}.compact-layout .scrim{opacity:calc(var(--sidebar-opacity,1) * var(--sidebar-fade,1))}.wide-layout .edge-layer{display:none}@media(prefers-reduced-motion:no-preference){.app-drawer{transition:transform .17s ease-out}.scrim{transition:opacity .17s ease-out}.edge-dragging .scrim{transition:none}}
 .scratch-layer{position:fixed;left:0;top:0;z-index:7;transform-origin:0 0;pointer-events:none}
 .scratchpad{--scratch-top:max(4px,env(safe-area-inset-top,0px));--scratch-bottom:max(0px,var(--dock-safe-area),var(--scratch-software-height,0px));--scratch-line-height:calc(var(--scratch-font-size,16px) * var(--terminal-leading));--scratch-available:calc(var(--scratch-space) - var(--scratch-other-dock,0px) - var(--scratch-top) - var(--scratch-bottom) - var(--dock-grip-height));--scratch-compact-height:min(calc(3 * var(--scratch-line-height) + 16px),var(--scratch-available));--scratch-max-height:max(var(--scratch-compact-height),calc(var(--scratch-space) - var(--scratch-other-dock,0px) - var(--scratch-bottom) - var(--dock-grip-height) - max(var(--scratch-top),var(--topbar-height,0px) + 2 * (var(--terminal-block-padding) + var(--scratch-line-height)))));--scratch-editor-height:var(--scratch-compact-height);--scratch-pull-max:var(--scratch-max-height);position:absolute;left:var(--rail-left);right:var(--rail-right);bottom:var(--scratch-bottom);padding-inline:var(--rail-inline-padding);background:var(--chrome)}
@@ -100,7 +102,7 @@
 <div id="scratchLayer" class="scratch-layer" hidden><section id="scratchpad" class="scratchpad" aria-label="Scratchpad"><button type="button" id="scratchGrip" class="dock-grip scratch-grip" aria-label="Scratchpad" aria-controls="scratchEditor" aria-expanded="false" aria-keyshortcuts="ArrowUp ArrowDown" aria-description="Pull up or press Up to open"><svg class="icon" aria-hidden="true"><use href="#i-scratchpad"/></svg></button><button type="button" id="dockKeyboard" class="dock-keyboard" aria-label="Keyboard" aria-pressed="false" title="Show keyboard" disabled><svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg></button><div id="scratchEditor" class="scratch-editor" hidden><textarea id="scratchText" aria-label="Scratchpad text" placeholder="Write here…" inputmode="text" autocorrect="on" autocapitalize="sentences" autocomplete="on" spellcheck="true"></textarea><div class="scratch-actions">
 <div class="scratch-send-anchor"><button type="button" id="scratchSend" class="primary" title="Hold or drag for Scratchpad options" aria-controls="scratchSendChoices" aria-expanded="false" disabled>Send</button><div class="scratch-send-choices" id="scratchSendChoices" role="group" aria-label="Scratchpad options" hidden><button type="button" class="secondarybutton" data-scratch-history="-1">Prev scratch</button><button type="button" class="secondarybutton" data-scratch-history="1">Next scratch</button><button type="button" class="secondarybutton" data-scratch-resize aria-label="Expand scratchpad" aria-expanded="false">Expand</button><button type="button" class="secondarybutton" data-scratch-send="paste">Send without Enter</button><button type="button" class="secondarybutton" data-scratch-send="enter">Send and press Enter</button></div></div></div></div></section></div>
 <div id="languagePopover" class="language-popover" popover="auto" aria-label="Keyboard language"><div class="language-choices" role="group" aria-label="Choose keyboard language"><button type="button" id="languageEnglish" data-language="english">English</button><button type="button" id="languageHiragana" data-language="hiragana">日本語 · ひらがな</button><button type="button" id="languageKatakana" data-language="katakana">日本語 · カタカナ</button><button type="button" id="languageSystem" data-language="system">System keyboard <small>Kanji & dictation</small></button></div></div>
-<div class="edge-layer" id="edgeLayer"><div class="edge-zone" data-edge="left" aria-hidden="true"></div><div class="edge-zone" data-edge="right" aria-hidden="true"></div><div class="swipe-guide" id="swipeGuide" hidden aria-hidden="true"><div class="swipe-band"><svg class="icon" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></div></div></div><button id="menuScrim" class="menu-scrim" aria-label="Close app menu" hidden></button>
+<div class="edge-layer" id="edgeLayer"><div class="edge-zone" data-edge="left" aria-hidden="true"></div><div class="edge-zone" data-edge="right" aria-hidden="true"></div><div class="swipe-guide" id="swipeGuide" hidden aria-hidden="true"><div class="swipe-chip"><svg class="icon" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg><span class="swipe-title"></span></div></div></div><button id="menuScrim" class="menu-scrim" aria-label="Close app menu" hidden></button>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <script type="importmap">{"imports":{"screen-relay/protocol":"/vendor/screen-relay/index.js"}}</script>
 <script type="module">
@@ -233,13 +235,14 @@ function previewEdgeDrawer(contact){setCursorWings(false);const dialog=$('dialog
 function finishEdgeDrawer(contact,cancel){document.body.classList.remove('edge-dragging');const opened=cancel?contact.opened:contact.scroll?contact.fade>=1:contact.progress>=.5;setEdgeFade(contact.side,null);settleEdgeDrawer(contact.side,opened);if(!opened&&contact.priorPanel&&contact.side==='right'){keyboardDialog(contact.priorPanel.section);$('dialogBody').scrollTop=contact.priorPanel.scroll}}
 function edgeDrawerWidth(side){return viewportRect($(side==='left'?'sidebar':'dialog')).width*window.visualViewport.scale}
 function bindEdgeDrawers(){
- const sidebar=$('sidebar'),dialog=$('dialog'),layer=$('edgeLayer'),guide=$('swipeGuide');
+ const sidebar=$('sidebar'),dialog=$('dialog'),layer=$('edgeLayer'),guide=$('swipeGuide'),titleText=guide.querySelector('.swipe-title');
  // Fractions of the screen's short side: arm a tab change, start a drawer pull, finish its fade-in.
  const swipeZone={tab:.13,drawer:.25,opaque:.4,fadeFloor:.1};
  const clearContact=()=>{edgeContact=null;guide.hidden=true};
  const abandon=()=>{if(edgeContact?.preview)finishEdgeDrawer(edgeContact,true);clearContact()};
- const showGuide=(side,progress)=>{
+ const showGuide=(side,progress,title)=>{
   guide.dataset.side=side;guide.toggleAttribute('data-armed',progress===1);
+  if(titleText.textContent!==title)titleText.textContent=title;
   guide.style.setProperty('--swipe-progress',String(progress));
   guide.hidden=false;
  };
@@ -285,18 +288,21 @@ function bindEdgeDrawers(){
    const max=Math.max(0,contact.scroll.scrollWidth-contact.scroll.clientWidth),left=contact.left-dx;
    contact.scroll.scrollLeft=Math.max(0,Math.min(max,left));
    const side=left<0?'left':'right',distance=left<0?-left:Math.max(0,left-max),unit=screenShortSide();
-   if(distance>=swipeZone.drawer*unit){
+   const tabs=orderedTabs(),index=tabs.findIndex(({surface})=>surface.id===activeSurface().id),adjacent=tabs[index+(side==='left'?-1:1)];
+   // With no tab to switch to the drawer pull starts at the first pixel, otherwise after the tab zone.
+   const start=adjacent?swipeZone.drawer*unit:0;
+   if(distance>0&&distance>=start){
     guide.hidden=true;contact.nextTab=null;
     if(contact.side!==side){if(contact.preview)finishEdgeDrawer(contact,true);contact.side=side;contact.preview=false;previewEdgeDrawer(contact)}
     contact.progress=setEdgeProgress(side,distance/edgeDrawerWidth(side));
-    contact.fade=setEdgeFade(side,swipeZone.fadeFloor+(1-swipeZone.fadeFloor)*Math.min(1,(distance-swipeZone.drawer*unit)/((swipeZone.opaque-swipeZone.drawer)*unit)));
+    contact.fade=setEdgeFade(side,swipeZone.fadeFloor+(1-swipeZone.fadeFloor)*Math.min(1,(distance-start)/((swipeZone.opaque-swipeZone.drawer)*unit)));
     return;
    }
    if(contact.preview){finishEdgeDrawer(contact,true);contact.side=null;contact.preview=false;contact.progress=0}
-   const tabs=orderedTabs(),index=tabs.findIndex(({surface})=>surface.id===activeSurface().id),adjacent=tabs[index+(side==='left'?-1:1)];
-   const progress=adjacent?Math.min(1,distance/(swipeZone.tab*unit)):0;
+   if(!adjacent||distance<8){contact.nextTab=null;guide.hidden=true;return}
+   const progress=Math.min(1,distance/(swipeZone.tab*unit));
    contact.nextTab=progress===1?adjacent:null;
-   if(distance>=8)showGuide(side==='left'?'right':'left',progress);else guide.hidden=true;
+   showGuide(side,progress,adjacent.surface.name);
    return;
   }
   if(!contact.preview)previewEdgeDrawer(contact);

@@ -110,7 +110,7 @@ function scroller(w,left=0,max=200){const wrap=w.document.querySelector('.termin
 
 function pan(w,target,type,points,at){if(points.length>1)return touch(w,target,type,points,at);const event=new w.Event(type.replace('touchstart','pointerdown').replace('touchmove','pointermove').replace('touchend','pointerup').replace('touchcancel','pointercancel'),{bubbles:true,cancelable:true});Object.assign(event,{pointerId:9,button:0,isPrimary:true,clientX:points[0][0],clientY:points[0][1]});if(at!==undefined)Object.defineProperty(event,'timeStamp',{value:at});target.dispatchEvent(event);return event}
 test('content pan consumes scroll travel then pulls a drawer continuously from an interior touch',()=>{
- for(const side of ['left','right']){const dom=terminal(true),w=dom.window,d=w.document;try{const wrap=scroller(w,side==='left'?70:130),x=side==='left'?100:300,sign=side==='left'?1:-1;pan(w,wrap,'touchstart',[[x,250]]);const scroll=pan(w,wrap,'touchmove',[[x+sign*50,250]]);assert.equal(wrap.scrollLeft,side==='left'?20:180);assert.equal(scroll.defaultPrevented,true);assert.equal(d.querySelector('#shell').classList.contains('sidebar-preview'),false);assert.equal(d.querySelector('#dialog').open,false);pan(w,wrap,'touchmove',[[x+sign*160,250]]);assert.equal(wrap.scrollLeft,side==='left'?0:200);assert.equal(d.querySelector('#shell').classList.contains('sidebar-preview'),false,'90 px beyond the boundary is still inside the tab zone');assert.equal(d.querySelector('#swipeGuide').hidden,false);pan(w,wrap,'touchmove',[[x+sign*230,250]]);pan(w,wrap,'touchend',[[x+sign*230,250]]);assert.equal(side==='left'?d.querySelector('#shell').classList.contains('sidebar-open'):d.querySelector('#dialog').dataset.modal==='true',true);assert.equal(w.actions.length,0)}finally{w.close()}}
+ for(const side of ['left','right']){const dom=terminal(true),w=dom.window,d=w.document;try{const wrap=scroller(w,side==='left'?70:130),x=side==='left'?100:300,sign=side==='left'?1:-1;pan(w,wrap,'touchstart',[[x,250]]);const scroll=pan(w,wrap,'touchmove',[[x+sign*50,250]]);assert.equal(wrap.scrollLeft,side==='left'?20:180);assert.equal(scroll.defaultPrevented,true);assert.equal(d.querySelector('#shell').classList.contains('sidebar-preview'),false);assert.equal(d.querySelector('#dialog').open,false);pan(w,wrap,'touchmove',[[x+sign*160,250]]);assert.equal(wrap.scrollLeft,side==='left'?0:200);const progress=Number((side==='left'?d.querySelector('#shell'):d.querySelector('#dialog')).style.getPropertyValue(side==='left'?'--sidebar-progress':'--drawer-progress'));assert.equal(progress,.3,'Only the90px beyond the boundary pulls the300px drawer');pan(w,wrap,'touchmove',[[x+sign*230,250]]);pan(w,wrap,'touchend',[[x+sign*230,250]]);assert.equal(side==='left'?d.querySelector('#shell').classList.contains('sidebar-open'):d.querySelector('#dialog').dataset.modal==='true',true);assert.equal(w.actions.length,0)}finally{w.close()}}
 });
 test('boundary pull reverses back into scrolling and cancellation never opens a drawer',()=>{
  for(const side of ['left','right'])for(const end of ['reverse','touchcancel','multitouch']){const dom=terminal(),w=dom.window,d=w.document;try{const wrap=scroller(w,side==='left'?0:200),x=side==='left'?100:300,sign=side==='left'?1:-1;pan(w,wrap,'touchstart',[[x,250]]);pan(w,wrap,'touchmove',[[x+sign*160,250]]);assert.equal(Number((side==='left'?d.querySelector('#shell'):d.querySelector('#dialog')).style.getPropertyValue(side==='left'?'--sidebar-progress':'--drawer-progress')),160/300);if(end==='reverse'){pan(w,wrap,'touchmove',[[x-sign*40,250]]);assert.equal(wrap.scrollLeft,side==='left'?40:160);pan(w,wrap,'touchend',[[x-sign*40,250]])}else if(end==='multitouch'){pan(w,wrap,'touchstart',[[x+sign*160,250],[x,300]]);pan(w,wrap,'touchcancel',[[x+sign*160,250],[x,300]])}else pan(w,wrap,'touchcancel',[[x+sign*160,250]]);assert.equal(d.querySelector('#shell').classList.contains('sidebar-open'),false);assert.equal(d.querySelector('#shell').classList.contains('sidebar-preview'),false);assert.equal(d.querySelector('#dialog').open,false);assert.notEqual(d.querySelector('#content').inert,true);assert.equal(w.actions.length,0)}finally{w.close()}}
@@ -121,7 +121,7 @@ test('terminal vertical movement and selected text keep drawer ownership untouch
 
 
 test('horizontal scroll momentum stops at either content edge without pulling a drawer',async()=>{
- for(const side of ['left','right']){const dom=terminal(),w=dom.window,d=w.document;try{const wrap=scroller(w,side==='left'?40:160),sign=side==='left'?1:-1,frames=new Map();let clock=21,next=0;w.performance.now=()=>clock;w.requestAnimationFrame=fn=>{frames.set(++next,fn);return next};w.cancelAnimationFrame=id=>frames.delete(id);pan(w,wrap,'touchstart',[[200,250]],0);pan(w,wrap,'touchmove',[[200+sign*20,250]],20);pan(w,wrap,'touchend',[[200+sign*20,250]],21);assert.equal(wrap.scrollLeft,side==='left'?20:180);for(let i=0;i<8;i++){clock+=16;const batch=[...frames.values()];frames.clear();for(const frame of batch)frame(clock);await new Promise(r=>w.setTimeout(r,0))}assert.equal(wrap.scrollLeft,side==='left'?0:200);assert.equal(d.querySelector('#shell').classList.contains('sidebar-preview'),false);assert.equal(d.querySelector('#dialog').open,false);pan(w,wrap,'touchstart',[[200,250]],200);pan(w,wrap,'touchmove',[[200+sign*130,250]],220);assert.equal(Number((side==='left'?d.querySelector('#shell'):d.querySelector('#dialog')).style.getPropertyValue(side==='left'?'--sidebar-progress':'--drawer-progress')),130/300,'A fresh intentional overscroll pulls the drawer after momentum stopped');pan(w,wrap,'touchcancel',[[200+sign*130,250]],221);assert.equal(w.actions.length,0)}finally{w.close()}}
+ for(const side of ['left','right']){const dom=terminal(),w=dom.window,d=w.document;try{const wrap=scroller(w,side==='left'?40:160),sign=side==='left'?1:-1,frames=new Map();let clock=21,next=0;w.performance.now=()=>clock;w.requestAnimationFrame=fn=>{frames.set(++next,fn);return next};w.cancelAnimationFrame=id=>frames.delete(id);pan(w,wrap,'touchstart',[[200,250]],0);pan(w,wrap,'touchmove',[[200+sign*20,250]],20);pan(w,wrap,'touchend',[[200+sign*20,250]],21);assert.equal(wrap.scrollLeft,side==='left'?20:180);for(let i=0;i<8;i++){clock+=16;const batch=[...frames.values()];frames.clear();for(const frame of batch)frame(clock);await new Promise(r=>w.setTimeout(r,0))}assert.equal(wrap.scrollLeft,side==='left'?0:200);assert.equal(d.querySelector('#shell').classList.contains('sidebar-preview'),false);assert.equal(d.querySelector('#dialog').open,false);pan(w,wrap,'touchstart',[[200,250]],200);pan(w,wrap,'touchmove',[[200+sign*90,250]],220);assert.equal(Number((side==='left'?d.querySelector('#shell'):d.querySelector('#dialog')).style.getPropertyValue(side==='left'?'--sidebar-progress':'--drawer-progress')),.3,'A fresh intentional overscroll pulls the drawer after momentum stopped');pan(w,wrap,'touchcancel',[[200+sign*90,250]],221);assert.equal(w.actions.length,0)}finally{w.close()}}
 });
 test('native selection established during a long press is not taken over by a drawer pull',()=>{
  const dom=terminal(),w=dom.window,d=w.document;try{const wrap=scroller(w);pan(w,wrap,'touchstart',[[120,250]]);const range=d.createRange();range.selectNodeContents(d.querySelector('.terminal'));w.getSelection().addRange(range);const move=pan(w,wrap,'touchmove',[[300,250]]);pan(w,wrap,'touchend',[[300,250]]);assert.equal(move.defaultPrevented,false);assert.equal(d.querySelector('#shell').classList.contains('sidebar-preview'),false);assert.ok(w.getSelection().toString());assert.equal(w.actions.length,0)}finally{w.close()}
@@ -141,49 +141,71 @@ function zones(run,{tabCount=2,screen}={}){
  const dom=terminal(true,390,tabCount),w=dom.window,d=w.document;
  try{
   if(screen)for(const [key,value] of Object.entries(screen))Object.defineProperty(w.screen,key,{value,configurable:true});
-  const wrap=scroller(w,0,0);wrap.getBoundingClientRect=()=>({top:50,bottom:790});
-  run({w,d,wrap,active:()=>d.querySelector('.surfacetab.active').dataset.surface,guide:d.querySelector('#swipeGuide'),sidebar:()=>d.querySelector('#shell').classList,dialog:d.querySelector('#dialog')});
+  const fresh=()=>{const wrap=scroller(w,0,0);wrap.getBoundingClientRect=()=>({top:50,bottom:790});return wrap};
+  run({w,d,wrap:fresh(),fresh,active:()=>d.querySelector('.surfacetab.active').dataset.surface,guide:d.querySelector('#swipeGuide'),sidebar:()=>d.querySelector('#shell').classList,dialog:d.querySelector('#dialog')});
  }finally{w.close()}
 }
-test('anywhere on the terminal, a short swipe navigates tabs with the indicator on the edge it moves toward',()=>{
- for(const y of [120,700])zones(({w,wrap,active,guide,sidebar})=>{
-  pointer(w,wrap,'pointerdown',200,y);pointer(w,wrap,'pointermove',230,y);
-  assert.equal(guide.hidden,false);assert.equal(guide.dataset.side,'right','A rightward swipe shows the indicator on the right edge');
-  assert.ok(Number(guide.style.getPropertyValue('--swipe-progress'))<1,'30 px does not arm a tab change yet');
-  pointer(w,wrap,'pointermove',140,y);
-  assert.equal(guide.dataset.side,'left');assert.equal(Number(guide.style.getPropertyValue('--swipe-progress')),1,'60 px arms the next tab');
-  assert.equal(sidebar().contains('sidebar-preview'),false);
-  pointer(w,wrap,'pointerup',140,y);
+const sidebarProgress=d=>Number(d.querySelector('#shell').style.getPropertyValue('--sidebar-progress')),guideProgress=guide=>Number(guide.style.getPropertyValue('--swipe-progress')),guideTitle=guide=>guide.querySelector('.swipe-title')?.textContent;
+test('a short swipe shows a chip for the tab it will switch to, on the edge that tab lies toward',()=>{
+ for(const y of [120,700])zones(({w,wrap,fresh,active,guide,sidebar})=>{
+  pointer(w,wrap,'pointerdown',300,y);pointer(w,wrap,'pointermove',270,y);
+  assert.equal(guide.hidden,false);assert.equal(guide.dataset.side,'right','Swiping left brings in the tab on the right');
+  assert.equal(guideTitle(guide),'Next terminal','The chip names the tab that will replace this one');
+  assert.ok(guideProgress(guide)<1&&!guide.hasAttribute('data-armed'),'30 px does not arm a tab change yet');
+  pointer(w,wrap,'pointermove',230,y);
+  assert.equal(guide.hasAttribute('data-armed'),true,'70 px arms the next tab');assert.equal(sidebar().contains('sidebar-preview'),false);
+  pointer(w,wrap,'pointerup',230,y);
   assert.equal(active(),'owned-next');assert.equal(guide.hidden,true);assert.equal(w.actions.length,0);
+  const back=fresh();pointer(w,back,'pointerdown',100,y);pointer(w,back,'pointermove',170,y);
+  assert.equal(guide.dataset.side,'left','Swiping right brings in the tab on the left');assert.equal(guideTitle(guide),'Owned terminal');
+  pointer(w,back,'pointerup',170,y);assert.equal(active(),'owned-surface');
  });
 });
 test('past a quarter of the short screen side the drawer follows the finger and fades in until it commits',()=>{
- zones(({w,d,wrap,active,guide,sidebar})=>{
-  pointer(w,wrap,'pointerdown',100,400);pointer(w,wrap,'pointermove',220,400);
-  assert.equal(sidebar().contains('sidebar-preview'),true);assert.equal(guide.hidden,true);
-  assert.equal(Number(d.querySelector('#shell').style.getPropertyValue('--sidebar-progress')),120/300,'The sidebar edge sits at the finger');
-  const partial=Number(fades(d).sidebar);assert.ok(partial>.1&&partial<1,`120 px is part-way through the fade (${partial})`);
-  pointer(w,wrap,'pointerup',220,400);
-  assert.equal(sidebar().contains('sidebar-open'),false,'Releasing before the drawer is opaque cancels it');assert.equal(active(),'owned-surface');
-  pointer(w,wrap,'pointerdown',100,400);pointer(w,wrap,'pointermove',270,400);
-  assert.equal(Number(fades(d).sidebar),1);
-  pointer(w,wrap,'pointerup',270,400);
-  assert.equal(sidebar().contains('sidebar-open'),true);assert.equal(fades(d).sidebar,'','An open drawer keeps no swipe fade');assert.equal(active(),'owned-surface');
+ zones(({w,d,wrap,active,guide,dialog})=>{
+  pointer(w,wrap,'pointerdown',380,400);pointer(w,wrap,'pointermove',260,400);
+  assert.equal(dialog.open,true);assert.equal(guide.hidden,true);
+  assert.equal(Number(dialog.style.getPropertyValue('--drawer-progress')),120/300,'The drawer edge sits at the finger');
+  const partial=Number(fades(d).drawer);assert.ok(Math.abs(partial-(.1+.9*(120-97.5)/58.5))<.01,`120 px is part-way through the fade (${partial})`);
+  pointer(w,wrap,'pointerup',260,400);
+  assert.equal(dialog.open,false,'Releasing before the drawer is opaque cancels it');assert.equal(active(),'owned-surface');
+  pointer(w,wrap,'pointerdown',380,400);pointer(w,wrap,'pointermove',170,400);
+  assert.equal(Number(fades(d).drawer),1);
+  pointer(w,wrap,'pointerup',170,400);
+  assert.equal(dialog.dataset.modal,'true');assert.equal(fades(d).drawer,'','An open drawer keeps no swipe fade');assert.equal(active(),'owned-surface');
  });
- zones(({w,d,wrap,dialog})=>{
-  pointer(w,wrap,'pointerdown',300,400);pointer(w,wrap,'pointermove',130,400);
-  assert.equal(Number(fades(d).drawer),1);pointer(w,wrap,'pointerup',130,400);
-  assert.equal(dialog.dataset.modal,'true','A leftward pull opens the app drawer');assert.equal(fades(d).drawer,'');
- },{tabCount:1});
+});
+test('with no tab in the swipe direction the drawer comes out at once and fades in over the same distance',()=>{
+ for(const tabCount of [1,2])zones(({w,d,wrap,fresh,active,guide,sidebar,dialog})=>{
+  // With two tabs the first tab has nothing to its left and, once selected, the second has nothing to its right.
+  pointer(w,wrap,'pointerdown',100,400);pointer(w,wrap,'pointermove',120,400);
+  assert.equal(sidebar().contains('sidebar-preview'),true,'20 px is already a drawer pull');assert.equal(guide.hidden,true);
+  assert.equal(sidebarProgress(d),20/300);
+  assert.ok(Math.abs(Number(fades(d).sidebar)-(.1+.9*20/58.5))<.01,'The fade starts with the pull');
+  pointer(w,wrap,'pointermove',130,400);
+  pointer(w,wrap,'pointerup',130,400);
+  assert.equal(sidebar().contains('sidebar-open'),false,'Releasing before the drawer is opaque cancels it');
+  pointer(w,wrap,'pointerdown',100,400);pointer(w,wrap,'pointermove',170,400);
+  assert.equal(Number(fades(d).sidebar),1,'A tenth and a half of the short side makes it opaque');
+  pointer(w,wrap,'pointerup',170,400);
+  assert.equal(sidebar().contains('sidebar-open'),true);assert.equal(active(),'owned-surface');
+  d.querySelector('#scrim').click();
+  const right=fresh();
+  if(tabCount===2){pointer(w,right,'pointerdown',300,400);pointer(w,right,'pointermove',230,400);pointer(w,right,'pointerup',230,400);assert.equal(active(),'owned-next')}
+  const edge=fresh();
+  pointer(w,edge,'pointerdown',300,400);pointer(w,edge,'pointermove',280,400);
+  assert.equal(dialog.open,true,'No tab to the right, so the app drawer comes out at once');
+  pointer(w,edge,'pointercancel',280,400);
+ },{tabCount});
 });
 test('reversing below the drawer zone withdraws the drawer and re-arms the tab change',()=>{
- zones(({w,wrap,active,guide,sidebar})=>{
-  pointer(w,wrap,'pointerdown',200,400);pointer(w,wrap,'pointermove',370,400);
-  assert.equal(sidebar().contains('sidebar-preview'),true);
-  pointer(w,wrap,'pointermove',140,400);
-  assert.equal(sidebar().contains('sidebar-preview'),false);assert.equal(guide.hidden,false);assert.equal(guide.dataset.side,'left');
-  pointer(w,wrap,'pointerup',140,400);
-  assert.equal(active(),'owned-next');assert.equal(sidebar().contains('sidebar-open'),false);
+ zones(({w,wrap,active,guide,dialog})=>{
+  pointer(w,wrap,'pointerdown',300,400);pointer(w,wrap,'pointermove',130,400);
+  assert.equal(dialog.open,true);
+  pointer(w,wrap,'pointermove',230,400);
+  assert.equal(dialog.open,false);assert.equal(guide.hidden,false);assert.equal(guide.dataset.side,'right');
+  pointer(w,wrap,'pointerup',230,400);
+  assert.equal(active(),'owned-next');assert.equal(dialog.open,false);
  });
 });
 test('the zones scale with the short screen side, so landscape uses the same distances',()=>{
