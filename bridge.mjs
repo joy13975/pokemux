@@ -108,10 +108,10 @@ export class CmuxBridge extends EventEmitter {
     socket.on('close', () => { clearTimeout(timer); this.emit('disconnected'); });
   }
   watch(target, onFrame, onError) {
-    let stopped = false, timer, lastFrame, pending = false, running = false, lastChange = Date.now(), incompleteSince = null, delay;
+    let stopped = false, timer, lastFrame, pending = false, running = false, lastChange = Date.now(), lastInput = -Infinity, incompleteSince = null, delay;
     const wake = changed => {
       if (changed.workspace_id !== target.workspace_id || changed.surface_id !== target.surface_id) return;
-      lastChange = Date.now();
+      lastChange = lastInput = Date.now();
       clearTimeout(timer);
       if (running) pending = true;
       else poll();
@@ -139,7 +139,8 @@ export class CmuxBridge extends EventEmitter {
       } catch (error) { if (!stopped) { stop(); onError(error); } }
       finally {
         running = false;
-        if (!stopped) timer = setTimeout(poll, pending ? 0 : delay ?? (Date.now() - lastChange < 1500 ? 1000 / 15 : 200));
+        // A TUI redraws a few milliseconds after the input that the wake capture raced, so poll at display rate briefly.
+        if (!stopped) timer = setTimeout(poll, pending ? 0 : delay ?? (Date.now() - lastInput < 500 ? 1000 / 60 : Date.now() - lastChange < 1500 ? 1000 / 15 : 200));
       }
     };
     this.on('input', wake);

@@ -232,3 +232,25 @@ test('literal shortcut characters use terminal text input instead of the native 
  received.length=0;for(const key of ['Ctrl-C','Shift-Left','Alt-Right','Enter','Tab','Escape','Backspace'])await bridge.action({action:'key',key,workspace_id,surface_id});
  assert.deepEqual(received.map(r=>[r.method,r.params.key]),['Ctrl-C','Shift-Left','Alt-Right','Enter','Tab','Escape','Backspace'].map(key=>['surface.send_key',key]));
 });
+
+test('after scroll input a redraw the first capture missed reaches the phone within one 60 Hz frame',async({mock})=>{
+ mock.timers.enable({apis:['setTimeout','Date']});
+ const target={workspace_id:randomUUID(),surface_id:randomUUID()},bridge=new CmuxBridge(),frames=[];let screen='top',captures=0;
+ bridge.target=async()=>({});
+ bridge.rpc=async method=>{
+  if(method==='surface.health')return {workspace_id:target.workspace_id,surfaces:[{id:target.surface_id,type:'terminal'}]};
+  if(method==='terminal.scroll')return {ok:true};
+  captures++;return {...target,render_grid:{full:true,render_epoch:'scroll',render_revision:captures,row_spans:[{row:0,column:0,text:screen}]}};
+ };
+ const settle=async()=>{for(let n=0;n<5;n++)await new Promise(setImmediate)};
+ const stop=bridge.watch(target,frame=>frames.push(frame.row_spans[0].text),error=>{throw error});
+ try{
+  await settle();assert.deepEqual(frames,['top']);
+  await bridge.action({action:'scroll',...target,delta_lines:-1,col:0,row:0});await settle();
+  assert.deepEqual(frames,['top'],'The wake capture ran before the TUI redrew');
+  screen='scrolled';mock.timers.tick(17);await settle();
+  assert.deepEqual(frames,['top','scrolled']);
+  const idle=captures;mock.timers.tick(2000);await settle();mock.timers.tick(150);await settle();
+  assert.ok(captures-idle<=12,`Fast capture stops once input goes quiet (${captures-idle} captures)`);
+ }finally{stop();bridge.close();mock.timers.reset()}
+});
