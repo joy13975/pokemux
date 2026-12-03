@@ -683,6 +683,18 @@ test('keyboard-clipped TUI rows scroll locally before touch motion reaches the h
  }finally{w.close()}
 });
 
+test('TUI drag scrolls the same rows per physical finger distance at any page scale',async()=>{
+ for(const scale of [1,2,.5]){
+  const {w,touch}=scrollFixture({scrollInertia:0});
+  try{
+   w.visualViewport.scale=scale;
+   touch('touchstart',300,0);for(let n=1;n<=4;n++)touch('touchmove',300-12*n/scale,16*n);touch('touchend',300-48/scale,70);
+   await new Promise(r=>w.setTimeout(r,50));
+   assert.equal(-w.actions.reduce((sum,a)=>sum+a.delta_lines,0),4,`48 px of finger travel at page scale ${scale}`);
+  }finally{w.close()}
+ }
+});
+
 test('wheel scrolling exposes keyboard-clipped TUI rows before forwarding the remaining distance',async()=>{
  const {w,wrap}=scrollFixture({scrollInertia:0});let top=350;Object.defineProperties(wrap,{clientHeight:{value:255},scrollHeight:{value:656},scrollTop:{get:()=>top,set:value=>top=Math.max(0,Math.min(401,value))}});
  try{

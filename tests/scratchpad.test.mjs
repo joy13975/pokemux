@@ -126,11 +126,13 @@ test('pulling the compact Scratchpad past the threshold maximizes it until pulle
   grip.onpointerdown(event(820));grip.onpointerup(event(765));
   assert.equal(pad.classList.contains('expanded'),true);
   assert.equal(d.querySelector('[data-scratch-resize]').getAttribute('aria-label'),'Shrink scratchpad');
-  for(const [height,scale,top]of [[926,1,0],[440,1,0],[220,2,42]]){
+  for(const [height,scale,top]of [[926,1,0],[440,1,0],[1760,.5,10],[220,2,42]]){
    Object.assign(w.visualViewport,{height,scale,offsetTop:top});w.fixture.syncDock();
    const layer=d.querySelector('#scratchLayer');
    assert.equal(parseFloat(layer.style.getPropertyValue('--scratch-space')),height*scale);
-   assert.equal(parseFloat(layer.style.top)*Number(layer.style.zoom),top,'Scratchpad stays anchored to the visible viewport');
+   const zoom=Number(layer.style.zoom||1);
+   assert.ok(zoom>=1,'Zoom below 1 lets iOS text autosizing enlarge Scratchpad text');
+   assert.equal(parseFloat(layer.style.top)*zoom,top,'Scratchpad stays anchored to the visible viewport');
    assert.equal(d.querySelector('#softwareKeyboard').hidden,true);
   }
   grip.onpointerdown(event(60));grip.onpointerup(event(90));

@@ -161,8 +161,6 @@ test('horizontal content swipes choose their action from the visible terminal ha
   pointer(w,wrap,'pointerdown',90,230);pointer(w,wrap,'pointerup',230,230);
   assert.equal(active(),'owned-surface','Rightward swipe returns to the previous tab');
   wrap=viewport();
-  pointer(w,wrap,'pointerdown',90,230);pointer(w,wrap,'pointerup',230,230);
-  assert.equal(active(),'owned-surface','No wrapping at the first tab');
   pointer(w,wrap,'pointerdown',90,355);pointer(w,wrap,'pointermove',270,310);
   assert.equal(cue.dataset.side,'left');
   assert.equal(cue.dataset.action,'drawer');
@@ -173,6 +171,40 @@ test('horizontal content swipes choose their action from the visible terminal ha
   assert.equal(active(),'owned-surface');
   assert.equal(w.actions.length,0);
  }finally{w.close()}
+});
+
+test('an upper swipe past the first or last tab pulls out that side drawer instead of wrapping',()=>{
+ const upper=(lastTab,run)=>{
+  const dom=terminal(true,390,2),w=dom.window,d=w.document;
+  try{
+   Object.assign(w.visualViewport,{height:420,offsetTop:80});
+   const wrap=()=>{const wrap=scroller(w,0,0);wrap.getBoundingClientRect=()=>({top:110,bottom:450});return wrap};
+   if(lastTab){const el=wrap();pointer(w,el,'pointerdown',300,230);pointer(w,el,'pointerup',150,230)}
+   run({w,d,wrap:wrap(),active:()=>d.querySelector('.surfacetab.active').dataset.surface,cue:d.querySelector('#swipeGuide')});
+  }finally{w.close()}
+ };
+ upper(false,({w,d,wrap,active,cue})=>{
+  pointer(w,wrap,'pointerdown',90,230);pointer(w,wrap,'pointermove',270,230);
+  assert.equal(cue.dataset.side,'left');
+  assert.equal(cue.dataset.action,'drawer','The guide shows the drawer cue rather than a tab change');
+  assert.equal(d.querySelector('#shell').classList.contains('sidebar-preview'),true,'No tab precedes the first, so the left sidebar follows the finger');
+  pointer(w,wrap,'pointerup',270,230);
+  assert.equal(d.querySelector('#shell').classList.contains('sidebar-open'),true);
+  assert.equal(active(),'owned-surface');assert.equal(w.actions.length,0);
+ });
+ upper(true,({w,d,wrap,active})=>{
+  assert.equal(active(),'owned-next');
+  pointer(w,wrap,'pointerdown',300,230);pointer(w,wrap,'pointermove',120,230);pointer(w,wrap,'pointerup',120,230);
+  assert.equal(d.querySelector('#dialog').open,true,'No tab follows the last, so the right drawer opens');
+  assert.equal(active(),'owned-next');
+ });
+ upper(false,({w,d,wrap,active,cue})=>{
+  pointer(w,wrap,'pointerdown',200,230);pointer(w,wrap,'pointermove',300,230);pointer(w,wrap,'pointermove',40,230);
+  assert.equal(d.querySelector('#shell').classList.contains('sidebar-preview'),false,'Reversing toward an existing tab withdraws the sidebar');
+  assert.equal(cue.dataset.action,'tabs');
+  pointer(w,wrap,'pointerup',40,230);
+  assert.equal(active(),'owned-next');assert.equal(d.querySelector('#shell').classList.contains('sidebar-open'),false);
+ });
 });
 
 test('a reversed or interrupted upper swipe clears the guide and leaves the active tab in place',()=>{

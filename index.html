@@ -234,8 +234,8 @@ function bindEdgeDrawers(){
  const sidebar=$('sidebar'),dialog=$('dialog'),layer=$('edgeLayer'),guide=$('swipeGuide'),tabCommit=56;
  const clearContact=()=>{edgeContact=null;guide.hidden=true};
  const abandon=()=>{if(edgeContact?.preview)finishEdgeDrawer(edgeContact,true);clearContact()};
- const showGuide=(contact,side,progress)=>{
-  guide.dataset.side=side;guide.dataset.action=contact.action;
+ const showGuide=(contact,side,progress,action=contact.action)=>{
+  guide.dataset.side=side;guide.dataset.action=action;
   guide.style.setProperty('--swipe-progress',String(progress));
   guide.hidden=false;
  };
@@ -279,7 +279,16 @@ function bindEdgeDrawers(){
    const direction=dx>0?'left':'right';
    if(contact.action==='tabs'){
     const tabs=orderedTabs(),index=tabs.findIndex(({surface})=>surface.id===activeSurface().id);
-    const adjacent=tabs[index+(dx>0?-1:1)],progress=adjacent?Math.min(1,Math.abs(dx)/tabCommit):0;
+    const adjacent=tabs[index+(dx>0?-1:1)];
+    if(!adjacent){
+     // Past the first or last tab the swipe pulls out that side's drawer.
+     if(contact.side!==direction){if(contact.preview)finishEdgeDrawer(contact,true);contact.side=direction;contact.preview=false;previewEdgeDrawer(contact)}
+     contact.nextTab=null;contact.progress=setEdgeProgress(direction,Math.abs(dx)/edgeDrawerWidth(direction));
+     showGuide(contact,direction,Math.min(1,2*contact.progress),'drawer');
+     return;
+    }
+    if(contact.preview){finishEdgeDrawer(contact,true);contact.side=null;contact.preview=false;contact.progress=0}
+    const progress=Math.min(1,Math.abs(dx)/tabCommit);
     contact.nextTab=progress===1?adjacent:null;
     if(Math.abs(dx)>=8)showGuide(contact,direction,progress);else guide.hidden=true;
     return;
@@ -447,7 +456,7 @@ function bindSwipes(){
  const terminalTouches=e=>[...e.touches].filter(t=>wrap.contains(t.target));
  const distance=touches=>Math.hypot(touches[1].clientX-touches[0].clientX,touches[1].clientY-touches[0].clientY);
  wrap.addEventListener('touchstart',e=>{stopTerminalScroll();const touches=terminalTouches(e);remote=null;if(touches.length===1&&e.touches.length===1&&terminalWheelMode()&&!getSelection()?.toString()){const t=touches[0];remote={id:t.identifier,x:t.clientX,y:t.clientY,lastY:t.clientY,sampleY:t.clientY,sampleAt:e.timeStamp,velocity:0,mode:null};cursorFollowing=false;}if(touches.length===1&&e.touches.length>1){e.preventDefault();cursorFollowing=false;const t=touches[0];pan={id:t.identifier,x:t.clientX,y:t.clientY,left:wrap.scrollLeft,top:wrap.scrollTop};pinch=null;return}if(touches.length!==2||!inputSurface())return;pan=null;cursorFollowing=false;e.preventDefault();start=null;reset();const output=inputSurface(),width=parseFloat(getComputedStyle(output).width),scale=parseFloat(output.parentElement.style.width)/width,box=viewportRect(wrap),x=((touches[0].clientX+touches[1].clientX)/2-box.left)*window.visualViewport.scale,y=((touches[0].clientY+touches[1].clientY)/2-box.top)*window.visualViewport.scale;pinch={distance:distance(touches),scale,min:Math.min(scale,overviewScale(output)),x:(wrap.scrollLeft+x)/scale,y:(wrap.scrollTop+y)/scale};content.dataset.swiped='true'},{passive:false});
- wrap.addEventListener('touchmove',e=>{if(blockSelection){e.preventDefault();return}if(scratchpadOpen)cursorFollowing=false;const touches=terminalTouches(e);if(remote&&e.touches.length>1){if(touches.length===1)pan={id:remote.id,x:remote.x,y:remote.y,left:wrap.scrollLeft,top:wrap.scrollTop};remote=null}if(remote&&touches.length===1){const t=touches[0],dx=t.clientX-remote.x,dy=t.clientY-remote.y;if(!remote.mode&&Math.hypot(dx,dy)>8)remote.mode=Math.abs(dy)>Math.abs(dx)?'wheel':'pan';if(remote.mode==='wheel'){e.preventDefault();content.dataset.swiped='true';const elapsed=e.timeStamp-remote.sampleAt;if(elapsed>0)remote.velocity=(t.clientY-remote.sampleY)/elapsed;remote.sampleY=t.clientY;remote.sampleAt=e.timeStamp;const scale=window.visualViewport.scale;remote.lastY-=localScroll((remote.lastY-t.clientY)*scale)/scale;const pixelsPerLine=terminalPixelsPerLine(),lines=Math.trunc((t.clientY-remote.lastY)/pixelsPerLine);if(lines&&terminalWheelMode()){remote.lastY+=lines*pixelsPerLine;wheel(lines,remote.x,remote.y)}return}}if(pan){const t=touches.find(t=>t.identifier===pan.id);if(!t)return;e.preventDefault();wrap.scrollLeft=pan.left+(pan.x-t.clientX)*window.visualViewport.scale;wrap.scrollTop=pan.top+(pan.y-t.clientY)*window.visualViewport.scale;content.dataset.swiped='true';return}if(!pinch||touches.length!==2)return;e.preventDefault();manualScale=Math.max(pinch.min,Math.min(maximumTerminalSize/16,pinch.scale*distance(touches)/pinch.distance));fitTerminal();const box=viewportRect(wrap);wrap.scrollLeft=pinch.x*manualScale-((touches[0].clientX+touches[1].clientX)/2-box.left)*window.visualViewport.scale;wrap.scrollTop=pinch.y*manualScale-((touches[0].clientY+touches[1].clientY)/2-box.top)*window.visualViewport.scale},{passive:false});
+ wrap.addEventListener('touchmove',e=>{if(blockSelection){e.preventDefault();return}if(scratchpadOpen)cursorFollowing=false;const touches=terminalTouches(e);if(remote&&e.touches.length>1){if(touches.length===1)pan={id:remote.id,x:remote.x,y:remote.y,left:wrap.scrollLeft,top:wrap.scrollTop};remote=null}if(remote&&touches.length===1){const t=touches[0],dx=t.clientX-remote.x,dy=t.clientY-remote.y;if(!remote.mode&&Math.hypot(dx,dy)>8)remote.mode=Math.abs(dy)>Math.abs(dx)?'wheel':'pan';if(remote.mode==='wheel'){e.preventDefault();content.dataset.swiped='true';const elapsed=e.timeStamp-remote.sampleAt,scale=window.visualViewport.scale;if(elapsed>0)remote.velocity=(t.clientY-remote.sampleY)*scale/elapsed;remote.sampleY=t.clientY;remote.sampleAt=e.timeStamp;remote.lastY-=localScroll((remote.lastY-t.clientY)*scale)/scale;const pixelsPerLine=terminalPixelsPerLine()/scale,lines=Math.trunc((t.clientY-remote.lastY)/pixelsPerLine);if(lines&&terminalWheelMode()){remote.lastY+=lines*pixelsPerLine;wheel(lines,remote.x,remote.y)}return}}if(pan){const t=touches.find(t=>t.identifier===pan.id);if(!t)return;e.preventDefault();wrap.scrollLeft=pan.left+(pan.x-t.clientX)*window.visualViewport.scale;wrap.scrollTop=pan.top+(pan.y-t.clientY)*window.visualViewport.scale;content.dataset.swiped='true';return}if(!pinch||touches.length!==2)return;e.preventDefault();manualScale=Math.max(pinch.min,Math.min(maximumTerminalSize/16,pinch.scale*distance(touches)/pinch.distance));fitTerminal();const box=viewportRect(wrap);wrap.scrollLeft=pinch.x*manualScale-((touches[0].clientX+touches[1].clientX)/2-box.left)*window.visualViewport.scale;wrap.scrollTop=pinch.y*manualScale-((touches[0].clientY+touches[1].clientY)/2-box.top)*window.visualViewport.scale},{passive:false});
  const endTouches=e=>{if(remote)coast(remote,e);remote=null;const touches=terminalTouches(e);if(pan&&!touches.some(t=>t.identifier===pan.id))pan=null;if(pinch&&touches.length<2)pinch=null};for(const type of ['touchend','touchcancel'])wrap.addEventListener(type,endTouches);
  let lastGesture,lastMoveAt;
  for(const type of ['touchstart','touchmove','touchend','touchcancel'])wrap.addEventListener(type,e=>{
@@ -961,17 +970,20 @@ function viewportRect(element,rect=element.getBoundingClientRect()){
 function syncViewportLayer(layer){
  const viewport=window.visualViewport,scale=viewport.scale,width=viewport.width*scale,height=viewport.height*scale;
  const anchored=document.documentElement.classList.contains('document-viewport')&&layer.id!=='languagePopover';
- // Layout zoom keeps WebKit rasterizing text at the phone's display density.
- layer.style.zoom=1/scale;
- layer.style.left=(anchored?0:viewport.offsetLeft*scale)+'px';
- layer.style.top=(anchored?0:viewport.offsetTop*scale)+'px';
+ // Magnifying with layout zoom keeps WebKit rasterizing text at display density. Zoom below 1 triggers
+ // iOS text autosizing inside the layer, and a shrinking transform already renders sharp text.
+ const magnify=scale<1,unit=magnify?scale:1;
+ layer.style.zoom=magnify?1/scale:'';
+ layer.style.transform=magnify?'':`scale(${1/scale})`;
+ layer.style.left=(anchored?0:viewport.offsetLeft*unit)+'px';
+ layer.style.top=(anchored?0:viewport.offsetTop*unit)+'px';
  layer.style.width=width+'px';layer.style.height=height+'px';
- if(unscaledZoomRects===undefined&&scale!==1&&layer.id==='shellLayer'){
+ if(unscaledZoomRects===undefined&&magnify&&layer.id==='shellLayer'){
   // Safari before 26.4 returns element bounds divided by the element's CSS zoom.
   const reported=layer.getBoundingClientRect().width;
   if(reported>0)unscaledZoomRects=Math.abs(reported-width)<Math.abs(reported-viewport.width);
  }
- layer.toggleAttribute('data-layout-zoom',scale!==1);
+ layer.toggleAttribute('data-layout-zoom',magnify);
  return {width,height,scale}
 }
 function syncDock(){
