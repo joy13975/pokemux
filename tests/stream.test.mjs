@@ -106,14 +106,12 @@ test('phone sizing covers a background gap and stops after Mac reclaim, expiry o
   return {size_state:state()};
  };
  const action={...target,action:'viewport',client_id,viewport_columns:55,viewport_rows:46};
- const claim=async(generation)=>{
-  const first=await bridge.action({...action,viewport_generation:generation,claim:true});
-  return first.pending?bridge.action({...action,viewport_generation:generation+1,claim:true}):first;
- };
- assert.deepEqual(await claim(1),{columns:55,rows:46});
+ const run=async promise=>{let done=false;promise.then(()=>done=true,()=>done=true);while(!done){t.mock.timers.tick(10);await new Promise(setImmediate)}return promise};
+ const claim=generation=>run(bridge.action({...action,viewport_generation:generation,claim:true}));
+ assert.deepEqual(await claim(1),{columns:55,rows:46,viewport_generation:2});
  assert.ok(calls.some(([method,params])=>method==='terminal.replay'&&params.counts_override===true));
  assert.ok(calls.every(([method,params])=>method!=='terminal.viewport'||params.clear===true),'A view report must expire without keepalives');
- assert.deepEqual(await bridge.action({...action,viewport_columns:121,viewport_rows:16,viewport_generation:3}),{columns:121,rows:16});
+ assert.deepEqual(await run(bridge.action({...action,viewport_columns:121,viewport_rows:16,viewport_generation:3})),{columns:121,rows:16,viewport_generation:3});
  const beforeBackground=calls.length;
  await advance(6);
  const backgroundCalls=calls.slice(beforeBackground);
@@ -126,31 +124,50 @@ test('phone sizing covers a background gap and stops after Mac reclaim, expiry o
  assert.deepEqual(calls.at(-1),['terminal.viewport',{...target,client_id,viewport_generation:3,clear:true}],'Mac reclaim explicitly releases the background lease');
  await advance(6);
  assert.equal(calls.length,afterReclaim,'Background refresh stops after Mac reclaim');
- assert.deepEqual(await bridge.action({...action,viewport_generation:4}),{released:true});
+ assert.deepEqual(await run(bridge.action({...action,viewport_generation:4})),{released:true});
  assert.ok(calls.slice(afterReclaim).every(([,params])=>!params.counts_override),'Resuming cannot count against the Mac override');
  assert.ok(calls.slice(before).every(([method])=>method!=='terminal.size_policy.set'));
- assert.deepEqual(await claim(5),{columns:55,rows:46},'An explicit foreground claim can retake the grid from Mac Size to My Window');
+ assert.deepEqual(await claim(5),{columns:55,rows:46,viewport_generation:6},'An explicit foreground claim can retake the grid from Mac Size to My Window');
  await advance(40);
  const afterExpiry=calls.length;
  assert.deepEqual(calls.at(-1),['terminal.viewport',{...target,client_id,viewport_generation:6,clear:true}],'The bridge explicitly releases an abandoned fit before native expiry');
  await advance(6);
  assert.equal(calls.length,afterExpiry,'An abandoned phone view stops renewing on its own');
  phone=undefined;
- const expired=await bridge.action({...action,viewport_generation:7});
- const restored=expired.pending?await bridge.action({...action,viewport_generation:8}):expired;
- assert.deepEqual(restored,{columns:55,rows:46},'An ordinary phone report restores its expired viewport without needing an activation event');
+ const restored=await run(bridge.action({...action,viewport_generation:7}));
+ assert.deepEqual(restored,{columns:55,rows:46,viewport_generation:8},'An ordinary phone report restores its expired viewport without needing an activation event');
  phone.counts=false;phone.counts_override=false;
- assert.deepEqual(await bridge.action({...action,viewport_generation:9}),{released:true},'A deliberate cmux viewer setting still takes effect');
+ assert.deepEqual(await run(bridge.action({...action,viewport_generation:9})),{released:true},'A deliberate cmux viewer setting still takes effect');
  await bridge.action({...target,action:'viewport',client_id,viewport_generation:10,clear:true});
  assert.deepEqual(calls.at(-1),['terminal.viewport',{...target,client_id,viewport_generation:10,clear:true}]);
  const afterRelease=calls.length;
  await advance(6);
  assert.equal(calls.length,afterRelease,'A delayed renew cannot reattach after explicit release');
  policy={mode:'priority',priority:[mac.priority_key]};
- assert.deepEqual(await bridge.action({...action,viewport_generation:11,claim:true}),{pending:true,claimed:true});
+ bridge.phoneSettleMs=0;
+ assert.deepEqual(await bridge.action({...action,viewport_generation:11,claim:true}),{pending:true,claimed:true,viewport_generation:11});
  await advance(4);
  assert.deepEqual(calls.at(-1),['terminal.viewport',{...target,client_id,viewport_generation:11,clear:true}],'Leaving before a claim settles still releases its report');
  bridge.close();
+});
+
+test('one viewport request settles the whole phone-fit handshake against cmux', async () => {
+  const bridge = new CmuxBridge(), seen = [];
+  const outcomes = [{pending:true}, {pending:true,claimed:true}, {columns:52,rows:28}];
+  bridge.phoneViewport = async (_target, body) => { seen.push([body.claim, body.viewport_generation]); return outcomes[seen.length - 1]; };
+  const body = {client_id:'33333333-3333-4333-8333-333333333333',viewport_generation:10,viewport_columns:52,viewport_rows:28,claim:true};
+  const result = await bridge.leasePhoneViewport({workspace_id:'w',surface_id:'s'}, body);
+  assert.deepEqual(result, {columns:52,rows:28,viewport_generation:12});
+  assert.deepEqual(seen, [[true,10],[true,11],[false,12]], 'A claim persists until cmux reports it claimed; every report carries a newer generation');
+  bridge.close();
+});
+
+test('a handshake that never settles returns pending with the claim state intact', async () => {
+  const bridge = new CmuxBridge(); bridge.phoneSettleMs = 40;
+  bridge.phoneViewport = async () => ({pending:true,claimed:true});
+  const result = await bridge.leasePhoneViewport({workspace_id:'w',surface_id:'s'}, {client_id:'33333333-3333-4333-8333-333333333333',viewport_generation:1,viewport_columns:52,viewport_rows:28,claim:true});
+  assert.equal(result.pending, true); assert.equal(result.claimed, true);
+  bridge.close();
 });
 
 const readyGrid = revision => ({format:'cmux.render-grid.v1',surface_id:'owned',render_epoch:'owned-epoch',full:true,render_revision:revision,rows:3,columns:20,row_spans:[{row:0,column:0,text:'ready'}]});

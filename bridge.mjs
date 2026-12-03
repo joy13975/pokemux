@@ -73,6 +73,7 @@ export class CmuxBridge extends EventEmitter {
   watches = new Set();
   phoneViewTimers = new Map();
   terminalReadyTimeoutMs = 5000;
+  phoneSettleMs = 2000;
   constructor({ socketPath = `${homedir()}/.local/state/cmux/cmux.sock` } = {}) {
     super(); this.socketPath = socketPath; this.local = new LocalSocket(socketPath);
     this.local.on('disconnected', () => { this.connected = false; this.emit('disconnected'); });
@@ -282,12 +283,24 @@ export class CmuxBridge extends EventEmitter {
       throw error;
     }
   }
+  async settlePhoneViewport(target, body) {
+    const deadline = Date.now() + this.phoneSettleMs;
+    let claim = body.claim, generation = body.viewport_generation;
+    for (;;) {
+      const result = { ...await this.phoneViewport(target, { ...body, claim, viewport_generation: generation }), viewport_generation: generation };
+      if (!result.pending || Date.now() >= deadline) return result;
+      if (result.claimed) claim = false;
+      generation++;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  }
   async leasePhoneViewport(target, body) {
     const key = target.surface_id + '/' + body.client_id;
     clearTimeout(this.phoneViewTimers.get(key));
     this.phoneViewTimers.delete(key);
-    const result = await this.phoneViewport(target, body);
+    const result = await this.settlePhoneViewport(target, body);
     if (body.clear === true) return result;
+    body = { ...body, viewport_generation: result.viewport_generation };
     const release = () => this.phoneViewport(target, { ...body, clear: true });
     if (result.released) return release();
 
