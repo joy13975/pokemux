@@ -150,7 +150,7 @@ function commitKana(){if(!kana?.snapshot().raw)return;const target=kanaTarget,te
 
 function caretToEnd(output){if(customInput())return;const selection=getSelection(),range=document.createRange();let caret=output.remoteCaret;const cursor=output.querySelector('.remote-cursor'),wrap=output.closest('.terminalwrap');if(cursor&&wrap){const box=viewportRect(cursor),view=viewportRect(wrap);if(view.width>0&&(box.right>view.right-16||box.left<view.left+8)){const row=cursor.parentElement,scale=viewportRect(output).width/output.offsetWidth;let anchor=row.querySelector('.input-anchor');if(!anchor){anchor=document.createElement('span');anchor.className='input-anchor';anchor.setAttribute('aria-hidden','true');anchor.append(document.createTextNode(''));row.append(anchor)}anchor.style.left=(view.left+24-viewportRect(row).left)/scale+'px';caret={node:anchor.firstChild,offset:0}}}if(caret&&output.contains(caret.node)){range.setStart(caret.node,caret.offset);range.collapse(true)}else{range.selectNodeContents(output);range.collapse(false)}selection.removeAllRanges();selection.addRange(range)}
 let diagnosticUntil=0,diagnosticOrder=0,diagnosticMoveAt=0,diagnosticLayout;
-let diagnosticPage,inputQueued=0,inputDelivered=0,inputDiagnosticTimer,diagnosticFlushTimer;
+let tabPaintedSize=null,diagnosticPage,inputQueued=0,inputDelivered=0,inputDiagnosticTimer,diagnosticFlushTimer;
 const diagnosticQueue=[],diagnosticTouchMoves=new Map(),terminalTraceInterval=150;
 function diagnosticTarget(element){if(element?.closest?.('[data-key],[data-shortcut]'))return 'shortcut';if(element?.closest?.('[data-typing-key="Dismiss"]'))return 'hide';if(element?.closest?.('#softwareKeyboard'))return 'keyboard';if(element?.closest?.('.terminalwrap'))return 'terminal';if(element?.closest?.('#nativePaste'))return 'paste-field';if(element?.closest?.('#floatingFunctions,#cursorJoystick,#cursorWings'))return 'floating';return 'other'}
 function flushInputDiagnostics(keepalive=false){clearTimeout(diagnosticFlushTimer);diagnosticFlushTimer=undefined;if(!diagnosticQueue.length)return;const data=diagnosticQueue.splice(0);fetch('/api/client-diagnostic',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),...(keepalive?{keepalive:true}:{})}).then(response=>{if(!response.ok)console.error('Pokemux diagnostic rejected',response.status)},error=>{console.error('Pokemux diagnostic delivery failed',error);throw error})}
@@ -209,7 +209,7 @@ function bindWorkspaceDragging(){const list=$('workspaceList');let contact,hold;
  list.onpointercancel=()=>clear();list.onlostpointercapture=e=>{if(contact?.id===e.pointerId&&e.target===list)clear()};list.onclick=null;list.onWorkspaceClick&&list.removeEventListener('click',list.onWorkspaceClick,true);list.onWorkspaceClick=e=>{if(list.dataset.dragged&&e.detail>0){delete list.dataset.dragged;e.preventDefault();e.stopImmediatePropagation()}};list.addEventListener('click',list.onWorkspaceClick,true);
  function nextTopLevel(id,sourceId){const sourceGroup=groups.find(g=>g.anchor===sourceId)?.id,rows=workspaces.filter(w=>w.window===selectedWindow&&w.id!==sourceId&&(!sourceGroup||w.group!==sourceGroup)),index=rows.findIndex(w=>w.id===id),group=rows[index]?.group,next=rows.slice(index+1).find(w=>w.group!==group||!group);return groups.find(g=>g.id===next?.group)?.anchor||next?.id||null}
 }
-function selectWorkspace(id){if(desktopActive)closeDesktop(false);inputDiagnostic('workspace-switch',{},true);const next=workspaces.find(w=>w.id===id);if(!next)return;mods.clear();current=next;closeSidebar();render();history.replaceState(null,'',`#${current.window}/${current.id}/${activeSurface().id}`);resumeInput()}
+function selectWorkspace(id){if(desktopActive)closeDesktop(false);inputDiagnostic('workspace-switch',{},true);tabPaintedSize='';const next=workspaces.find(w=>w.id===id);if(!next)return;mods.clear();current=next;closeSidebar();render();history.replaceState(null,'',`#${current.window}/${current.id}/${activeSurface().id}`);resumeInput()}
 function phoneLayout(){const side=Math.min(screen.width,screen.height);return side>0&&side<=600&&matchMedia('(pointer: coarse)').matches}
 function compactLayout(){return phoneLayout()||window.visualViewport.width*window.visualViewport.scale<1000}
 function terminalHasTypingFocus(){return !customInput()&&terminalTyping&&document.activeElement===inputSurface()}
@@ -467,7 +467,7 @@ function tabActions(pid,sid){const tabs=current.panes.find(p=>p.id===pid).tabs,i
 function selectSurface(pid,sid){
  if(desktopActive)closeDesktop(false);
  const wasTyping=terminalTyping,keepEditor=terminalHasTypingFocus();
- inputDiagnostic('tab-switch',{},true);mods.clear();current.activePane=pid;activePane().active=sid;
+ inputDiagnostic('tab-switch',{},true);tabPaintedSize='';mods.clear();current.activePane=pid;activePane().active=sid;
  render(keepEditor);history.replaceState(null,'',`#${current.window}/${current.id}/${sid}`);resumeInput(wasTyping);
 }
 const shiftIcon=(caps=false)=>`<svg class="shift-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-${caps?'caps-lock':'shift'}"/></svg>`;
@@ -703,7 +703,7 @@ async function refreshPhoneFit(fit){
   fit.waiting=false;
   if(!fit.size||fit.size.columns!==result.columns||fit.size.rows!==result.rows){
    if(!fit.size&&fit.manual)say(`Phone fit · ${result.columns} × ${result.rows}`);
-   fit.size=result;
+   fit.size=result;inputDiagnostic('phone-fit-ready',{columns:result.columns,rows:result.rows});
    paintTerminal();
   }
   fit.timer=setTimeout(()=>refreshPhoneFit(fit),2000);
@@ -1229,7 +1229,7 @@ function startBlockSelection(event){
  document.documentElement.classList.add('block-selecting');output.closest('.terminalwrap').classList.remove('resource-hold');blockSelection.begin(event);return blockSelection;
 }
 function phoneGridReady(grid){const size=phoneFit?.size;return !size||grid.columns===size.columns&&grid.rows===size.rows}
-function paintTerminal(){if(desktopActive)return;const output=inputSurface(),grid=current&&grids.get(activeSurface().id);if(!output||!grid)return;output.closest('.terminalwrap').classList.toggle('terminal-wheel',terminalWheelMode());if(!phoneGridReady(grid))return;const focused=document.activeElement===output;if(grid.paint(output)){if(output.paintedScreen!==grid.activeScreen&&grid.activeScreen==='alternate')output.closest('.terminalwrap').scrollTop=0;output.paintedScreen=grid.activeScreen;if(!customInput()&&focused&&!getSelection()?.toString())caretToEnd(output)}fitTerminal();revealInputLine();syncPhoneFit()}
+function paintTerminal(){if(desktopActive)return;const output=inputSurface(),grid=current&&grids.get(activeSurface().id);if(!output||!grid)return;output.closest('.terminalwrap').classList.toggle('terminal-wheel',terminalWheelMode());if(!phoneGridReady(grid))return;const focused=document.activeElement===output;if(grid.paint(output)){if(tabPaintedSize!==null&&tabPaintedSize!==grid.columns+'x'+grid.rows){tabPaintedSize=grid.columns+'x'+grid.rows;inputDiagnostic('tab-painted',{columns:grid.columns,rows:grid.rows})}if(output.paintedScreen!==grid.activeScreen&&grid.activeScreen==='alternate')output.closest('.terminalwrap').scrollTop=0;output.paintedScreen=grid.activeScreen;if(!customInput()&&focused&&!getSelection()?.toString())caretToEnd(output)}fitTerminal();revealInputLine();syncPhoneFit()}
 function setConnection(value){if(!value)stopTerminalScroll();connected=value;const recovery=$('menuRecoverTab');if(recovery)recovery.disabled=!value||recoveringTab;document.querySelectorAll('.panebox .notice').forEach(notice=>notice.hidden=value);if(!value){connectionGeneration++;clearKana();mods.clear();cancelKeyboardContacts();$('workspaceList').cancelWorkspaceDrag?.()}document.querySelectorAll('[data-key],[data-shortcut],[data-snippet]').forEach(button=>button.disabled=!inputReady());syncTerminalEditing();syncModsUI();syncDock()}
 function subscribeTerminal(force=false){
  if(desktopActive)return;
@@ -1237,9 +1237,10 @@ function subscribeTerminal(force=false){
  const target=activeSurface().id;if(!force&&subscribedTarget===target&&eventStream?.readyState!==EventSource.CLOSED)return;
  eventStream?.close();subscribedTarget=target;
  const stream=eventStream=new EventSource(`/api/events?workspace=${encodeURIComponent(current.id)}&surface=${encodeURIComponent(target)}&grid=${RenderGrid.wireFormat}`),active=()=>eventStream===stream;
- stream.addEventListener('terminal.render_grid',event=>{if(!active())return;try{let grid=grids.get(target);if(!grid){grid=new RenderGrid(viewportRect);grids.set(target,grid)}if(grid.apply(JSON.parse(event.data))){paintTerminal();if($('search').value)renderSidebar()}}catch(error){setConnection(false);stream.close();say(error.message)}});
+ let framed=false;
+ stream.addEventListener('terminal.render_grid',event=>{if(!active())return;try{let grid=grids.get(target);if(!grid){grid=new RenderGrid(viewportRect);grids.set(target,grid)}if(grid.apply(JSON.parse(event.data))){if(!framed){framed=true;inputDiagnostic('stream-frame',{columns:grid.columns,rows:grid.rows})}paintTerminal();if($('search').value)renderSidebar()}}catch(error){setConnection(false);stream.close();say(error.message)}});
  stream.addEventListener('workspace.updated',event=>{if(active())try{applyTree(JSON.parse(event.data))}catch(error){setConnection(false);stream.close();say(error.message)}});
- stream.onerror=async()=>{if(!active())return;stream.interrupted=true;setConnection(false);if(!document.hidden)say('Stream interrupted. Reconnecting…');try{const auth=await api('auth');if(active()&&!auth.authenticated){stream.close();location.replace('/setup')}}catch(error){if(active())say(error.message)}};
+ stream.onerror=async()=>{if(!active())return;inputDiagnostic('stream-error');stream.interrupted=true;setConnection(false);if(!document.hidden)say('Stream interrupted. Reconnecting…');try{const auth=await api('auth');if(active()&&!auth.authenticated){stream.close();location.replace('/setup')}}catch(error){if(active())say(error.message)}};
  stream.addEventListener('disconnected',()=>stream.onerror());
  stream.onopen=()=>{stream.interrupted=false;if(active()){setConnection(true);resumePhoneFit()}};
 }
