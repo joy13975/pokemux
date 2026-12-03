@@ -47,6 +47,11 @@ async function body(req) {
 }
 const eventEncodings = ['br', 'gzip', 'identity'];
 
+async function fitPhone(bridge, target, params) {
+  const [columns, rows] = params.get('fit').split('x').map(Number);
+  try { return await bridge.leasePhoneViewport(target, { client_id: params.get('client'), viewport_generation: Number(params.get('generation')), viewport_columns: columns, viewport_rows: rows, claim: true }); }
+  catch (error) { if (error instanceof RequestError) return { error: error.message, status: error.status }; throw error; }
+}
 function eventOutput(req, res) {
   const encoding = new Negotiator(req).encoding(eventEncodings, { preferred: eventEncodings });
   res.setHeader('Vary', 'Accept-Encoding');
@@ -159,6 +164,12 @@ export function application({ bridge, auth, updates, desktop = new DesktopEngine
           if (res.destroyed) return;
           const compact = url.searchParams.get('grid') === columnFormat;
           const output = eventOutput(req, res);
+          // The browser repeats the original URL when it reconnects by itself; the page already owns the fit by then.
+          if (url.searchParams.has('fit') && !req.headers['last-event-id']) {
+            const fit = await fitPhone(bridge, target, url.searchParams);
+            if (res.destroyed) return;
+            output.write(`event: phone.fit\nid: 1\ndata: ${JSON.stringify(fit)}\n\n`);
+          }
           const stream = { req, output, surface: target.surface_id }; streams.add(stream);
           const heartbeat = setInterval(() => {
             if (output.writableEnded || output.destroyed) return;

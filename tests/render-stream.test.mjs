@@ -14,7 +14,7 @@ function client(initialKind='terminal'){
  w.visualViewport={width:428,height:926,scale:1,offsetTop:0,offsetLeft:0,addEventListener(){}};
  w.HTMLDialogElement.prototype.showModal=w.HTMLDialogElement.prototype.show=function(){this.open=true};
  w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'))};
- w.streams=[];w.EventSource=class{static CONNECTING=0;static OPEN=1;static CLOSED=2;constructor(){this.readyState=0;this.listeners=new Map();w.streams.push(this)}addEventListener(name,fn){this.listeners.set(name,fn)}close(){this.closed=true;this.readyState=2}emit(name,data){this.listeners.get(name)?.({data:JSON.stringify(data)})}};
+ w.streams=[];w.EventSource=class{static CONNECTING=0;static OPEN=1;static CLOSED=2;constructor(url){this.url=url;this.readyState=0;this.listeners=new Map();w.streams.push(this)}addEventListener(name,fn){this.listeners.set(name,fn)}close(){this.closed=true;this.readyState=2}emit(name,data){this.listeners.get(name)?.({data:JSON.stringify(data)})}};
  w.__RenderGrid=RenderGrid;w.__KanaComposer=KanaComposer;w.actions=[];w.failInput=false;
  w.fetch=async(path,options)=>{if(path==='/api/action'){w.actions.push(JSON.parse(options.body));if(w.failInput)throw new Error('Network request failed')};return{ok:true,status:200,json:async()=>({authenticated:true})}};
  const script=html.split('<script type="module">\n')[1].split('</script>')[0];
@@ -187,3 +187,61 @@ test('terminal symbol font is served and contains monochrome record, stop and pa
 test('landing on a browser tab renders its preview without binding a nonexistent shortcut grip',()=>{const dom=client('browser');try{assert.ok(dom.window.document.querySelector('.browserpreview'));assert.equal(dom.window.document.querySelector('.shortcut-grip'),null);assert.ok(dom.window.document.querySelector('#sidebarToggle'));assert.ok(dom.window.document.querySelector('#appActions'));const w=dom.window,errors=[];w.addEventListener('error',e=>{errors.push(e.error);e.preventDefault()});const wrap=w.document.querySelector('.terminalwrap');w.document.elementFromPoint=()=>wrap;const event=new w.Event('touchstart',{bubbles:true,cancelable:true});const contacts=[{identifier:1,clientX:40,clientY:90,target:wrap}];Object.defineProperties(event,{touches:{value:contacts},changedTouches:{value:contacts}});wrap.dispatchEvent(event);assert.equal(errors.length,0,errors.map(e=>e?.stack||String(e)).join("\n"));assert.equal(w.actions.length,0)}finally{dom.window.close()}});
 
 test('browser preview disables terminal floating actions for taps and drag selection',()=>{const dom=client('browser'),w=dom.window,d=w.document;try{d.querySelector('#floatingHandle').click();for(const i of [0,1,2,4]){const b=d.querySelector(`[data-function="${i}"]`);assert.equal(b.disabled,true);b.click()}const handle=d.querySelector('#floatingHandle'),control=d.querySelector('#floatingFunctions'),zoom=d.querySelector('[data-function="0"]'),x=parseFloat(control.style.left)+22,y=parseFloat(control.style.top)+22,point=(clientX,clientY)=>({pointerId:1,button:0,isPrimary:true,clientX,clientY,preventDefault(){}});handle.onpointerdown(point(x,y));handle.onpointermove(point(x+parseFloat(zoom.style.left),y+parseFloat(zoom.style.top)));assert.equal(zoom.getAttribute('aria-pressed'),'false');handle.onpointerup(point(x+parseFloat(zoom.style.left),y+parseFloat(zoom.style.top)));assert.equal(w.actions.length,0);assert.equal(d.querySelector('#scratchEditor').hidden,true)}finally{w.close()}});
+
+test('a new tab asks for its phone size in the stream request and adopts the answer without a viewport round trip',async()=>{
+ const dom=phoneClient(),w=dom.window;
+ try{
+  const fetch=w.fetch;
+  w.fetch=async(path,options)=>{
+   const response=await fetch(path,options),body=options?.body&&JSON.parse(options.body);
+   if(path==='/api/action'&&body.action==='viewport'&&!body.clear)return {...response,json:async()=>({columns:52,rows:42,viewport_generation:3})};
+   return response;
+  };
+  Object.defineProperties(w.HTMLElement.prototype,{
+   clientWidth:{configurable:true,get(){return this.classList.contains('terminalwrap')?428:0}},
+   clientHeight:{configurable:true,get(){return this.classList.contains('terminalwrap')?810:0}}
+  });
+  const claims=()=>viewportActions(w).filter(action=>!action.clear);
+  startPhoneStream(w);
+  await tick(w);
+  assert.doesNotMatch(w.streams[0].url,/fit=/,'Before any fit there are no cell metrics to size a request with');
+  assert.equal(claims().length,1);
+  w.fixture.switchSurface();
+  const second=w.streams.at(-1);
+  assert.match(second.url,/&fit=\d+x\d+&client=[0-9a-f-]{36}&generation=\d+$/);
+  second.readyState=1;second.onopen();
+  second.emit('phone.fit',{columns:52,rows:42,viewport_generation:9});
+  second.emit('terminal.render_grid',{...w.fixture.frame(1,'second tab'),columns:52,rows:42});
+  await tick(w);
+  assert.equal(claims().length,1,'The fit rode on the stream request, so the new tab needed no viewport request');
+  assert.match(w.document.querySelector('.terminal').textContent,/second tab/,'The first frame is already phone sized and paints');
+ }finally{w.close()}
+});
+
+test('a phone fit that cmux rejects on the stream pauses fitting and shows why',async()=>{
+ const dom=phoneClient(),w=dom.window;
+ try{
+  const fetch=w.fetch;
+  w.fetch=async(path,options)=>{
+   const response=await fetch(path,options),body=options?.body&&JSON.parse(options.body);
+   if(path==='/api/action'&&body.action==='viewport'&&!body.clear)return {...response,json:async()=>({columns:52,rows:42,viewport_generation:3})};
+   return response;
+  };
+  Object.defineProperties(w.HTMLElement.prototype,{
+   clientWidth:{configurable:true,get(){return this.classList.contains('terminalwrap')?428:0}},
+   clientHeight:{configurable:true,get(){return this.classList.contains('terminalwrap')?810:0}}
+  });
+  startPhoneStream(w);
+  await tick(w);
+  w.fixture.switchSurface();
+  const second=w.streams.at(-1);
+  second.readyState=1;second.onopen();
+  second.emit('phone.fit',{error:'Choose Last Active or Fit Everyone in the cmux terminal size menu first',status:409});
+  await tick(w);
+  assert.match(w.document.querySelector('#toast').textContent,/Choose Last Active/);
+  const before=viewportActions(w).length;
+  second.emit('terminal.render_grid',w.fixture.frame(1,'desktop sized'));
+  await tick(w);
+  assert.equal(viewportActions(w).length,before,'A rejected fit must not retry through the old handshake');
+ }finally{w.close()}
+});

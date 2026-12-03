@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CmuxBridge } from '../bridge.mjs';
+import { CmuxBridge, RequestError } from '../bridge.mjs';
 import { application } from '../server.mjs';
 import { RenderGrid } from '../grid.mjs';
 test('SSE cold attach delivers ordered full snapshots and releases its local reader on close', async () => {
@@ -171,14 +171,15 @@ test('a handshake that never settles returns pending with the claim state intact
 });
 
 const readyGrid = revision => ({format:'cmux.render-grid.v1',surface_id:'owned',render_epoch:'owned-epoch',full:true,render_revision:revision,rows:3,columns:20,row_spans:[{row:0,column:0,text:'ready'}]});
-async function attachStream(bridge) {
+async function attachStream(bridge, { query = '', headers = {} } = {}) {
   const auth = { origin:'http://localhost', session:()=>({authenticated:true}), require:()=>({authenticated:true}) };
   const server = application({bridge,auth}); await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   auth.origin = `http://localhost:${server.address().port}`;
   const abort = new AbortController(), timeout = setTimeout(()=>abort.abort(),3000);
-  const response = await fetch(auth.origin+'/api/events?workspace=owned&surface=owned',{signal:abort.signal}), reader = response.body.getReader();
+  const response = await fetch(auth.origin+'/api/events?workspace=owned&surface=owned'+query,{signal:abort.signal,headers}), reader = response.body.getReader();
   const read = async () => { let text=''; for(;;){const chunk=await reader.read(); if(chunk.done)return {ended:true,text}; text+=new TextDecoder().decode(chunk.value); if(text.includes('\n\n'))return {ended:false,text};} };
-  return {read, close:async()=>{clearTimeout(timeout);abort.abort();bridge.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}};
+  const events = async count => { let text=''; for(;;){const chunk=await reader.read(); if(chunk.done)return {ended:true,events:[]}; text+=new TextDecoder().decode(chunk.value); const parsed=text.split('\n\n').slice(0,-1).map(block=>({event:/^event: (.*)$/m.exec(block)?.[1],data:JSON.parse(/^data: (.*)$/m.exec(block)[1])})); if(parsed.length>=count)return {ended:false,events:parsed};} };
+  return {read, events, close:async()=>{clearTimeout(timeout);abort.abort();bridge.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}};
 }
 const stubbed = bridge => { bridge.connected = true; bridge.target = async () => {}; bridge.connect = async () => {}; bridge.observeMetadata = () => {}; return bridge; };
 
@@ -212,4 +213,41 @@ test('a replay for a different surface ends the stream at once', async t => {
   const stream = await attachStream(bridge);
   try { assert.equal((await stream.read()).ended, true); } finally { await stream.close(); }
   assert.match(console.error.mock.calls[0].arguments.join(' '), /mismatched/);
+});
+
+const fitQuery = '&fit=52x28&client=33333333-3333-4333-8333-333333333333&generation=7';
+const fitStub = () => { const bridge = stubbed(new CmuxBridge()); bridge.rpc = async () => ({workspace_id:'owned',surface_id:'owned',render_grid:readyGrid(1)}); bridge.leaseCalls = []; return bridge; };
+
+test('a stream request carrying a phone fit claims it before the first frame', async () => {
+  const bridge = fitStub();
+  bridge.leasePhoneViewport = async (target, body) => { bridge.leaseCalls.push([target, body]); return {columns:52,rows:28,viewport_generation:8}; };
+  const stream = await attachStream(bridge, { query: fitQuery });
+  try {
+    const { events } = await stream.events(2);
+    assert.deepEqual(events.map(e => e.event), ['phone.fit', 'terminal.render_grid']);
+    assert.deepEqual(events[0].data, {columns:52,rows:28,viewport_generation:8});
+    assert.deepEqual(bridge.leaseCalls, [[{workspace_id:'owned',surface_id:'owned'},{client_id:'33333333-3333-4333-8333-333333333333',viewport_generation:7,viewport_columns:52,viewport_rows:28,claim:true}]]);
+  } finally { await stream.close(); }
+});
+
+test('a phone fit that cmux rejects is reported on the stream and the terminal still streams', async () => {
+  const bridge = fitStub();
+  bridge.leasePhoneViewport = async () => { throw new RequestError(409, 'Choose Last Active or Fit Everyone in the cmux terminal size menu first'); };
+  const stream = await attachStream(bridge, { query: fitQuery });
+  try {
+    const { events } = await stream.events(2);
+    assert.deepEqual(events.map(e => e.event), ['phone.fit', 'terminal.render_grid']);
+    assert.deepEqual(events[0].data, {error:'Choose Last Active or Fit Everyone in the cmux terminal size menu first',status:409});
+  } finally { await stream.close(); }
+});
+
+test('an automatic browser reconnect does not claim the phone fit again', async () => {
+  const bridge = fitStub();
+  bridge.leasePhoneViewport = async (...args) => { bridge.leaseCalls.push(args); return {columns:52,rows:28,viewport_generation:8}; };
+  const stream = await attachStream(bridge, { query: fitQuery, headers: {'Last-Event-ID': '1'} });
+  try {
+    const { events } = await stream.events(1);
+    assert.deepEqual(events.map(e => e.event), ['terminal.render_grid']);
+    assert.equal(bridge.leaseCalls.length, 0);
+  } finally { await stream.close(); }
 });

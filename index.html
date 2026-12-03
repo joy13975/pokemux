@@ -648,7 +648,7 @@ async function lock(){await releasePhoneFit();await api('logout',{});eventStream
 $('desktopButton').onclick=()=>openDesktop().catch(error=>say(error.message));$('lockButton').onclick=lock;$('hostButton').onclick=hostDialog;$('inboxButton').onclick=inboxDialog;$('dialogClose').onclick=()=>$('dialog').close();document.addEventListener('pointerdown',e=>{if($('dialog').open&&$('dialog').classList.contains('keyboard')&&!$('dialog').contains(e.target)&&!e.target.closest('.inputdock,#scratchpad')&&edgeContact?.id!==e.pointerId)$('dialog').close()});$('dialog').addEventListener('pointerdown',e=>{const box=viewportRect($('dialog'));dialogOutside=e.target===$('dialog')&&(e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom)});$('dialog').onclick=e=>{if(dialogOutside&&e.target===$('dialog'))$('dialog').close();dialogOutside=false};$('scrim').onclick=closeSidebar;$('newWorkspace').onclick=newWorkspaceMenu;$('search').oninput=renderSidebar;$('searchClear').onclick=()=>{$('search').value='';renderSidebar();$('search').focus({preventScroll:true})};$('windowSelect').onchange=e=>{selectedWindow=e.target.value;current=workspaces.find(w=>w.window===selectedWindow);mods.clear();render();closeSidebar()};
 
 function overviewScale(output){const wrap=output.closest('.terminalwrap'),style=getComputedStyle(wrap),width=wrap.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight),height=wrap.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom);return Math.min(1,width/parseFloat(getComputedStyle(output).width),Math.max(1,height)/Math.max(1,output.scrollHeight))}
-let phoneFit,phoneFitPaused,phoneClientId,phoneGeneration=0,phoneForeground=false;
+let phoneFit,phoneFitPaused,phoneClientId,phoneGeneration=0,phoneForeground=false,phoneMetrics,streamFit;
 function syncPhoneFitButton(){const button=$('menuPhoneFit');if(button)button.textContent=phoneFit?'Release phone sizing':'Fit terminal to phone'}
 function releasePhoneFit(){
  const fit=phoneFit;if(!fit)return;
@@ -662,7 +662,7 @@ function pausePhoneFit(){phoneFitPaused=inputSurface();releasePhoneFit();paintTe
 function syncPhoneFit(){
  if(desktopActive)return;
  const output=inputSurface();
- if(!phoneFit&&phoneLayout()&&output&&output!==phoneFitPaused)startPhoneFit(false);
+ if(!phoneFit&&!streamFit&&phoneLayout()&&output&&output!==phoneFitPaused)startPhoneFit(false);
 }
 function startPhoneFit(manual=true){
  if(!connected||document.hidden||!inputSurface()?.firstElementChild){if(manual)say('Wait for the terminal to connect');return}
@@ -674,49 +674,72 @@ function startPhoneFit(manual=true){
 async function refreshPhoneFit(fit){
  if(fit!==phoneFit||fit.refreshing||document.hidden||!connected)return;
  clearTimeout(fit.timer);
- const output=inputSurface(),wrap=output.closest('.terminalwrap'),style=getComputedStyle(wrap),viewport=window.visualViewport;
- const width=wrap.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
- const textSize=terminalTextSize(),screen=[width,restingHeight,textSize].join('/');
- const visibleHeight=wrap.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom);
- const height=keyboardVisible?(fit.screen===screen?fit.height:visibleHeight+Math.max(0,restingHeight-viewport.height*viewport.scale)):visibleHeight;
- const geometry=[screen,height].join('/');
+ const output=inputSurface(),{width,textSize,screen,height,geometry}=phoneGeometry(fit,output);
  if(fit.geometry!==geometry&&(!fit.geometry||!scratchpadOpen)){
   const font=getComputedStyle(output),scale=textSize/parseFloat(font.fontSize);
   const cell=parseFloat(font.width)/parseFloat(output.style.width)*scale,line=parseFloat(getComputedStyle(output.firstElementChild).height)*scale;
   if(!(cell>0&&line>0&&width>=cell&&height>=line)){pausePhoneFit();say('Phone terminal size is unavailable');return}
+  phoneMetrics={textSize,cell,line};
   fit.geometry=geometry;fit.screen=screen;fit.height=height;fit.columns=Math.floor(width/cell);fit.rows=Math.floor(height/line);fit.deadline=Date.now()+4000;
  }
  const {claim}=fit;
  fit.refreshing=true;
  try{
-  const result=await api('action',{...fit.target,action:'viewport',client_id:phoneClientId,viewport_generation:++phoneGeneration,viewport_columns:fit.columns,viewport_rows:fit.rows,claim});
-  phoneGeneration=Math.max(phoneGeneration,result.viewport_generation||0);
-  if(fit!==phoneFit)return;
-  if(result.claimed||!result.pending)fit.claim=false;
-  if(result.released){pausePhoneFit();say('cmux took back terminal sizing');return}
-  if(result.pending){
-   const waiting=Date.now()>fit.deadline;
-   if(waiting&&!fit.waiting)say('Still fitting the terminal to your phone…');
-   fit.waiting=waiting;
-   fit.timer=setTimeout(()=>refreshPhoneFit(fit),waiting?2000:200);
-   return;
-  }
-  fit.waiting=false;
-  if(!fit.size||fit.size.columns!==result.columns||fit.size.rows!==result.rows){
-   if(!fit.size&&fit.manual)say(`Phone fit · ${result.columns} × ${result.rows}`);
-   fit.size=result;inputDiagnostic('phone-fit-ready',{columns:result.columns,rows:result.rows});
-   paintTerminal();
-  }
-  fit.timer=setTimeout(()=>refreshPhoneFit(fit),2000);
+  applyPhoneFitResult(fit,await api('action',{...fit.target,action:'viewport',client_id:phoneClientId,viewport_generation:++phoneGeneration,viewport_columns:fit.columns,viewport_rows:fit.rows,claim}));
  }catch(error){
-  if(fit!==phoneFit)return;
-  if(error instanceof TypeError||[502,503,504].includes(error.status)){
-   console.error('Phone sizing request failed',error);
-   if(!fit.waiting)say('Waiting for cmux to refit the phone terminal…');
-   fit.waiting=true;
-   fit.timer=setTimeout(()=>refreshPhoneFit(fit),2000);
-  }else{pausePhoneFit();say(error.message)}
+  phoneFitFailed(fit,error);
  }finally{fit.refreshing=false}
+}
+function applyPhoneFitResult(fit,result){
+ phoneGeneration=Math.max(phoneGeneration,result.viewport_generation||0);
+ if(fit!==phoneFit)return;
+ if(result.claimed||!result.pending)fit.claim=false;
+ if(result.released){pausePhoneFit();say('cmux took back terminal sizing');return}
+ if(result.pending){
+  const waiting=Date.now()>fit.deadline;
+  if(waiting&&!fit.waiting)say('Still fitting the terminal to your phone…');
+  fit.waiting=waiting;
+  fit.timer=setTimeout(()=>refreshPhoneFit(fit),waiting?2000:200);
+  return;
+ }
+ fit.waiting=false;
+ if(!fit.size||fit.size.columns!==result.columns||fit.size.rows!==result.rows){
+  if(!fit.size&&fit.manual)say(`Phone fit · ${result.columns} × ${result.rows}`);
+  fit.size=result;inputDiagnostic('phone-fit-ready',{columns:result.columns,rows:result.rows});
+  paintTerminal();
+ }
+ fit.timer=setTimeout(()=>refreshPhoneFit(fit),2000);
+}
+function phoneFitFailed(fit,error){
+ if(fit!==phoneFit)return;
+ if(error instanceof TypeError||[502,503,504].includes(error.status)){
+  console.error('Phone sizing request failed',error);
+  if(!fit.waiting)say('Waiting for cmux to refit the phone terminal…');
+  fit.waiting=true;
+  fit.timer=setTimeout(()=>refreshPhoneFit(fit),2000);
+ }else{pausePhoneFit();say(error.message)}
+}
+function phoneGeometry(fit,output){
+ const wrap=output.closest('.terminalwrap'),style=getComputedStyle(wrap),viewport=window.visualViewport;
+ const width=wrap.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+ const textSize=terminalTextSize(),screen=[width,restingHeight,textSize].join('/');
+ const visibleHeight=wrap.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom);
+ const height=keyboardVisible?(fit.screen===screen?fit.height:visibleHeight+Math.max(0,restingHeight-viewport.height*viewport.scale)):visibleHeight;
+ return {width,textSize,screen,height,geometry:[screen,height].join('/')};
+}
+// With the cell metrics of an earlier fit, a new tab can ask for its phone size in the stream request instead of after its first frame.
+function phoneFitRequest(){
+ const output=inputSurface();
+ if(phoneFit||!phoneLayout()||!output||output===phoneFitPaused||document.hidden||!phoneMetrics)return null;
+ const size=phoneGeometry({},output),{cell,line,textSize}=phoneMetrics;
+ if(size.textSize!==textSize||!(size.width>=cell&&size.height>=line))return null;
+ return {...size,columns:Math.floor(size.width/cell),rows:Math.floor(size.height/line)};
+}
+function adoptPhoneFit(request,target,result){
+ if(phoneFit||current?.id!==target.workspace_id||activeSurface().id!==target.surface_id)return;
+ phoneFit={manual:false,target,deadline:Date.now()+4000,claim:true,geometry:request.geometry,screen:request.screen,height:request.height,columns:request.columns,rows:request.rows};
+ syncPhoneFitButton();
+ try{if(result.error)throw Object.assign(new Error(result.error),{status:result.status});applyPhoneFitResult(phoneFit,result)}catch(error){phoneFitFailed(phoneFit,error)}
 }
 function resumePhoneFit(){
  if(!phoneFit){syncPhoneFit();return}
@@ -1237,11 +1260,14 @@ function subscribeTerminal(force=false){
  if(!current||activeSurface().kind!=='terminal')return;
  const target=activeSurface().id;if(!force&&subscribedTarget===target&&eventStream?.readyState!==EventSource.CLOSED)return;
  eventStream?.close();subscribedTarget=target;
- const stream=eventStream=new EventSource(`/api/events?workspace=${encodeURIComponent(current.id)}&surface=${encodeURIComponent(target)}&grid=${RenderGrid.wireFormat}`),active=()=>eventStream===stream;
+ const request=streamFit=phoneFitRequest(),owner={workspace_id:current.id,surface_id:target};
+ const fit=request?`&fit=${request.columns}x${request.rows}&client=${phoneClientId??=crypto.randomUUID()}&generation=${++phoneGeneration}`:'';
+ const stream=eventStream=new EventSource(`/api/events?workspace=${encodeURIComponent(current.id)}&surface=${encodeURIComponent(target)}&grid=${RenderGrid.wireFormat}${fit}`),active=()=>eventStream===stream;
+ stream.addEventListener('phone.fit',event=>{if(!active())return;streamFit=null;try{adoptPhoneFit(request,owner,JSON.parse(event.data))}catch(error){setConnection(false);stream.close();say(error.message)}});
  let framed=false;
  stream.addEventListener('terminal.render_grid',event=>{if(!active())return;try{let grid=grids.get(target);if(!grid){grid=new RenderGrid(viewportRect);grids.set(target,grid)}if(grid.apply(JSON.parse(event.data))){if(!framed){framed=true;inputDiagnostic('stream-frame',{columns:grid.columns,rows:grid.rows})}paintTerminal();if($('search').value)renderSidebar()}}catch(error){setConnection(false);stream.close();say(error.message)}});
  stream.addEventListener('workspace.updated',event=>{if(active())try{applyTree(JSON.parse(event.data))}catch(error){setConnection(false);stream.close();say(error.message)}});
- stream.onerror=async()=>{if(!active())return;inputDiagnostic('stream-error');stream.interrupted=true;setConnection(false);if(!document.hidden)say('Stream interrupted. Reconnecting…');try{const auth=await api('auth');if(active()&&!auth.authenticated){stream.close();location.replace('/setup')}}catch(error){if(active())say(error.message)}};
+ stream.onerror=async()=>{if(!active())return;streamFit=null;inputDiagnostic('stream-error');stream.interrupted=true;setConnection(false);if(!document.hidden)say('Stream interrupted. Reconnecting…');try{const auth=await api('auth');if(active()&&!auth.authenticated){stream.close();location.replace('/setup')}}catch(error){if(active())say(error.message)}};
  stream.addEventListener('disconnected',()=>stream.onerror());
  stream.onopen=()=>{stream.interrupted=false;if(active()){setConnection(true);resumePhoneFit()}};
 }
