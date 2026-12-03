@@ -1,0 +1,107 @@
+import Foundation
+
+enum PokemuxError: LocalizedError {
+    case unauthorized
+    case server(status: Int, message: String)
+    case badResponse
+
+    var errorDescription: String? {
+        switch self {
+        case .unauthorized: "Signed out"
+        case .server(_, let message): message
+        case .badResponse: "Pokemux sent an unreadable response"
+        }
+    }
+}
+
+/// HTTP and event-stream access to a Pokemux server. Sessions live in the shared cookie store.
+final class PokemuxClient: @unchecked Sendable {
+    let origin: URL
+    private let session: URLSession
+    private let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return decoder
+    }()
+
+    init(origin: URL) {
+        self.origin = origin
+        let configuration = URLSessionConfiguration.default
+        configuration.httpCookieStorage = .shared
+        configuration.timeoutIntervalForRequest = 60
+        session = URLSession(configuration: configuration)
+    }
+
+    private func request(_ path: String, method: String = "GET", json: [String: Any]? = nil) throws -> URLRequest {
+        var request = URLRequest(url: origin.appendingPathComponent(path))
+        request.httpMethod = method
+        if method == "POST" {
+            request.setValue(origin.absoluteString, forHTTPHeaderField: "Origin")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: json ?? [:])
+        }
+        return request
+    }
+
+    private func check(_ data: Data, _ response: URLResponse) throws {
+        guard let http = response as? HTTPURLResponse else { throw PokemuxError.badResponse }
+        guard http.statusCode == 200 else {
+            if http.statusCode == 401 { throw PokemuxError.unauthorized }
+            let message = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
+            throw PokemuxError.server(status: http.statusCode, message: message ?? "HTTP \(http.statusCode)")
+        }
+    }
+
+    func get<T: Decodable>(_ path: String, as type: T.Type = T.self) async throws -> T {
+        let (data, response) = try await session.data(for: request(path))
+        try check(data, response)
+        return try decoder.decode(T.self, from: data)
+    }
+
+    @discardableResult
+    func post<T: Decodable>(_ path: String, _ json: [String: Any] = [:], as type: T.Type = T.self) async throws -> T {
+        let (data, response) = try await session.data(for: request(path, method: "POST", json: json))
+        try check(data, response)
+        return try decoder.decode(T.self, from: data)
+    }
+
+    struct Empty: Decodable {}
+
+    /// Runs a terminal action (`input`, `key`, `viewport`, …) against one tab.
+    @discardableResult
+    func action<T: Decodable>(_ name: String, workspace: String, surface: String, _ fields: [String: Any] = [:], as type: T.Type = Empty.self) async throws -> T {
+        try await post("api/action", fields.merging(["action": name, "workspace_id": workspace, "surface_id": surface]) { $1 }, as: T.self)
+    }
+
+    /// The server pushes full terminal frames and tree updates on one stream per tab.
+    func events(workspace: String, surface: String) -> AsyncThrowingStream<SSEEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    var components = URLComponents(url: origin.appendingPathComponent("api/events"), resolvingAgainstBaseURL: false)!
+                    components.queryItems = [.init(name: "workspace", value: workspace), .init(name: "surface", value: surface), .init(name: "grid", value: "columns-v1")]
+                    var request = URLRequest(url: components.url!)
+                    request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                    request.timeoutInterval = 60
+                    let (bytes, response) = try await session.bytes(for: request)
+                    guard let http = response as? HTTPURLResponse else { throw PokemuxError.badResponse }
+                    if http.statusCode != 200 {
+                        var body = Data()
+                        for try await byte in bytes { body.append(byte) }
+                        try check(body, response)
+                    }
+                    var splitter = SSELineSplitter(), parser = SSEParser()
+                    for try await byte in bytes {
+                        if let line = splitter.feed(byte), let event = parser.feed(line: line) { continuation.yield(event) }
+                    }
+                    continuation.finish()
+                } catch { continuation.finish(throwing: error) }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    func decode<T: Decodable>(_ type: T.Type, from json: String) throws -> T {
+        try decoder.decode(T.self, from: Data(json.utf8))
+    }
+}

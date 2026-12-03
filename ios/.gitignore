@@ -4,3 +4,4 @@ Config/device.env
 build/
 state/
 xcuserdata/
+.DS_Store
