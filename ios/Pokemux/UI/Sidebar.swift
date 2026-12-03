@@ -18,6 +18,7 @@ struct Sidebar: View {
             .padding(.vertical, 8)
         }
         .background(Theme.chrome.ignoresSafeArea())
+        .accessibilityIdentifier("sidebar")
     }
 
     private struct Section { var title: String?; var workspaces: [TreeWorkspace] }

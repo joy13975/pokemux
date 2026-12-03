@@ -64,3 +64,62 @@ final class CompositionTests: XCTestCase {
         XCTAssertEqual(shown, ["k", "か", "かな", "か", ""])
     }
 }
+
+final class SwipeZonesTests: XCTestCase {
+    private let side: CGFloat = 400
+
+    func testShortSwipeArmsTheAdjacentTabOnlyAtFullDistance() {
+        XCTAssertEqual(SwipeZones.state(dx: -26, shortSide: side, hasPrevious: true, hasNext: true), .tab(direction: 1, progress: 0.5, armed: false))
+        XCTAssertEqual(SwipeZones.state(dx: -52, shortSide: side, hasPrevious: true, hasNext: true), .tab(direction: 1, progress: 1, armed: true))
+    }
+
+    func testRightSwipePastAQuarterPullsTheSidebarAndOpensPastFortyPercent() {
+        XCTAssertEqual(SwipeZones.state(dx: 120, shortSide: side, hasPrevious: true, hasNext: true), .drawer(distance: 120, opens: false))
+        XCTAssertEqual(SwipeZones.state(dx: 170, shortSide: side, hasPrevious: true, hasNext: true), .drawer(distance: 170, opens: true))
+    }
+
+    func testRightSwipeWithNoPreviousTabPullsTheSidebarFromTheFirstPixel() {
+        XCTAssertEqual(SwipeZones.state(dx: 10, shortSide: side, hasPrevious: false, hasNext: true), .drawer(distance: 10, opens: false))
+    }
+
+    func testLeftSwipeWithNoNextTabDoesNothing() {
+        XCTAssertEqual(SwipeZones.state(dx: -80, shortSide: side, hasPrevious: true, hasNext: false), .idle)
+    }
+}
+
+final class WheelTests: XCTestCase {
+    func testTravelBecomesWholeLinesAndKeepsTheFraction() {
+        var wheel = WheelAccumulator()
+        XCTAssertEqual(wheel.lines(forTravel: 18), 1)
+        XCTAssertEqual(wheel.lines(forTravel: 18), 2, "6 pt left over plus 18 pt makes 2 lines")
+        XCTAssertEqual(wheel.lines(forTravel: -30), -2)
+    }
+
+    func testMomentumTravelsVelocityTimesTauAndStops() {
+        var momentum = Momentum(velocity: 1000)
+        var total: CGFloat = 0
+        for _ in 0..<600 { total += momentum.advance(by: 1.0 / 60) }
+        XCTAssertEqual(total, 1000 * 0.3, accuracy: 1)
+        XCTAssertFalse(momentum.isMoving)
+    }
+}
+
+final class InputQueueTests: XCTestCase {
+    func testWheelLinesAtOnePositionMergeUpToOneHundred() {
+        var queue: [TerminalSession.Input] = [.scroll(lines: 60, col: 3, row: 4), .scroll(lines: 30, col: 3, row: 4), .scroll(lines: 30, col: 3, row: 4)]
+        XCTAssertEqual(InputQueue.takeNext(from: &queue), .scroll(lines: 90, col: 3, row: 4))
+        XCTAssertEqual(queue, [.scroll(lines: 30, col: 3, row: 4)])
+    }
+
+    func testOppositeDirectionsAndOtherInputsStayInOrder() {
+        var queue: [TerminalSession.Input] = [.scroll(lines: 2, col: 0, row: 0), .scroll(lines: -2, col: 0, row: 0), .key("Enter")]
+        XCTAssertEqual(InputQueue.takeNext(from: &queue), .scroll(lines: 2, col: 0, row: 0))
+        XCTAssertEqual(InputQueue.takeNext(from: &queue), .scroll(lines: -2, col: 0, row: 0))
+        XCTAssertEqual(InputQueue.takeNext(from: &queue), .key("Enter"))
+    }
+
+    func testTextStillMerges() {
+        var queue: [TerminalSession.Input] = [.text("a"), .text("b"), .key("Enter")]
+        XCTAssertEqual(InputQueue.takeNext(from: &queue), .text("ab"))
+    }
+}

@@ -10,6 +10,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var tree: Tree?
     @Published var workspaceId: String?
     @Published var surfaceId: String?
+    @Published var sidebarOpen = false
+    @Published private(set) var swipe = SwipeZones.State.idle
     let client: PokemuxClient
     let login: AppLogin
     let keyboard = KeyboardState()
@@ -72,6 +74,32 @@ final class AppModel: ObservableObject {
     var window: TreeWindow? { tree?.windows.first { $0.workspaces.contains { $0.id == workspaceId } } ?? tree?.windows.first }
     var workspace: TreeWorkspace? { window?.workspaces.first { $0.id == workspaceId } }
     var tabs: [TreeSurface] { workspace?.panes.flatMap(\.surfaces).filter { $0.type == "terminal" } ?? [] }
+
+    /// The tab one step from the current one, or nil at either end.
+    func adjacentTab(_ direction: Int) -> TreeSurface? {
+        guard let index = tabs.firstIndex(where: { $0.id == surfaceId }), tabs.indices.contains(index + direction) else { return nil }
+        return tabs[index + direction]
+    }
+
+    /// A horizontal swipe on the terminal: a short one switches tab on release, a long one to the right opens the sidebar.
+    func handleSwipe(_ event: Swipe, shortSide: CGFloat) {
+        func state(_ dx: CGFloat) -> SwipeZones.State {
+            SwipeZones.state(dx: dx, shortSide: shortSide, hasPrevious: adjacentTab(-1) != nil, hasNext: adjacentTab(1) != nil)
+        }
+        switch event {
+        case .moved(let dx):
+            swipe = state(dx)
+        case .ended(let dx):
+            swipe = .idle
+            switch state(dx) {
+            case .tab(let direction, _, true): surfaceId = adjacentTab(direction)?.id
+            case .drawer(_, true): withAnimation(.easeOut(duration: 0.2)) { sidebarOpen = true }
+            default: break
+            }
+        case .cancelled:
+            swipe = .idle
+        }
+    }
 
     func hasUnread(workspace id: String, surface: String? = nil) -> Bool {
         tree?.notifications.contains { $0.workspaceId == id && !$0.isRead && (surface == nil || $0.surfaceId == surface) } ?? false

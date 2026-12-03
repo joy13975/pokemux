@@ -1,0 +1,54 @@
+import XCTest
+
+/// Drives touch gestures on the terminal and saves screenshots for the checks in scripts/sim-gestures.sh.
+final class GestureTests: XCTestCase {
+    private func shot(_ name: String) throws {
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(try Fixture.env("PMX_SHOT_DIR"))/\(name).png"))
+    }
+
+    private func drag(_ app: XCUIApplication, from: CGVector, to: CGVector) {
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: from).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: to))
+        Thread.sleep(forTimeInterval: 1)
+    }
+
+    func testScrollbackScrollsOnThePrimaryScreen() throws {
+        let app = try Fixture.launch()
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        for line in 0..<60 { app.typeText("line\(line)\n") }
+        Thread.sleep(forTimeInterval: 1.5)
+        try shot("scroll-0-bottom")
+        app.buttons["hide-keyboard"].tap()
+        drag(app, from: CGVector(dx: 0.5, dy: 0.3), to: CGVector(dx: 0.5, dy: 0.7))
+        try shot("scroll-1-after-swipe-down")
+    }
+
+    func testShortSwipeSwitchesTabAndLongSwipeOpensSidebar() throws {
+        let app = try Fixture.launch()
+        try shot("swipe-0-start")
+        let sidebarRow = app.buttons.matching(NSPredicate(format: "label CONTAINS 'live browser test'")).firstMatch
+        XCTAssertFalse(sidebarRow.exists)
+        drag(app, from: CGVector(dx: 0.7, dy: 0.5), to: CGVector(dx: 0.5, dy: 0.5))
+        try shot("swipe-1-after-short-left")
+        drag(app, from: CGVector(dx: 0.1, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5))
+        Thread.sleep(forTimeInterval: 0.5)
+        try shot("swipe-2-after-long-right")
+        XCTAssertTrue(sidebarRow.waitForExistence(timeout: 3), "a long swipe right must open the sidebar")
+    }
+
+    func testWheelGoesToAFullScreenApplicationThatTakesTheMouse() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.typeText("printf '\\033[?1049h\\033[?1000h\\033[?1006h'; cat -v\n")
+        Thread.sleep(forTimeInterval: 2)
+        app.buttons["hide-keyboard"].tap()
+        try shot("wheel-0-before")
+        drag(app, from: CGVector(dx: 0.5, dy: 0.3), to: CGVector(dx: 0.5, dy: 0.7))
+        Thread.sleep(forTimeInterval: 1)
+        try shot("wheel-1-after-swipe-down")
+        drag(app, from: CGVector(dx: 0.5, dy: 0.7), to: CGVector(dx: 0.5, dy: 0.3))
+        try shot("wheel-2-after-swipe-up")
+    }
+}

@@ -123,6 +123,9 @@ final class GridModel {
     private var epoch: String?
     private var revision = -1
 
+    /// A full-screen application that takes the wheel (mouse modes 9, 1000, 1002, 1003 or alternate-scroll 1007): swipes become wheel lines, not scrollback.
+    var wheelMode: Bool { activeScreen == "alternate" && modes.contains { !$0.ansi && $0.on && [9, 1000, 1002, 1003, 1007].contains($0.code) } }
+
     /// True when the application inside the terminal asked for mouse reporting (DEC 9, 1000, 1002, 1003).
     var mouseReporting: Bool { modes.contains { !$0.ansi && $0.on && [9, 1000, 1002, 1003].contains($0.code) } }
 

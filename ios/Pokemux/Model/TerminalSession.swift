@@ -3,7 +3,7 @@ import SwiftUI
 /// One open tab: its event stream, the grid it draws, the phone-size lease, and ordered input delivery.
 @MainActor
 final class TerminalSession: ObservableObject {
-    enum Input: Equatable { case text(String), key(String) }
+    enum Input: Equatable { case text(String), key(String), scroll(lines: Int, col: Int, row: Int) }
 
     let grid = GridModel()
     @Published private(set) var revision = 0
@@ -121,15 +121,12 @@ final class TerminalSession: ObservableObject {
 
     private func drain() async {
         while !queue.isEmpty {
-            var next = queue.removeFirst()
-            if case .text(var text) = next {
-                while case .text(let more)? = queue.first, text.utf8.count + more.utf8.count <= 4096 { text += more; queue.removeFirst() }
-                next = .text(text)
-            }
+            let next = InputQueue.takeNext(from: &queue)
             do {
                 switch next {
                 case .text(let text): try await client.action("input", workspace: workspace, surface: surface, ["text": text], as: PokemuxClient.Empty.self)
                 case .key(let key): try await client.action("key", workspace: workspace, surface: surface, ["key": key], as: PokemuxClient.Empty.self)
+                case .scroll(let lines, let col, let row): try await client.action("scroll", workspace: workspace, surface: surface, ["delta_lines": lines, "col": col, "row": row], as: PokemuxClient.Empty.self)
                 }
             } catch PokemuxError.unauthorized {
                 onSignedOut(); queue.removeAll()

@@ -65,3 +65,25 @@ enum InputRouting {
         return prefix + (modifiers.contains(.shift) && !modifiers.contains(.control) ? character.uppercased() : character.lowercased())
     }
 }
+
+/// Sends queued inputs in order, merging neighbours that mean the same thing as one request.
+enum InputQueue {
+    static let maxTextBytes = 4096
+    static let maxWheelLines = 100
+
+    static func takeNext(from queue: inout [TerminalSession.Input]) -> TerminalSession.Input {
+        let first = queue.removeFirst()
+        switch first {
+        case .text(var text):
+            while case .text(let more)? = queue.first, text.utf8.count + more.utf8.count <= maxTextBytes { text += more; queue.removeFirst() }
+            return .text(text)
+        case .scroll(var lines, let col, let row):
+            // One wheel request takes at most 100 lines, and lines of one direction at one position add up.
+            while case .scroll(let more, let nextCol, let nextRow)? = queue.first, nextCol == col, nextRow == row,
+                  more.signum() == lines.signum(), abs(lines + more) <= maxWheelLines { lines += more; queue.removeFirst() }
+            return .scroll(lines: lines, col: col, row: row)
+        case .key:
+            return first
+        }
+    }
+}

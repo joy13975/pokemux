@@ -111,4 +111,13 @@ final class GridModelTests: XCTestCase {
         try grid.apply(frame(full(revision: 2, spans: "[]", extra: #","modes":[{"code":1000,"ansi":true,"on":true}]"#)))
         XCTAssertFalse(grid.mouseReporting)
     }
+
+    func testWheelModeNeedsTheAlternateScreenAndAMouseOrAlternateScrollMode() throws {
+        let grid = GridModel()
+        try grid.apply(frame(full(revision: 1, spans: "[]", extra: #","modes":[{"code":1007,"ansi":false,"on":true}]"#)))
+        XCTAssertFalse(grid.wheelMode, "primary screen scrolls its own history")
+        let alternate = full(revision: 2, spans: "[]", extra: #","modes":[{"code":1007,"ansi":false,"on":true}]"#).replacingOccurrences(of: "\"primary\"", with: "\"alternate\"")
+        try grid.apply(frame(alternate))
+        XCTAssertTrue(grid.wheelMode)
+    }
 }

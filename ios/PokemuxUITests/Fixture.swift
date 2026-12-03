@@ -5,10 +5,10 @@ import XCTest
 enum Fixture {
     static func env(_ key: String) throws -> String { try XCTUnwrap(ProcessInfo.processInfo.environment[key], "\(key) is not set") }
 
-    static func launch() throws -> XCUIApplication {
+    static func launch(surfaceKey: String = "PMX_SURFACE") throws -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-PokemuxOrigin", try env("PMX_ORIGIN"), "-PokemuxSession", try env("PMX_SESSION"),
-                               "-PokemuxStartWorkspace", try env("PMX_WORKSPACE"), "-PokemuxStartSurface", try env("PMX_SURFACE")]
+                               "-PokemuxStartWorkspace", try env("PMX_WORKSPACE"), "-PokemuxStartSurface", try env(surfaceKey)]
         app.launch()
         return app
     }

@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// Hosts the canvas and a scroll view whose only job is to supply scrolling; the canvas repaints from its offset.
-final class TerminalContainerView: UIView, UIScrollViewDelegate {
+final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     let canvas = TerminalCanvasView()
     let scrollView = UIScrollView()
     let input = TerminalInputView()
@@ -11,6 +11,14 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate {
     private var fitTimer: Timer?
     /// Stays true until the user scrolls away from the bottom, so a resize (keyboard) keeps the newest lines in view.
     private var followsBottom = true
+    var onSwipe: ((Swipe, CGFloat) -> Void)?
+    private let swipePan = UIPanGestureRecognizer()
+    private let wheelPan = UIPanGestureRecognizer()
+    private var wheel = WheelAccumulator()
+    private var wheelTravel: CGFloat = 0
+    private var momentum: Momentum?
+    private var momentumLink: CADisplayLink?
+    private var momentumPoint = CGPoint.zero
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -26,6 +34,80 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate {
         input.caretRect = { [weak self] in self?.canvas.cursorRect() ?? .zero }
         addSubview(input)
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+        for pan in [swipePan, wheelPan] { pan.delegate = self; addGestureRecognizer(pan) }
+        swipePan.addTarget(self, action: #selector(swiped))
+        wheelPan.addTarget(self, action: #selector(wheeled))
+    }
+
+    // MARK: Gestures
+
+    /// Scrollback scrolls natively; a full-screen application that takes the wheel gets wheel lines instead. A mostly horizontal drag switches tabs or pulls the sidebar.
+    override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        guard let pan = recognizer as? UIPanGestureRecognizer else { return true }
+        let velocity = pan.velocity(in: self)
+        if pan === swipePan { return abs(velocity.x) > 2 * abs(velocity.y) }
+        return session?.grid.wheelMode == true && abs(velocity.y) >= abs(velocity.x)
+    }
+
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+    @objc private func swiped(_ pan: UIPanGestureRecognizer) {
+        let shortSide = min(window?.bounds.width ?? bounds.width, window?.bounds.height ?? bounds.height)
+        let travel = pan.translation(in: self).x
+        switch pan.state {
+        case .changed: onSwipe?(.moved(travel), shortSide)
+        case .ended: onSwipe?(.ended(travel), shortSide)
+        case .cancelled, .failed: onSwipe?(.cancelled, shortSide)
+        default: break
+        }
+    }
+
+    @objc private func wheeled(_ pan: UIPanGestureRecognizer) {
+        switch pan.state {
+        case .began:
+            stopMomentum(); wheel.reset(); wheelTravel = 0
+        case .changed:
+            let travel = pan.translation(in: self).y
+            sendWheel(points: travel - wheelTravel, at: pan.location(in: self))
+            wheelTravel = travel
+        case .ended:
+            momentumPoint = pan.location(in: self)
+            let velocity = pan.velocity(in: self).y
+            let coasting = Momentum(velocity: velocity)
+            guard coasting.isMoving else { return }
+            momentum = coasting
+            let link = CADisplayLink(target: self, selector: #selector(coast))
+            link.add(to: .main, forMode: .common)
+            momentumLink = link
+        default:
+            break
+        }
+    }
+
+    @objc private func coast(_ link: CADisplayLink) {
+        guard var coasting = momentum, session?.grid.wheelMode == true else { return stopMomentum() }
+        sendWheel(points: coasting.advance(by: CGFloat(link.targetTimestamp - link.timestamp)), at: momentumPoint)
+        momentum = coasting
+        if !coasting.isMoving { stopMomentum() }
+    }
+
+    private func stopMomentum() {
+        momentumLink?.invalidate(); momentumLink = nil; momentum = nil
+    }
+
+    /// Finger travel down scrolls toward earlier output, as the web client does.
+    private func sendWheel(points: CGFloat, at point: CGPoint) {
+        guard let grid = session?.grid else { return }
+        let lines = wheel.lines(forTravel: points)
+        guard lines != 0 else { return }
+        let col = min(max(0, Int(floor((point.x - TerminalCanvasView.inset) / canvas.cellWidth))), grid.columns - 1)
+        let row = min(max(0, Int(floor(point.y / canvas.lineHeight))), grid.rows - 1)
+        session?.send(.scroll(lines: lines, col: col, row: row))
+    }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { stopMomentum() }
     }
 
     /// A tap on the terminal is the only thing that brings the keyboard up by itself.
@@ -69,6 +151,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate {
         let contentHeight = max(bounds.height, CGFloat(lineCount) * canvas.lineHeight)
         let width = max(bounds.width, CGFloat(session.grid.columns) * canvas.cellWidth + 2 * TerminalCanvasView.inset)
         scrollView.contentSize = CGSize(width: width, height: contentHeight)
+        scrollView.isScrollEnabled = !session.grid.wheelMode
         if followsBottom || scrollView.contentSize.height <= bounds.height {
             scrollView.contentOffset = CGPoint(x: scrollView.contentOffset.x, y: max(0, contentHeight - bounds.height))
         }
@@ -88,11 +171,13 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate {
 struct TerminalScreen: UIViewRepresentable {
     @ObservedObject var session: TerminalSession
     @ObservedObject var keyboard: KeyboardState
+    var onSwipe: (Swipe, CGFloat) -> Void
 
     func makeUIView(context: Context) -> TerminalContainerView {
         let view = TerminalContainerView()
         view.session = session
         view.input.keyboard = keyboard
+        view.onSwipe = onSwipe
         return view
     }
 
