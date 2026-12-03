@@ -612,7 +612,7 @@ function editCustomization(kind,id){const item=preferences[kind].find(c=>c.id===
  if($('deleteCustom'))$('deleteCustom').onclick=()=>{$('dialog').close();openDialog('Delete '+item.name+'?',`<p>Remove this saved ${shortcut?'shortcut':'snippet'} from this browser?</p><div class="dialogactions"><button class="secondarybutton" id="keepCustom">Keep</button><button class="primary dangerbutton" id="confirmDeleteCustom">Delete</button></div>`);$('keepCustom').onclick=()=>editCustomization(kind,id);$('confirmDeleteCustom').onclick=()=>{preferences[kind].splice(preferences[kind].indexOf(item),1);persistPreferences();$('dialog').close();render();keyboardDialog(shortcut?'customize':'snippets')}};
 }
 
-function newTab(){const workspace=current;editName('New terminal tab','Terminal',name=>api('manage',{action:'new-tab',window_id:workspace.window,workspace_id:workspace.id,name}),'Create',result=>{if(current.id!==workspace.id)selectWorkspace(workspace.id);const p=current.panes.find(p=>p.tabs.some(t=>t.id===result.surface_id));if(p)selectSurface(p.id,result.surface_id)})}
+function newTab(){const workspace=current;editName('New terminal tab','Terminal',name=>manageWithFit({action:'new-tab',window_id:workspace.window,workspace_id:workspace.id,name}),'Create',result=>{if(current.id!==workspace.id)selectWorkspace(workspace.id);const p=current.panes.find(p=>p.tabs.some(t=>t.id===result.surface_id));if(p)selectSurface(p.id,result.surface_id)})}
 function editName(title,value,apply,submit='Save name',afterSave){openDialog(title,`<label for="newName" class="small muted">Name</label><input id="newName" value="${esc(value)}" maxlength="100"><div class="dialogactions"><button class="secondarybutton" id="cancel">Cancel</button><button class="primary" id="saveName">${submit}</button></div>`);$('newName').focus({preventScroll:true});$('newName').select();$('cancel').onclick=()=>$('dialog').close();$('saveName').onclick=async()=>{const name=$('newName').value.trim();if(!name){$('newName').setAttribute('aria-invalid','true');return}const button=$('saveName');if(button.disabled)return;button.disabled=true;try{const result=await apply(name);$('dialog').close();await loadTree();afterSave?.(result)}catch(error){say(error.message);button.disabled=false}};$('newName').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('saveName').click()}}}
 let recoveringTab=false;
 async function recoverClosedTab(){
@@ -728,12 +728,19 @@ function phoneGeometry(fit,output){
  return {width,textSize,screen,height,geometry:[screen,height].join('/')};
 }
 // With the cell metrics of an earlier fit, a new tab can ask for its phone size in the stream request instead of after its first frame.
-function phoneFitRequest(){
+function phoneFitSize(){
  const output=inputSurface();
- if(phoneFit||!phoneLayout()||!output||output===phoneFitPaused||document.hidden||!phoneMetrics)return null;
+ if(!phoneLayout()||!output||document.hidden||!phoneMetrics)return null;
  const size=phoneGeometry({},output),{cell,line,textSize}=phoneMetrics;
  if(size.textSize!==textSize||!(size.width>=cell&&size.height>=line))return null;
  return {...size,columns:Math.floor(size.width/cell),rows:Math.floor(size.height/line)};
+}
+function phoneFitRequest(){return phoneFit||inputSurface()===phoneFitPaused?null:phoneFitSize()}
+async function manageWithFit(body){
+ const size=phoneFitSize();
+ const result=await api('manage',size?{...body,fit:{columns:size.columns,rows:size.rows,client_id:phoneClientId??=crypto.randomUUID(),generation:++phoneGeneration}}:body);
+ phoneGeneration=Math.max(phoneGeneration,result.viewport_generation||0);
+ return result;
 }
 function adoptPhoneFit(request,target,result){
  if(phoneFit||current?.id!==target.workspace_id||activeSurface().id!==target.surface_id)return;

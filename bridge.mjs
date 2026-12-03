@@ -207,7 +207,16 @@ export class CmuxBridge extends EventEmitter {
     if (body.action === 'new-tab') {
       const result = await this.rpc('surface.create', { workspace_id: workspace.id, type: 'terminal', focus: false });
       await this.rpc('surface.action', { workspace_id: workspace.id, surface_id: result.surface_id, action: 'rename', title: body.name });
-      return result;
+      if (!body.fit) return result;
+      // cmux needs ~500 ms for a new surface's first resize; starting it now hides that behind the page selecting the tab and attaching its stream.
+      try {
+        const { viewport_generation } = await this.leasePhoneViewport({ workspace_id: workspace.id, surface_id: result.surface_id }, { client_id: body.fit.client_id, viewport_generation: body.fit.generation, viewport_columns: body.fit.columns, viewport_rows: body.fit.rows, claim: true });
+        return { ...result, viewport_generation };
+      } catch (error) {
+        if (!(error instanceof RequestError)) throw error;
+        console.error('Phone sizing for the new tab failed:', error.message);
+        return result;
+      }
     }
     if (body.action === 'rename-workspace') {
       if (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 120) throw new RequestError(400, 'Workspace name required');

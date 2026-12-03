@@ -245,3 +245,45 @@ test('a phone fit that cmux rejects on the stream pauses fitting and shows why',
   assert.equal(viewportActions(w).length,before,'A rejected fit must not retry through the old handshake');
  }finally{w.close()}
 });
+
+test('a new tab created from the phone carries the phone size and keeps later sizing generations ahead of the claim made for it',async()=>{
+ const dom=phoneClient(),w=dom.window,d=w.document,manage=[];
+ try{
+  const fetch=w.fetch;
+  w.fetch=async(path,options)=>{
+   const response=await fetch(path,options),body=options?.body&&JSON.parse(options.body);
+   if(path==='/api/action'&&body.action==='viewport'&&!body.clear)return {...response,json:async()=>({columns:52,rows:42,viewport_generation:3})};
+   if(path==='/api/manage'){manage.push(body);return {...response,json:async()=>({surface_id:'created-tab',viewport_generation:40})}}
+   return response;
+  };
+  Object.defineProperties(w.HTMLElement.prototype,{
+   clientWidth:{configurable:true,get(){return this.classList.contains('terminalwrap')?428:0}},
+   clientHeight:{configurable:true,get(){return this.classList.contains('terminalwrap')?810:0}}
+  });
+  startPhoneStream(w);
+  await tick(w);
+  d.querySelector('#appActions').click();
+  d.querySelector('#menuNewTab').click();
+  d.querySelector('#saveName').click();
+  await tick(w);
+  assert.equal(manage.length,1);
+  assert.match(manage[0].fit.client_id,/^[0-9a-f-]{36}$/);
+  assert.deepEqual([manage[0].fit.columns>0,manage[0].fit.rows>0,Number.isInteger(manage[0].fit.generation)],[true,true,true]);
+  w.fixture.switchSurface();
+  assert.ok(Number(/generation=(\d+)$/.exec(w.streams.at(-1).url)[1])>40,'A generation at or below the one cmux saw for the new tab would be treated as stale');
+ }finally{w.close()}
+});
+
+test('a new tab created while phone sizing is unknown sends no phone size',async()=>{
+ const dom=phoneClient(),w=dom.window,d=w.document,manage=[];
+ try{
+  const fetch=w.fetch;
+  w.fetch=async(path,options)=>{if(path==='/api/manage'){manage.push(JSON.parse(options.body));return {ok:true,status:200,json:async()=>({surface_id:'created-tab'})}}return fetch(path,options)};
+  d.querySelector('#appActions').click();
+  d.querySelector('#menuNewTab').click();
+  d.querySelector('#saveName').click();
+  await tick(w);
+  assert.equal(manage.length,1);
+  assert.equal('fit' in manage[0],false);
+ }finally{w.close()}
+});
