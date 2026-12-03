@@ -66,7 +66,7 @@ bridge.rpc=async(method,params)=>{validateFixtureRPC(method,params,ownership);co
  return result};
 await bridge.initialize();
 const inventory=bridge.tree.bind(bridge);
-bridge.manage=CmuxBridge.prototype.manage.bind({tree:inventory,rpc:bridge.rpc.bind(bridge)});
+bridge.manage=CmuxBridge.prototype.manage.bind({tree:inventory,rpc:bridge.rpc.bind(bridge),leasePhoneViewport:bridge.leasePhoneViewport.bind(bridge)});
 bridge.tree=async()=>{const t=await inventory();return {...t,notifications:t.notifications.filter(n=>ownership.workspaces.has(n.workspace_id)),windows:t.windows.filter(w=>w.id===window.id).map(w=>({...w,groups:w.groups.filter(g=>ownership.groups.has(g.id)),workspaces:w.workspaces.filter(ws=>ownership.workspaces.has(ws.id))}))};};
 const authFile=new URL('../state/browser-fixture-passkeys.json',import.meta.url);
 auth=new Passkeys({origin:'http://localhost:4391',ownerLogin:'fixture@example.invalid',file:authFile});await auth.initialize();
