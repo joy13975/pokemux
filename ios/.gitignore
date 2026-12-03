@@ -1,0 +1,6 @@
+.no-worktree-required
+Config/Local.xcconfig
+Config/device.env
+build/
+state/
+xcuserdata/
