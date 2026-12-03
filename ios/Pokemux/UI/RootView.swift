@@ -56,23 +56,30 @@ struct RootView: View {
 
 struct TerminalPane: View {
     @StateObject private var session: TerminalSession
+    @ObservedObject private var keyboard: KeyboardState
 
     init(model: AppModel, workspace: String, surface: String) {
+        keyboard = model.keyboard
         _session = StateObject(wrappedValue: TerminalSession(
             client: model.client, workspace: workspace, surface: surface,
             onTree: { [weak model] in model?.apply(tree: $0) }, onSignedOut: { [weak model] in model?.signOut() }))
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        VStack(spacing: 0) {
+            ZStack(alignment: .bottom) {
+                TerminalScreen(session: session, keyboard: keyboard)
+                if let status = session.status {
+                    Text(status).font(.footnote).foregroundStyle(Theme.ink)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Theme.raised, in: Capsule()).padding(.bottom, 8)
+                }
+            }
+            if keyboard.wanted { ShortcutStrip(keyboard: keyboard, session: session) }
+        }
+        .background {
             Color(red: Double(session.grid.background.red) / 255, green: Double(session.grid.background.green) / 255, blue: Double(session.grid.background.blue) / 255)
                 .ignoresSafeArea()
-            TerminalScreen(session: session)
-            if let status = session.status {
-                Text(status).font(.footnote).foregroundStyle(Theme.ink)
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(Theme.raised, in: Capsule()).padding(.bottom, 8)
-            }
         }
         .onAppear { session.start() }
         .onDisappear { session.stop() }

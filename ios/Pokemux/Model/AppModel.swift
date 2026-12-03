@@ -12,6 +12,7 @@ final class AppModel: ObservableObject {
     @Published var surfaceId: String?
     let client: PokemuxClient
     let login: AppLogin
+    let keyboard = KeyboardState()
     #if DEBUG
     private var pendingStart = PokemuxConfig.debugStart
     #endif

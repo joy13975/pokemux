@@ -3,7 +3,7 @@ import SwiftUI
 /// One open tab: its event stream, the grid it draws, the phone-size lease, and ordered input delivery.
 @MainActor
 final class TerminalSession: ObservableObject {
-    enum Input { case text(String), key(String) }
+    enum Input: Equatable { case text(String), key(String) }
 
     let grid = GridModel()
     @Published private(set) var revision = 0
