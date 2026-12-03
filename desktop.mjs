@@ -2,6 +2,8 @@ import { comboEvents, textEvents, encodeInput, encodeAck, parseMessage, h264Code
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const holdDelay = 500;
+// An unexpected drop retries after 0.5 s, doubling to 5 s, until the Desktop screen closes or the page hides.
+const firstRetryDelay = 500, longestRetryDelay = 5000;
 export class DesktopPointer {
  constructor({ send, view, sensitivity }) { Object.assign(this,{send,view,sensitivity}); this.contacts = new Map(); this.x = this.y = .5; this.zoom = 1; }
  resize(width, height, visibleWidth, visibleHeight) { Object.assign(this, { width, height, visibleWidth, visibleHeight }); this.paint(); }
@@ -95,7 +97,7 @@ export function bindDesktopInput(input, { text, key, paste = text, focus = () =>
 
 export class DesktopView {
  constructor({ stage, canvas, input, cursor, status, start, paste, state, focus, text, key, sensitivity, viewportRect = element => element.getBoundingClientRect() }) {
-  Object.assign(this, { stage, canvas, input, cursor, status, start, paste, state }); this.epoch = 0; this.queue = Promise.resolve();
+  Object.assign(this, { stage, canvas, input, cursor, status, start, paste, state }); this.epoch = 0; this.attempt = 0; this.queue = Promise.resolve();
   this.pointer = new DesktopPointer({ sensitivity, send: event => this.emit(event), view: view => {
    Object.assign(canvas.style, { left:view.left+'px',top:view.top+'px',width:view.width+'px',height:view.height+'px' });
    Object.assign(cursor.style, { left:(view.left+view.pointer.x*view.width)+'px',top:(view.top+view.pointer.y*view.height)+'px' });
@@ -142,7 +144,7 @@ export class DesktopView {
         if(epoch!==this.epoch)return;const pending=this.pending.get(decoded.timestamp);if(!pending)throw Error('Desktop frame has no matching timestamp');
         this.canvas.getContext('2d').drawImage(decoded,0,0);this.pending.delete(decoded.timestamp);bytes-=pending.data.byteLength;
         socket.send(encodeAck(pending.generation,pending.sequence,performance.now()-pending.arrived));
-        if(!this.ready){this.ready=true;this.message('');this.state(true);}
+        if(!this.ready){this.ready=true;this.attempt=0;this.message('');this.state(true);}
        }catch(error){this.fail(error.message)}finally{decoded.close()}
       },error:error=>this.fail(error.message)});
       this.decoder.configure({codec:h264Codec(frame.data),codedWidth:frame.width,codedHeight:frame.height,optimizeForLatency:true});
@@ -150,8 +152,9 @@ export class DesktopView {
      this.decoder.decode(new EncodedVideoChunk({type:frame.keyframe?'key':'delta',timestamp:frame.timestamp,data:frame.data}));
     }catch(error){this.fail(error.message)}
    };
-   socket.onclose=event=>{if(epoch===this.epoch)this.fail(event.code===4001?'Control moved to another viewer. Tap Reconnect to take it back.':'Desktop disconnected. Tap Reconnect to try again.');};
-   socket.onerror=()=>{if(epoch===this.epoch)this.message('Desktop connection failed. Check the Mac bridge log, then Reconnect.');};
+   // A browser reports a failed or dropped socket as an error followed by a close.
+   socket.onclose=event=>{if(epoch!==this.epoch)return;if(event.code===4001)this.fail('Control moved to another viewer. Tap Reconnect to take it back.',false);else this.fail(socket.errored?'Desktop connection failed. Check the Mac bridge log.':'Desktop disconnected.');};
+   socket.onerror=()=>{socket.errored=true;};
   }catch(error){if(epoch===this.epoch)this.fail(error.message)}
  }
  send(action,value) {
@@ -170,9 +173,14 @@ export class DesktopView {
   });
   this.queue=delivery.catch(error=>{this.message(error.message);return false;});return this.queue;
  }
- fail(message) { this.disconnect();this.message(message); }
+ fail(message, retry = true) {
+  this.disconnect();
+  if (!retry) { this.message(message); return; }
+  this.message(message.replace(/[.…]*$/, '.') + ' Reconnecting…');
+  this.retryTimer = setTimeout(() => this.connect(), Math.min(longestRetryDelay, firstRetryDelay * 2 ** this.attempt++));
+ }
  disconnect() {
-  this.pointer.cancel();this.epoch++;this.ready=false;this.state(false);
+  clearTimeout(this.retryTimer);this.pointer.cancel();this.epoch++;this.ready=false;this.state(false);
   const socket=this.socket;this.socket=null;if(socket&&socket.readyState<WebSocket.CLOSING)socket.close();
   if(this.decoder&&this.decoder.state!=='closed')this.decoder.close();this.decoder=null;this.generation=0;this.pending?.clear();
  }

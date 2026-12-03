@@ -94,3 +94,69 @@ test('closely spaced parallel fingers scroll despite staggered pointer events in
  p.down(1,100,100,0);p.down(2,140,100,5);p.move(1,100,140,100);p.move(2,140,140,105);p.up(1,100,140,150);p.up(2,140,140,155);
  assert.ok(sent.some(e=>e.type==='wheel'));assert.equal(p.zoom,1);assert.equal(sent.filter(e=>e.type==='buttonDown').length,0);
 });
+
+function reconnectHarness(mock,{decoder=true}={}){
+ mock.timers.enable({apis:['setTimeout']});
+ const saved={};for(const key of ['document','location','ResizeObserver','WebSocket','VideoDecoder','EncodedVideoChunk'])saved[key]=Object.getOwnPropertyDescriptor(globalThis,key);
+ const sockets=[],listeners={},starts=[];
+ class FakeSocket{static OPEN=1;static CLOSING=2;static CLOSED=3;constructor(url,protocol){this.url=String(url);this.protocol=protocol;this.readyState=1;sockets.push(this)}close(){this.readyState=3}send(){}}
+ const define=(key,value)=>Object.defineProperty(globalThis,key,{value,configurable:true,writable:true});
+ define('document',{hidden:false,addEventListener:(type,fn)=>{listeners[type]=fn},removeEventListener(){}});
+ define('location',{href:'https://pokemux.test/',protocol:'https:'});
+ define('ResizeObserver',class{observe(){}disconnect(){}});
+ define('WebSocket',FakeSocket);
+ if(decoder){define('VideoDecoder',class{});define('EncodedVideoChunk',class{})}else{delete globalThis.VideoDecoder}
+ const page=new JSDOM('<div id=stage></div><canvas id=canvas width=1280 height=720></canvas><textarea id=input></textarea><svg id=cursor></svg><p id=status hidden></p>').window.document,element=id=>page.getElementById(id);
+ let failStart=false;
+ const view=new DesktopView({stage:element('stage'),canvas:element('canvas'),input:element('input'),cursor:element('cursor'),status:element('status'),start:async()=>{starts.push(1);if(failStart)throw new Error('Desktop host is unavailable')},paste(){},state(){},focus(){},text(){},key(){},sensitivity});
+ return {view,sockets,starts,listeners,failStart:value=>{failStart=value},status:()=>view.status.textContent,
+  restore(){view.destroy();for(const [key,descriptor] of Object.entries(saved)){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key]}mock.timers.reset()}};
+}
+const settle=async()=>{for(let n=0;n<6;n++)await new Promise(setImmediate)};
+test('an unexpected disconnect reconnects by itself with a growing, capped delay and never takes control',async({mock})=>{
+ const h=reconnectHarness(mock);
+ try{
+  await h.view.connect();await settle();assert.equal(h.sockets.length,1);
+  const delays=[500,1000,2000,4000,5000,5000];
+  for(const [attempt,delay] of delays.entries()){
+   h.sockets.at(-1).onclose({code:1006});
+   assert.match(h.status(),/Desktop disconnected\. Reconnecting/);assert.equal(h.view.status.hidden,false);
+   const before=h.sockets.length;
+   mock.timers.tick(delay-1);await settle();assert.equal(h.sockets.length,before,`attempt ${attempt+1} waits ${delay} ms`);
+   mock.timers.tick(1);await settle();assert.equal(h.sockets.length,before+1);
+   assert.equal(new URL(h.sockets.at(-1).url).search,'','An automatic reconnect never takes control from another viewer');
+  }
+  assert.equal(h.starts.length,delays.length+1,'Each attempt asks the Mac bridge to start the desktop session again');
+ }finally{h.restore()}
+});
+test('a failed start retries too',async({mock})=>{
+ const h=reconnectHarness(mock);
+ try{
+  h.failStart(true);await h.view.connect();await settle();
+  assert.match(h.status(),/Desktop host is unavailable\. Reconnecting/);assert.equal(h.sockets.length,0);
+  h.failStart(false);mock.timers.tick(500);await settle();assert.equal(h.sockets.length,1);
+ }finally{h.restore()}
+});
+test('control moving to another viewer and an undecodable browser do not retry',async({mock})=>{
+ const h=reconnectHarness(mock);
+ try{
+  await h.view.connect();await settle();h.sockets[0].onclose({code:4001});
+  assert.match(h.status(),/another viewer\. Tap Reconnect/);mock.timers.tick(120000);await settle();assert.equal(h.sockets.length,1,'The displaced viewer waits for the user');
+ }finally{h.restore()}
+ const none=reconnectHarness(mock,{decoder:false});
+ try{
+  await none.view.connect();assert.match(none.status(),/cannot decode/);mock.timers.tick(120000);await settle();assert.equal(none.starts.length,0);assert.equal(none.sockets.length,0);
+ }finally{none.restore()}
+});
+test('Reconnect, leaving the screen and hiding the page cancel a pending automatic retry',async({mock})=>{
+ const h=reconnectHarness(mock);
+ try{
+  await h.view.connect();await settle();h.sockets[0].onclose({code:1006});
+  await h.view.connect(true);await settle();assert.equal(h.sockets.length,2);assert.equal(new URL(h.sockets[1].url).search,'?take=1');
+  mock.timers.tick(60000);await settle();assert.equal(h.sockets.length,2,'The manual Reconnect replaced the pending retry');
+  h.sockets[1].onclose({code:1006});document.hidden=true;h.listeners.visibilitychange();
+  mock.timers.tick(60000);await settle();assert.equal(h.sockets.length,2,'A hidden page does not reconnect in the background');
+  document.hidden=false;h.listeners.visibilitychange();await settle();assert.equal(h.sockets.length,3,'Coming back reconnects at once');
+  h.sockets[2].onclose({code:1006});h.view.destroy();mock.timers.tick(60000);await settle();assert.equal(h.sockets.length,3,'Leaving the Desktop screen stops retrying');
+ }finally{h.restore()}
+});
