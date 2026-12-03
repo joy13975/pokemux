@@ -12,7 +12,7 @@ for(const mode of ['login','register','existing','retry','cancel'])test(`setup a
  const credential=async()=>{credentialCalls++;if(mode==='cancel')throw new Error('Passkey canceled');return {id:'verified-credential'}};
  runInNewContext(readFileSync(new URL('../setup.mjs',import.meta.url),'utf8'),{
   window:Object.assign(dom.window,{SimpleWebAuthnBrowser:{startRegistration:credential,startAuthentication:credential}}),document:d,
-  location:{replace:path=>navigations.push(path)},fetch:async(path,options)=>{
+  location:{search:'',replace:path=>navigations.push(path)},URLSearchParams,fetch:async(path,options)=>{
    calls.push(path);let result={};
    if(path==='/api/auth')result={authenticated,registered:mode!=='register'};
    else if(path.endsWith('-verify')){assert.equal(JSON.parse(options.body).id,'verified-credential');authenticated=true;result={authenticated:true}};
@@ -40,7 +40,7 @@ test('automatic passkey cancellation allows one manual retry without looping or 
  let calls=0,authenticated=false,release;const navigations=[];
  runInNewContext(readFileSync(new URL('../setup.mjs',import.meta.url),'utf8'),{
   window:Object.assign(dom.window,{SimpleWebAuthnBrowser:{startAuthentication:async()=>{calls++;if(calls===1)throw new Error('Canceled');await new Promise(resolve=>release=resolve);return {id:'retry'}}}}),document:d,
-  location:{replace:p=>navigations.push(p)},fetch:async(path)=>{if(path.endsWith('-verify'))authenticated=true;return {ok:true,json:async()=>path==='/api/auth'?{registered:true,authenticated}:{}}}
+  location:{search:'',replace:p=>navigations.push(p)},URLSearchParams,fetch:async(path)=>{if(path.endsWith('-verify'))authenticated=true;return {ok:true,json:async()=>path==='/api/auth'?{registered:true,authenticated}:{}}}
  });
  const settle=()=>new Promise(resolve=>setImmediate(resolve));
  try{
@@ -58,13 +58,28 @@ test('automatic passkey waits for document focus after Safari address-bar naviga
  Object.defineProperty(d,'hasFocus',{value:()=>focused});
  runInNewContext(readFileSync(new URL('../setup.mjs',import.meta.url),'utf8'),{
   window:Object.assign(dom.window,{SimpleWebAuthnBrowser:{startAuthentication:async()=>{calls++;throw new Error('Canceled')}}}),document:d,
-  location:{replace:()=>assert.fail('Canceled ceremony cannot navigate')},fetch:async()=>({ok:true,json:async()=>({registered:true,authenticated:false})})
+  location:{search:'',replace:()=>assert.fail('Canceled ceremony cannot navigate')},URLSearchParams,fetch:async()=>({ok:true,json:async()=>({registered:true,authenticated:false})})
  });
  const settle=()=>new Promise(resolve=>setImmediate(resolve));
  try{
   await settle();assert.equal(calls,0,'WebAuthn must not start before Safari gives the document focus');
   focused=true;dom.window.dispatchEvent(new dom.window.Event('focus'));await settle();assert.equal(calls,1);
   dom.window.dispatchEvent(new dom.window.Event('focus'));d.dispatchEvent(new dom.window.Event('visibilitychange'));await settle();assert.equal(calls,1,'Returning from canceled sheet must not launch another');
+ }finally{dom.window.close()}
+});
+
+test('app sign-in hands the session to the app instead of opening terminals',async()=>{
+ const dom=new JSDOM(readFileSync(new URL('../setup.html',import.meta.url),'utf8'),{pretendToBeVisual:true}),d=dom.window.document,calls=[],location={search:'?app_challenge=C'.padEnd(60,'c')+'&app_state='+'s'.repeat(24),replace:()=>assert.fail('The app flow must not open terminals'),href:''};
+ Object.defineProperty(d,'hasFocus',{value:()=>true});
+ runInNewContext(readFileSync(new URL('../setup.mjs',import.meta.url),'utf8'),{
+  window:Object.assign(dom.window,{SimpleWebAuthnBrowser:{}}),document:d,location,URLSearchParams,
+  fetch:async(path,options)=>{calls.push([path,options?.body]);return {ok:true,json:async()=>path==='/api/auth'?{registered:true,authenticated:true}:{code:'a'.repeat(64)}}}
+ });
+ try{
+  await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));
+  assert.equal(calls.some(([path])=>path==='/api/connect'),false);
+  assert.deepEqual(JSON.parse(calls.find(([path])=>path==='/api/app/code')[1]),{challenge:new URLSearchParams(location.search).get('app_challenge')});
+  assert.equal(location.href,'pokemux://auth?code='+'a'.repeat(64)+'&state='+'s'.repeat(24));
  }finally{dom.window.close()}
 });
 

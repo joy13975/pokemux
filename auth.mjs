@@ -1,9 +1,10 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { generateRegistrationOptions, verifyRegistrationResponse, generateAuthenticationOptions, verifyAuthenticationResponse } from '@simplewebauthn/server';
 import { loadJSON, privateJSON, RequestError } from './bridge.mjs';
-const sessionSeconds = 12 * 3600;
+const sessionSeconds = 12 * 3600, appCodeSeconds = 60, maxAppCodes = 16;
 export class Passkeys {
   sessions = new Map();
+  appCodes = new Map();
   persistence = Promise.resolve();
   constructor({ origin, ownerLogin, file }) { this.origin = origin; this.rpID = new URL(origin).hostname; this.ownerLogin = ownerLogin; this.file = file; this.sessionFile = new URL(file.href + '.sessions'); }
   async initialize() {
@@ -66,9 +67,30 @@ export class Passkeys {
     } catch (error) { if (error instanceof RequestError) throw error; throw new RequestError(403, 'Passkey verification failed'); }
     await privateJSON(this.file, this.credentials);
     this.sessions.delete(session.id);
+    return this.signIn(res);
+  }
+  async signIn(res) {
     const fresh = this.issue(); this.sessions.get(fresh.id).authenticated = true;
     await this.persistSessions();
     res.setHeader('Set-Cookie', this.cookie(fresh.id));
     return { authenticated: true };
+  }
+  // The app cannot use passkeys itself, so Safari signs in and hands over a one-use code that only the app's secret redeems.
+  appCode(req, challenge) {
+    this.require(req);
+    if (!/^[A-Za-z0-9_-]{43}$/.test(challenge)) throw new RequestError(400, 'Invalid app login challenge');
+    for (const [code, entry] of this.appCodes) if (entry.expires <= Date.now()) this.appCodes.delete(code);
+    if (this.appCodes.size >= maxAppCodes) throw new RequestError(429, 'Too many pending app logins');
+    const code = randomBytes(32).toString('hex');
+    this.appCodes.set(code, { challenge, expires: Date.now() + appCodeSeconds * 1000 });
+    return { code };
+  }
+  async appExchange(res, code, verifier) {
+    const entry = this.appCodes.get(code);
+    this.appCodes.delete(code);
+    if (!entry || entry.expires <= Date.now()) throw new RequestError(400, 'App login expired');
+    const digest = typeof verifier === 'string' && /^[A-Za-z0-9_-]{43,128}$/.test(verifier) && createHash('sha256').update(verifier).digest();
+    if (!digest || !timingSafeEqual(digest, Buffer.from(entry.challenge, 'base64url'))) throw new RequestError(403, 'App login secret rejected');
+    return this.signIn(res);
   }
 }

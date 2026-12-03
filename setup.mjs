@@ -10,6 +10,13 @@ async function run(button, action) {
   try { await action(); } catch (error) { $('message').textContent = error.message; }
   finally { button.disabled = false; }
 }
+const appLogin = (params => params.has('app_challenge') ? { challenge: params.get('app_challenge'), state: params.get('app_state') } : null)(new URLSearchParams(location.search));
+async function handOffToApp() {
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(appLogin.state || '')) throw new Error('Invalid app login state');
+  const { code } = await api('app/code', { challenge: appLogin.challenge });
+  $('message').textContent = 'Returning to Pokemux…';
+  location.href = `pokemux://auth?code=${code}&state=${appLogin.state}`;
+}
 async function openTerminals() {
   await api('connect', {}); location.replace('/');
 }
@@ -28,6 +35,7 @@ async function refresh() {
     if (auth.registered && !automaticAttempted) { pendingAutomatic = auth; await tryAutomatic(); }
     return;
   }
+  if (appLogin) return handOffToApp();
   $('message').textContent = 'Opening terminals…';
   try { await openTerminals(); }
   catch (error) { $('connect').hidden = false; throw error; }

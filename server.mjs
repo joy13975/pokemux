@@ -96,6 +96,8 @@ export function application({ bridge, auth, updates, desktop = new DesktopEngine
         if (action === 'register-verify' || action === 'login-verify') return json(await auth.verify(req, res, await body(req), action === 'register-verify'));
         throw new RequestError(404, 'Unknown passkey action');
       }
+      if (req.method === 'POST' && path === '/api/app/code') return json(auth.appCode(req, (await body(req)).challenge));
+      if (req.method === 'POST' && path === '/api/app/exchange') { const data = await body(req); return json(await auth.appExchange(res, data.code, data.verifier)); }
       if (path.startsWith('/api/')) {
         const session = auth.require(req);
         if (req.method === 'POST' && path === '/api/client-diagnostic') {
