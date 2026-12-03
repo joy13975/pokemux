@@ -9,7 +9,7 @@ function sidebar(){
  const dom=new JSDOM(html),document=dom.window.document,$=id=>document.getElementById(id),calls=[],timers=new Map(),frames=[];let timer=0;
  const workspace=(id,group=null)=>({id,name:id,window:'window',group,description:'',branch:'',panes:[]});
  const workspaces=[workspace('outside'),workspace('anchor','group'),workspace('one','group'),workspace('two','group'),workspace('other-anchor','other-group'),workspace('three','other-group')],groups=[{id:'group',name:'Group',anchor:'anchor',window:'window'},{id:'other-group',name:'Other',anchor:'other-anchor',window:'window'}];
- const ctx=vm.createContext({document,$,workspaces,groups,current:workspaces[2],selectedWindow:'window',grids:new Map(),esc:String,statusIndicator:()=>'',workspaceState:()=>'',attention:()=>false,connected:true,icon:()=>'',setTimeout:fn=>{timers.set(++timer,fn);return timer},clearTimeout:id=>timers.delete(id),requestAnimationFrame:fn=>frames.push(fn),api:async(path,body)=>{calls.push({path,body:JSON.parse(JSON.stringify(body))});return{workspace_id:'created'}},loadTree:async()=>{},selectWorkspace:id=>calls.push({selected:id}),say:message=>calls.push({error:message}),editName:async(_title,value,apply,_submit,afterSave)=>{const result=await apply(value||'New group');afterSave?.(result)},openDialog(title,body){$('dialogTitle').textContent=title;$('dialogBody').innerHTML=body;$('dialog').open=true}});
+ const ctx=vm.createContext({window:{visualViewport:{scale:1}},document,$,workspaces,groups,current:workspaces[2],selectedWindow:'window',grids:new Map(),esc:String,statusIndicator:()=>'',workspaceState:()=>'',attention:()=>false,connected:true,icon:()=>'',setTimeout:fn=>{timers.set(++timer,fn);return timer},clearTimeout:id=>timers.delete(id),requestAnimationFrame:fn=>frames.push(fn),api:async(path,body)=>{calls.push({path,body:JSON.parse(JSON.stringify(body))});return{workspace_id:'created'}},loadTree:async()=>{},selectWorkspace:id=>calls.push({selected:id}),say:message=>calls.push({error:message}),editName:async(_title,value,apply,_submit,afterSave)=>{const result=await apply(value||'New group');afterSave?.(result)},openDialog(title,body){$('dialogTitle').textContent=title;$('dialogBody').innerHTML=body;$('dialog').open=true}});
  $('dialog').close=()=>{$('dialog').open=false};dom.window.HTMLElement.prototype.setPointerCapture=()=>{};
  vm.runInContext(html.slice(html.indexOf('let unscaledZoomRects;'),html.indexOf('\n',html.indexOf('let unscaledZoomRects;')))+html.slice(html.indexOf('function viewportRect('),html.indexOf('function syncViewportLayer('))+html.slice(html.indexOf('function renderSidebar()'),html.indexOf('function selectWorkspace(')),ctx);
  const creationStart=html.includes('function newWorkspaceMenu(')?html.indexOf('function newWorkspaceMenu('):html.indexOf('async function createWorkspace(');
@@ -32,6 +32,16 @@ test('holding and dragging reorders a workspace natively; short movement scrolls
  f.$('workspaceList').scrollTop=100;f.pointer(one,'pointerdown',60,80);f.pointer(one,'pointermove',60,120);f.pointer(one,'pointerup',60,120);assert.equal(f.calls.length,0);assert.equal(f.$('workspaceList').scrollTop,60);
  f.pointer(one,'pointerdown',60,80);f.hold();f.pointer(one,'pointermove',60,140);f.pointer(one,'pointercancel',60,140);assert.equal(f.calls.length,0);
  f.pointer(one,'pointerdown',60,80);f.hold();f.pointer(one,'pointermove',60,140);f.pointer(one,'pointerup',60,140);await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(f.calls[0],{path:'manage',body:{action:'move-workspace',window_id:'window',workspace_id:'one',group_id:'group',before_workspace_id:null,move_group:false}})}finally{f.dom.window.close()}
+});
+test('a sidebar drag scrolls the list with the finger from touch-down at any page scale',()=>{
+ for(const scale of [1,1.78,.5]){
+  const f=sidebar();
+  try{
+   const list=f.$('workspaceList'),one=list.querySelector('[data-workspace="one"]');f.ctx.window.visualViewport.scale=scale;list.scrollTop=200;
+   f.pointer(one,'pointerdown',60,300);f.pointer(one,'pointermove',60,300-4/scale);f.pointer(one,'pointermove',60,300-60/scale);f.pointer(one,'pointerup',60,300-60/scale);
+   assert.ok(Math.abs(list.scrollTop-260)<.01,`60 px of finger travel at page scale ${scale} moved the list ${list.scrollTop-200} px`);assert.equal(f.calls.length,0);
+  }finally{f.dom.window.close()}
+ }
 });
 test('drop on another group changes membership; dragging the group anchor moves the whole group',async()=>{
  const f=sidebar();try{const one=f.$('workspaceList').querySelector('[data-workspace="one"]'),other=f.$('workspaceList').querySelector('[data-workspace="other-anchor"]');f.ctx.document.elementFromPoint=()=>other;other.closest('.grouprow').getBoundingClientRect=()=>({top:100,bottom:140});f.pointer(one,'pointerdown',60,80);f.hold();f.pointer(one,'pointermove',60,120);f.pointer(one,'pointerup',60,120);await new Promise(resolve=>setImmediate(resolve));assert.equal(f.calls[0].body.group_id,'other-group');assert.equal(f.calls[0].body.before_workspace_id,null);
