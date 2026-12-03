@@ -1350,6 +1350,16 @@ test('cursor handle moves only after a hold and swiping never sends a key',async
  }finally{w.close()}
 });
 
+test('the Remote Desktop screen is the header and the stage, with no always-on text box above the picture',async()=>{
+ const dom=terminal(),w=dom.window;
+ try{
+  w.fixture.desktopClass(class{constructor(options){this.options=options}async connect(){this.options.state(true)}send(){return Promise.resolve(true)}layout(){}destroy(){this.options.state(false)}});
+  await w.fixture.openDesktop();
+  const stage=w.document.querySelector('#desktopStage');
+  assert.equal(stage.previousElementSibling.matches('header'),true,'Nothing sits between the header and the desktop picture');
+ }finally{dom.window.close()}
+});
+
 test('Desktop uses the existing keyboard and shortcuts without sending input or resize to cmux',async()=>{
  const dom=terminal(),w=dom.window,sent=[];let desktop;
  try{
