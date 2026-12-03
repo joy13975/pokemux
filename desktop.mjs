@@ -116,7 +116,8 @@ export class DesktopView {
   stage.onlostpointercapture = event => { if(this.pointer.contacts.has(event.pointerId)||this.mouseDown){this.mouseDown=false;this.pointer.cancel()} };
   stage.onwheel = event => { event.preventDefault(); if (event.ctrlKey) { this.pointer.zoom=clamp(this.pointer.zoom*Math.exp(-event.deltaY*.01),1,6);this.pointer.paint(); } else this.emit({type:'wheel',axis:Math.abs(event.deltaX)>Math.abs(event.deltaY)?'horizontal':'vertical',delta:Math.sign(Math.abs(event.deltaX)>Math.abs(event.deltaY)?event.deltaX:event.deltaY)*120,x:this.pointer.x,y:this.pointer.y}); };
   this.resize = new ResizeObserver(() => this.layout()); this.resize.observe(stage);
-  this.onVisibility = () => { if (document.hidden) this.disconnect(); else this.connect(); };
+  // Opening Desktop or bringing the page forward takes control; automatic retries after a drop do not.
+  this.onVisibility = () => { if (document.hidden) this.disconnect(); else this.connect(true); };
   document.addEventListener('visibilitychange',this.onVisibility);
  }
  layout() { this.pointer.resize(this.canvas.width,this.canvas.height,this.stage.clientWidth,this.stage.clientHeight); }
@@ -153,7 +154,7 @@ export class DesktopView {
     }catch(error){this.fail(error.message)}
    };
    // A browser reports a failed or dropped socket as an error followed by a close.
-   socket.onclose=event=>{if(epoch!==this.epoch)return;if(event.code===4001)this.fail('Control moved to another viewer. Tap Reconnect to take it back.',false);else this.fail(socket.errored?'Desktop connection failed. Check the Mac bridge log.':'Desktop disconnected.');};
+   socket.onclose=event=>{if(epoch!==this.epoch)return;if(event.code===4001)this.fail('Control moved to another viewer. Leave Desktop and open it again to take control back.',false);else this.fail(socket.errored?'Desktop connection failed. Check the Mac bridge log.':'Desktop disconnected.');};
    socket.onerror=()=>{socket.errored=true;};
   }catch(error){if(epoch===this.epoch)this.fail(error.message)}
  }

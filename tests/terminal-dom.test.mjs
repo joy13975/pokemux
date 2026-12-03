@@ -1360,6 +1360,17 @@ test('the Remote Desktop screen is the header and the stage, with no always-on t
  }finally{dom.window.close()}
 });
 
+test('opening Remote Desktop takes control and the header has no Reconnect button',async()=>{
+ const dom=terminal(),w=dom.window,connects=[];
+ try{
+  w.fixture.desktopClass(class{constructor(options){this.options=options}async connect(...args){connects.push(args);this.options.state(true)}send(){return Promise.resolve(true)}layout(){}destroy(){this.options.state(false)}});
+  await w.fixture.openDesktop();
+  assert.deepEqual(connects,[[true]],'Opening Desktop takes control from any other viewer');
+  assert.equal(w.document.querySelector('#desktopReconnect'),null);
+  assert.deepEqual([...w.document.querySelectorAll('.workspacehead button')].map(b=>b.id),['desktopBack','desktopSidebar','desktopSettings','appActions'].filter(id=>w.document.getElementById(id)),'Only Back, Sidebar, Settings and the app menu remain');
+ }finally{dom.window.close()}
+});
+
 test('Desktop uses the existing keyboard and shortcuts without sending input or resize to cmux',async()=>{
  const dom=terminal(),w=dom.window,sent=[];let desktop;
  try{

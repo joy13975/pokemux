@@ -141,22 +141,22 @@ test('control moving to another viewer and an undecodable browser do not retry',
  const h=reconnectHarness(mock);
  try{
   await h.view.connect();await settle();h.sockets[0].onclose({code:4001});
-  assert.match(h.status(),/another viewer\. Tap Reconnect/);mock.timers.tick(120000);await settle();assert.equal(h.sockets.length,1,'The displaced viewer waits for the user');
+  assert.match(h.status(),/another viewer\. Leave Desktop and open it again to take control back/);mock.timers.tick(120000);await settle();assert.equal(h.sockets.length,1,'The displaced viewer waits for the user');
  }finally{h.restore()}
  const none=reconnectHarness(mock,{decoder:false});
  try{
   await none.view.connect();assert.match(none.status(),/cannot decode/);mock.timers.tick(120000);await settle();assert.equal(none.starts.length,0);assert.equal(none.sockets.length,0);
  }finally{none.restore()}
 });
-test('Reconnect, leaving the screen and hiding the page cancel a pending automatic retry',async({mock})=>{
+test('hiding the page or leaving the screen cancels a pending retry, and coming back takes control at once',async({mock})=>{
  const h=reconnectHarness(mock);
  try{
-  await h.view.connect();await settle();h.sockets[0].onclose({code:1006});
-  await h.view.connect(true);await settle();assert.equal(h.sockets.length,2);assert.equal(new URL(h.sockets[1].url).search,'?take=1');
-  mock.timers.tick(60000);await settle();assert.equal(h.sockets.length,2,'The manual Reconnect replaced the pending retry');
-  h.sockets[1].onclose({code:1006});document.hidden=true;h.listeners.visibilitychange();
-  mock.timers.tick(60000);await settle();assert.equal(h.sockets.length,2,'A hidden page does not reconnect in the background');
-  document.hidden=false;h.listeners.visibilitychange();await settle();assert.equal(h.sockets.length,3,'Coming back reconnects at once');
-  h.sockets[2].onclose({code:1006});h.view.destroy();mock.timers.tick(60000);await settle();assert.equal(h.sockets.length,3,'Leaving the Desktop screen stops retrying');
+  await h.view.connect(true);await settle();assert.equal(new URL(h.sockets[0].url).search,'?take=1');
+  h.sockets[0].onclose({code:1006});
+  document.hidden=true;h.listeners.visibilitychange();
+  mock.timers.tick(60000);await settle();assert.equal(h.sockets.length,1,'A hidden page does not reconnect in the background');
+  document.hidden=false;h.listeners.visibilitychange();await settle();assert.equal(h.sockets.length,2,'Coming back reconnects at once');
+  assert.equal(new URL(h.sockets[1].url).search,'?take=1','Bringing the page forward takes control, since there is no Reconnect button');
+  h.sockets[1].onclose({code:1006});h.view.destroy();mock.timers.tick(60000);await settle();assert.equal(h.sockets.length,2,'Leaving the Desktop screen stops retrying');
  }finally{h.restore()}
 });
