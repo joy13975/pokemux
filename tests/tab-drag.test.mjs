@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import vm from 'node:vm';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
-const source=html.slice(html.indexOf('function bindTabDragging()'),html.indexOf('function selectSurface('));
+const source=html.slice(html.indexOf('let unscaledZoomRects;'),html.indexOf('\n',html.indexOf('let unscaledZoomRects;')))+html.slice(html.indexOf('function viewportRect('),html.indexOf('function syncViewportLayer('))+html.slice(html.indexOf('function bindTabDragging()'),html.indexOf('function selectSurface('));
 test('held tab drag requests native reorder, selects the moved tab, and cannot move across panes',async()=>{
  const agent={id:'agent'},logs={id:'logs'},side={id:'side'},panes=[{id:'main',active:'agent',tabs:[agent,logs]},{id:'sidepane',active:'side',tabs:[side]}];
  const current={id:'workspace',window:'window',activePane:'main',panes},calls=[],classes={add(){},remove(){}};

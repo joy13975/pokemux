@@ -130,7 +130,7 @@ test('pulling the compact Scratchpad past the threshold maximizes it until pulle
    Object.assign(w.visualViewport,{height,scale,offsetTop:top});w.fixture.syncDock();
    const layer=d.querySelector('#scratchLayer');
    assert.equal(parseFloat(layer.style.getPropertyValue('--scratch-space')),height*scale);
-   assert.ok(layer.style.transform.includes(`translate(0px,${top}px) scale(${1/scale})`));
+   assert.equal(parseFloat(layer.style.top)*Number(layer.style.zoom),top,'Scratchpad stays anchored to the visible viewport');
    assert.equal(d.querySelector('#softwareKeyboard').hidden,true);
   }
   grip.onpointerdown(event(60));grip.onpointerup(event(90));

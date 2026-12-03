@@ -730,6 +730,40 @@ test('a fast TUI drag catches up in one round trip after a delayed scroll, prese
  }finally{w.close()}
 });
 
+test('a continuing drag advances before the first reply and a reversal waits for outstanding steps',async()=>{
+ const {w,touch}=scrollFixture({scrollInertia:0});
+ const fetch=w.fetch,held=[];
+ w.fetch=async(path,options)=>{
+  const response=await fetch(path,options);
+  if(path==='/api/action')await new Promise(resolve=>held.push(resolve));
+  return response;
+ };
+ const tick=ms=>new Promise(r=>w.setTimeout(r,ms));
+ try{
+  touch('touchstart',300,0);touch('touchmove',288,16);await tick(0);
+  touch('touchmove',264,48);await tick(65);
+  assert.deepEqual(w.actions.map(a=>a.delta_lines),[-1,-2],'Visible progress must not wait a full round trip for every wheel request');
+  touch('touchmove',276,64);touch('touchend',276,65);
+  held.pop()();await tick(0);
+  assert.deepEqual(w.actions.map(a=>a.delta_lines),[-1,-2],'An out-of-order reply must not let a reversal overtake a held step');
+  held.pop()();await tick(0);
+  assert.deepEqual(w.actions.map(a=>a.delta_lines),[-1,-2,1]);
+ }finally{for(const release of held)release();w.close()}
+});
+
+test('a TUI drag retains start, wheel and release diagnostics without uploading a trace per frame',async()=>{
+ const {w,touch}=scrollFixture({scrollInertia:0});
+ try{
+  touch('touchstart',360,0);
+  for(let n=1;n<=20;n++)touch('touchmove',360-12*n,16*n);
+  touch('touchend',120,321);w.fixture.flushInputDiagnostics();
+  const records=w.diagnostics;
+  assert.ok(records.some(r=>r.event==='touchstart')&&records.some(r=>r.event==='touchend'));
+  assert.ok(records.some(r=>r.event==='terminal-gesture'&&r.gesture==='wheel'));
+  assert.ok(records.filter(r=>r.event==='touchmove'||r.event==='terminal-gesture').length<15,'Routine scroll telemetry should sample a sustained gesture');
+ }finally{w.close()}
+});
+
 test('cancelled TUI motion cannot dispatch behind an in-flight scroll request',async()=>{
  const {w,d,touch}=scrollFixture();let release;
  try{

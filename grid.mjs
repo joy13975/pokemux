@@ -1,6 +1,7 @@
 import { columnFormat, unpackGrid } from './grid-wire.mjs';
 import { eastAsianWidth } from './vendor/width/index.js';
 const segments = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const clientRect = element => element.getBoundingClientRect();
 function width(segment) { return /\p{Emoji_Presentation}|\uFE0F/u.test(segment) ? 2 : /^\p{Mark}+$/u.test(segment) ? 0 : eastAsianWidth(segment.codePointAt(0)); }
 export function cursorOffset(text, column) {
   let cells = 0;
@@ -9,6 +10,7 @@ export function cursorOffset(text, column) {
 }
 export class RenderGrid {
   static wireFormat = columnFormat;
+  constructor(viewportRect = clientRect) { this.viewportRect = viewportRect; }
   revision = 0;
   history = [];
   copyRectangle(start, end) {
@@ -36,7 +38,7 @@ export class RenderGrid {
   }
   cellAt(element, x, y, includeHistory = false) {
     if (element.paintedGrid !== `${this.epoch}/${this.revision}` || !element.firstElementChild) return null;
-    const box = element.getBoundingClientRect(), line = element.firstElementChild.getBoundingClientRect();
+    const box = this.viewportRect(element), line = this.viewportRect(element.firstElementChild);
     const col = Math.floor((x - box.left) / (box.width / this.columns)), row = Math.floor((y - line.top) / line.height) - (this.activeScreen === 'alternate' ? 0 : this.history.length);
     return col >= 0 && col < this.columns && row >= (includeHistory && this.activeScreen !== 'alternate' ? -this.history.length : 0) && row < this.rows ? { col, row } : null;
   }
@@ -118,16 +120,29 @@ export class RenderGrid {
     if (element.paintedGrid === `${this.epoch}/${this.revision}`) return false;
     const doc = element.ownerDocument, content = [];
     const history = this.activeScreen === 'alternate' ? [] : this.history;
-    const lines = [...history, ...this.screen]; let anchor;
+    const lines = [...history, ...this.screen], cursorRow = history.length + this.cursor?.row;
+    const alternate = this.activeScreen === 'alternate';
+    const movable = new Map();
+    if (alternate) {
+      for (const node of [...element.children].reverse()) {
+        if (node.caretRow || node.renderedSpans === undefined) continue;
+        if (!movable.has(node.renderedSpans)) movable.set(node.renderedSpans, []);
+        movable.get(node.renderedSpans).push(node);
+      }
+    }
+    // Screen position changes during a scroll while a row's painted contents stay the same.
+    const rowFields = alternate ? (key, value) => key === 'row' ? undefined : value : undefined;
+    let anchor;
     for (const [row, spans] of lines.entries()) {
-      const previous = element.children[row], signature = JSON.stringify(spans);
-      if (previous?.renderedSpans === signature && previous.textContent === previous.renderedText && row !== history.length + this.cursor?.row && !previous.querySelector('.remote-cursor')) { content.push(previous); continue; }
-      const fragment = doc.createElement('div'); fragment.className = 'terminal-row'; fragment.renderedSpans = signature;
+      const signature = JSON.stringify(spans, rowFields);
+      const previous = alternate ? movable.get(signature)?.pop() : element.children[row];
+      if (row !== cursorRow && previous?.renderedSpans === signature && !previous.caretRow && previous.textContent === previous.renderedText) { content.push(previous); continue; }
+      const fragment = doc.createElement('div'); fragment.className = 'terminal-row'; fragment.renderedSpans = signature; fragment.caretRow = row === cursorRow;
       Object.assign(fragment.style, { position: 'relative', height: 'calc(var(--terminal-leading, 1.55) * 1em)' }); content.push(fragment);
       let column = 0;
       for (const span of spans) {
         const spaces = doc.createTextNode(' '.repeat(span.column - column)); fragment.append(spaces);
-        if (row === history.length + this.cursor?.row && this.cursor.column >= column && this.cursor.column < span.column) anchor = { node: spaces, offset: this.cursor.column - column };
+        if (row === cursorRow && this.cursor.column >= column && this.cursor.column < span.column) anchor = { node: spaces, offset: this.cursor.column - column };
         const node = doc.createElement('span'), style = span.style;
         let ascii = '';
         for (const { segment } of segments.segment(span.text)) {
@@ -153,20 +168,23 @@ export class RenderGrid {
         fragment.append(node);
         const spanWidth = span.cell_width;
         Object.assign(node.style, { display: 'inline-block', width: `${spanWidth}ch`, height: 'calc(var(--terminal-leading, 1.55) * 1em)', verticalAlign: 'top' });
-        if (row === history.length + this.cursor?.row && this.cursor.column >= span.column && this.cursor.column <= span.column + spanWidth) {
+        if (row === cursorRow && this.cursor.column >= span.column && this.cursor.column <= span.column + spanWidth) {
           let offset = cursorOffset(span.text, this.cursor.column - span.column), text;
           const walker = doc.createTreeWalker(node, doc.defaultView.NodeFilter.SHOW_TEXT);
           while ((text = walker.nextNode())) { if (offset <= text.length) { anchor = { node: text, offset }; break; } offset -= text.length; }
         }
         column = span.column + spanWidth;
       }
-      if (row === history.length + this.cursor?.row && this.cursor.column > column) { const spaces = doc.createTextNode(' '.repeat(this.cursor.column - column)); fragment.append(spaces); anchor = { node: spaces, offset: spaces.length }; }
-      if (row === history.length + this.cursor?.row && !anchor) { const empty = doc.createTextNode(''); fragment.append(empty); anchor = { node: empty, offset: 0 }; }
+      if (row === cursorRow && this.cursor.column > column) { const spaces = doc.createTextNode(' '.repeat(this.cursor.column - column)); fragment.append(spaces); anchor = { node: spaces, offset: spaces.length }; }
+      if (row === cursorRow && !anchor) { const empty = doc.createTextNode(''); fragment.append(empty); anchor = { node: empty, offset: 0 }; }
       fragment.append(doc.createTextNode('\n')); fragment.renderedText = fragment.textContent;
     }
-    for (const node of [...element.childNodes]) if (!node.classList?.contains('terminal-row')) node.remove();
-    for (const [index, row] of content.entries()) { const previous = element.children[index]; if (previous !== row) { if (previous) previous.replaceWith(row); else element.append(row); } }
-    while (element.children.length > content.length) element.lastElementChild.remove();
+    const retained = new Set(content);
+    for (const node of [...element.childNodes]) if (!retained.has(node)) node.remove();
+    for (const [index, row] of content.entries()) {
+      const previous = element.children[index];
+      if (previous !== row) element.insertBefore(row, previous ?? null);
+    }
     element.style.position = 'relative';
     element.paintedGrid = `${this.epoch}/${this.revision}`; element.remoteCaret = anchor;
     element.style.width = `${this.columns}ch`; element.style.minWidth = '0';

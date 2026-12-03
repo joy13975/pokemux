@@ -94,7 +94,7 @@ export function bindDesktopInput(input, { text, key, paste = text, focus = () =>
 }
 
 export class DesktopView {
- constructor({ stage, canvas, input, cursor, status, start, paste, state, focus, text, key, sensitivity }) {
+ constructor({ stage, canvas, input, cursor, status, start, paste, state, focus, text, key, sensitivity, viewportRect = element => element.getBoundingClientRect() }) {
   Object.assign(this, { stage, canvas, input, cursor, status, start, paste, state }); this.epoch = 0; this.queue = Promise.resolve();
   this.pointer = new DesktopPointer({ sensitivity, send: event => this.emit(event), view: view => {
    Object.assign(canvas.style, { left:view.left+'px',top:view.top+'px',width:view.width+'px',height:view.height+'px' });
@@ -105,7 +105,7 @@ export class DesktopView {
   stage.oncontextmenu = event => event.preventDefault();
   // iOS 26 can blur the editor despite cancelling pointerdown.
   stage.onmousedown = event => event.preventDefault();
-  const mouse = event => { const rect=stage.getBoundingClientRect(),image=this.pointer.image;if(!image)return;this.pointer.x=clamp((event.clientX-rect.left-image.left)/image.width,0,1);this.pointer.y=clamp((event.clientY-rect.top-image.top)/image.height,0,1);this.emit({type:'pointerMove',x:this.pointer.x,y:this.pointer.y});this.pointer.paint(); };
+  const mouse = event => { const rect=viewportRect(stage),image=this.pointer.image;if(!image)return;this.pointer.x=clamp((event.clientX-rect.left-image.left)/image.width,0,1);this.pointer.y=clamp((event.clientY-rect.top-image.top)/image.height,0,1);this.emit({type:'pointerMove',x:this.pointer.x,y:this.pointer.y});this.pointer.paint(); };
   const button = event => event.button===2?3:event.button===1?2:1;
   stage.onpointerdown = event => { event.preventDefault(); stage.setPointerCapture(event.pointerId);if(event.pointerType==='mouse'){mouse(event);this.mouseDown=true;this.emit({type:'buttonDown',button:button(event),x:this.pointer.x,y:this.pointer.y});return}this.pointer.down(event.pointerId,event.clientX,event.clientY,event.timeStamp); };
   stage.onpointermove = event => { if(event.pointerType==='mouse')mouse(event);else this.pointer.move(event.pointerId,event.clientX,event.clientY,event.timeStamp); };

@@ -99,3 +99,21 @@ test('native composition survives paint deferral, then unchanged authoritative r
   assert.equal(output.querySelectorAll('.remote-cursor').length,1);assert.equal(output.querySelector('.remote-cursor').style.left,'7ch');
  }finally{dom.window.close()}
 });
+
+test('scrolling a Japanese TUI by one row only lays out newly exposed text',async()=>{
+ const {JSDOM}=await import('jsdom'),dom=new JSDOM('<pre></pre>');
+ try{
+  const doc=dom.window.document,output=doc.querySelector('pre'),grid=new RenderGrid();
+  const paint=(start,revision)=>{
+   const row_spans=Array.from({length:24},(_,row)=>({row,column:0,text:`第${start+row}行　日本語の端末`}));
+   grid.apply({...full,rows:24,columns:40,active_screen:'alternate',cursor:null,render_revision:revision,row_spans});
+   grid.paint(output);
+   assert.deepEqual([...output.children].map(n=>n.textContent.trimEnd()),row_spans.map(s=>s.text));
+  };
+  paint(0,1);
+  const create=doc.createElement.bind(doc);let rowsBuilt=0;
+  doc.createElement=(tag,...args)=>{if(tag==='div')rowsBuilt++;return create(tag,...args)};
+  paint(1,2);paint(0,3);
+  assert.equal(rowsBuilt,2,'One newly exposed row per step in either direction');
+ }finally{dom.window.close()}
+});

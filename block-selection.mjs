@@ -53,7 +53,7 @@ export class BlockSelection {
     this.move(e);
   }
   point(e) {
-    const box = this.output.getBoundingClientRect(), wrap = this.output.closest('.terminalwrap').getBoundingClientRect(), layer = this.layer.getBoundingClientRect();
+    const box = this.grid.viewportRect(this.output), wrap = this.grid.viewportRect(this.output.closest('.terminalwrap')), layer = this.grid.viewportRect(this.layer);
     const scale = this.layer.offsetWidth / layer.width || 1;
     const reach = (value, min, max) => {
       const rim = Math.min(24 / scale, (max - min) / 4), left = value < (min + max) / 2, distance = left ? value - min : max - value;
@@ -71,13 +71,13 @@ export class BlockSelection {
     this[this.contact.corner || 'end'] = point; this.layout();
   }
   layout() {
-    const output = this.output, layer = this.layer.getBoundingClientRect(), wrap = output.closest('.terminalwrap').getBoundingClientRect(), text = output.getBoundingClientRect();
+    const output = this.output, layer = this.grid.viewportRect(this.layer), wrap = this.grid.viewportRect(output.closest('.terminalwrap')), text = this.grid.viewportRect(output);
     const scale = this.layer.offsetWidth / layer.width || 1, x = value => (value - layer.left) * scale, y = value => (value - layer.top) * scale;
     const top = Math.max(wrap.top, layer.top), left = Math.max(wrap.left, layer.left), right = Math.min(wrap.right, layer.right), bottom = Math.min(wrap.bottom, layer.bottom);
     const width = (right - left) * scale, height = (bottom - top) * scale;
     Object.assign(this.stage.style, { left: x(left) + 'px', top: y(top) + 'px', width: width + 'px', height: height + 'px' });
     if (!this.start || !this.end) return;
-    const line = output.firstElementChild.getBoundingClientRect().height, cell = text.width / this.grid.columns, history = this.grid.activeScreen === 'alternate' ? 0 : this.grid.history.length;
+    const line = this.grid.viewportRect(output.firstElementChild).height, cell = text.width / this.grid.columns, history = this.grid.activeScreen === 'alternate' ? 0 : this.grid.history.length;
     const rect = { left: (text.left - left + Math.min(this.start.col, this.end.col) * cell) * scale, top: (text.top - top + (Math.min(this.start.row, this.end.row) + history) * line) * scale, width: (Math.abs(this.end.col - this.start.col) + 1) * cell * scale, height: (Math.abs(this.end.row - this.start.row) + 1) * line * scale };
     this.box.hidden = false;
     for (const [key, value] of Object.entries(rect)) this.box.style[key] = value + 'px';
