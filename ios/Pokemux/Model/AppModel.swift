@@ -1,0 +1,95 @@
+import SwiftUI
+
+private struct AuthState: Decodable { var authenticated: Bool }
+
+@MainActor
+final class AppModel: ObservableObject {
+    enum Phase: Equatable { case starting, signedOut, failed(String), connected }
+
+    @Published private(set) var phase = Phase.starting
+    @Published private(set) var tree: Tree?
+    @Published var workspaceId: String?
+    @Published var surfaceId: String?
+    let client: PokemuxClient
+    let login: AppLogin
+    #if DEBUG
+    private var pendingStart = PokemuxConfig.debugStart
+    #endif
+
+    init() {
+        let origin = PokemuxConfig.origin
+        #if DEBUG
+        PokemuxConfig.installDebugSession()
+        #endif
+        client = PokemuxClient(origin: origin)
+        login = AppLogin(origin: origin)
+    }
+
+    func start() async {
+        phase = .starting
+        do {
+            let auth: AuthState = try await client.get("api/auth")
+            guard auth.authenticated else { signOut(); return }
+            try await client.post("api/connect", as: PokemuxClient.Empty.self)
+            apply(tree: try await client.get("api/tree"))
+            phase = .connected
+        } catch PokemuxError.unauthorized {
+            signOut()
+        } catch {
+            phase = .failed(error.localizedDescription)
+        }
+    }
+
+    func signOut() {
+        phase = .signedOut
+        login.start()
+    }
+
+    func logout() async {
+        try? await client.post("api/logout", as: PokemuxClient.Empty.self)
+        HTTPCookieStorage.shared.cookies(for: client.origin)?.forEach(HTTPCookieStorage.shared.deleteCookie)
+        tree = nil
+        signOut()
+    }
+
+    func apply(tree: Tree) {
+        self.tree = tree
+        #if DEBUG
+        if let start = pendingStart { pendingStart = nil; workspaceId = start.workspace; surfaceId = start.surface }
+        #endif
+        let workspaces = tree.windows.flatMap(\.workspaces)
+        if workspaceId.flatMap({ id in workspaces.first { $0.id == id } }) == nil {
+            workspaceId = tree.windows.first?.selectedWorkspaceId ?? workspaces.first?.id
+        }
+        let tabs = self.tabs
+        if surfaceId.flatMap({ id in tabs.first { $0.id == id } }) == nil {
+            let selected = workspace?.panes.compactMap(\.selectedSurfaceId).first
+            surfaceId = tabs.first { $0.id == selected }?.id ?? tabs.first?.id
+        }
+    }
+
+    var window: TreeWindow? { tree?.windows.first { $0.workspaces.contains { $0.id == workspaceId } } ?? tree?.windows.first }
+    var workspace: TreeWorkspace? { window?.workspaces.first { $0.id == workspaceId } }
+    var tabs: [TreeSurface] { workspace?.panes.flatMap(\.surfaces).filter { $0.type == "terminal" } ?? [] }
+
+    func hasUnread(workspace id: String, surface: String? = nil) -> Bool {
+        tree?.notifications.contains { $0.workspaceId == id && !$0.isRead && (surface == nil || $0.surfaceId == surface) } ?? false
+    }
+
+    func select(workspace id: String) {
+        workspaceId = id
+        surfaceId = nil
+        if let tree { apply(tree: tree) }
+    }
+
+    func newTab() async {
+        guard let window, let workspace else { return }
+        do {
+            let created: NewTab = try await client.post("api/manage", ["action": "new-tab", "window_id": window.id, "workspace_id": workspace.id, "name": "Terminal"])
+            apply(tree: try await client.get("api/tree"))
+            surfaceId = created.surfaceId
+        } catch { phase = .failed(error.localizedDescription) }
+    }
+
+    private struct NewTab: Decodable { var surfaceId: String }
+}

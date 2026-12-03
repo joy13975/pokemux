@@ -69,7 +69,7 @@ final class PokemuxClient: @unchecked Sendable {
 
     /// Runs a terminal action (`input`, `key`, `viewport`, …) against one tab.
     @discardableResult
-    func action<T: Decodable>(_ name: String, workspace: String, surface: String, _ fields: [String: Any] = [:], as type: T.Type = Empty.self) async throws -> T {
+    func action<T: Decodable>(_ name: String, workspace: String, surface: String, _ fields: [String: Any] = [:], as type: T.Type) async throws -> T {
         try await post("api/action", fields.merging(["action": name, "workspace_id": workspace, "surface_id": surface]) { $1 }, as: T.self)
     }
 

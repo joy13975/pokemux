@@ -1,9 +1,8 @@
 import AuthenticationServices
 import CryptoKit
 import SwiftUI
-import WebKit
 
-/// Signs in through Safari because a free Apple ID cannot give the web view passkey (Associated Domains) access.
+/// Signs in through Safari because a free Apple ID cannot give the app passkey (Associated Domains) access.
 /// Safari authenticates with the passkey, returns a one-use code to `pokemux://auth`, and the code is redeemed
 /// with a secret that never leaves the app.
 @MainActor
@@ -60,7 +59,7 @@ final class AppLogin: NSObject, ObservableObject, ASWebAuthenticationPresentatio
         let fields = http.allHeaderFields.reduce(into: [String: String]()) { if let key = $1.key as? String, let value = $1.value as? String { $0[key] = value } }
         let cookies = HTTPCookie.cookies(withResponseHeaderFields: fields, for: origin)
         guard !cookies.isEmpty else { throw LoginError.noSession }
-        for cookie in cookies { await WKWebsiteDataStore.default().httpCookieStore.setCookie(cookie) }
+        cookies.forEach(HTTPCookieStorage.shared.setCookie)
     }
 
     private static func random(_ count: Int) -> String {
