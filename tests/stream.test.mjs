@@ -152,3 +152,47 @@ test('phone sizing covers a background gap and stops after Mac reclaim, expiry o
  assert.deepEqual(calls.at(-1),['terminal.viewport',{...target,client_id,viewport_generation:11,clear:true}],'Leaving before a claim settles still releases its report');
  bridge.close();
 });
+
+const readyGrid = revision => ({format:'cmux.render-grid.v1',surface_id:'owned',render_epoch:'owned-epoch',full:true,render_revision:revision,rows:3,columns:20,row_spans:[{row:0,column:0,text:'ready'}]});
+async function attachStream(bridge) {
+  const auth = { origin:'http://localhost', session:()=>({authenticated:true}), require:()=>({authenticated:true}) };
+  const server = application({bridge,auth}); await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  auth.origin = `http://localhost:${server.address().port}`;
+  const abort = new AbortController(), timeout = setTimeout(()=>abort.abort(),3000);
+  const response = await fetch(auth.origin+'/api/events?workspace=owned&surface=owned',{signal:abort.signal}), reader = response.body.getReader();
+  const read = async () => { let text=''; for(;;){const chunk=await reader.read(); if(chunk.done)return {ended:true,text}; text+=new TextDecoder().decode(chunk.value); if(text.includes('\n\n'))return {ended:false,text};} };
+  return {read, close:async()=>{clearTimeout(timeout);abort.abort();bridge.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}};
+}
+const stubbed = bridge => { bridge.connected = true; bridge.target = async () => {}; bridge.connect = async () => {}; bridge.observeMetadata = () => {}; return bridge; };
+
+test('a brand-new tab whose cmux terminal is not yet complete is waited for, not failed', async () => {
+  const bridge = stubbed(new CmuxBridge());
+  let replays = 0;
+  bridge.rpc = async () => ({workspace_id:'owned',surface_id:'owned',render_grid:++replays < 3 ? {...readyGrid(0),full:false} : readyGrid(replays)});
+  const stream = await attachStream(bridge);
+  try {
+    const first = await stream.read();
+    assert.equal(first.ended, false, 'A transient incomplete replay must not end the stream: the browser would wait seconds to reconnect');
+    assert.equal(JSON.parse(first.text.split('data: ')[1]).full, true);
+    assert.ok(replays >= 3);
+  } finally { await stream.close(); }
+});
+
+test('a terminal that never becomes complete still ends the stream loudly', async t => {
+  t.mock.method(console, 'error', () => {});
+  const bridge = stubbed(new CmuxBridge());
+  bridge.terminalReadyTimeoutMs = 50;
+  bridge.rpc = async () => ({workspace_id:'owned',surface_id:'owned',render_grid:{...readyGrid(0),full:false}});
+  const stream = await attachStream(bridge);
+  try { assert.equal((await stream.read()).ended, true); } finally { await stream.close(); }
+  assert.match(console.error.mock.calls[0].arguments.join(' '), /not complete/);
+});
+
+test('a replay for a different surface ends the stream at once', async t => {
+  t.mock.method(console, 'error', () => {});
+  const bridge = stubbed(new CmuxBridge());
+  bridge.rpc = async () => ({workspace_id:'owned',surface_id:'other',render_grid:readyGrid(1)});
+  const stream = await attachStream(bridge);
+  try { assert.equal((await stream.read()).ended, true); } finally { await stream.close(); }
+  assert.match(console.error.mock.calls[0].arguments.join(' '), /mismatched/);
+});

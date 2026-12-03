@@ -72,6 +72,7 @@ export class CmuxBridge extends EventEmitter {
   queues = new Map();
   watches = new Set();
   phoneViewTimers = new Map();
+  terminalReadyTimeoutMs = 5000;
   constructor({ socketPath = `${homedir()}/.local/state/cmux/cmux.sock` } = {}) {
     super(); this.socketPath = socketPath; this.local = new LocalSocket(socketPath);
     this.local.on('disconnected', () => { this.connected = false; this.emit('disconnected'); });
@@ -106,7 +107,7 @@ export class CmuxBridge extends EventEmitter {
     socket.on('close', () => { clearTimeout(timer); this.emit('disconnected'); });
   }
   watch(target, onFrame, onError) {
-    let stopped = false, timer, lastFrame, pending = false, running = false, lastChange = Date.now();
+    let stopped = false, timer, lastFrame, pending = false, running = false, lastChange = Date.now(), incompleteSince = null, delay;
     const wake = changed => {
       if (changed.workspace_id !== target.workspace_id || changed.surface_id !== target.surface_id) return;
       lastChange = Date.now();
@@ -119,16 +120,25 @@ export class CmuxBridge extends EventEmitter {
     const poll = async () => {
       running = true;
       pending = false;
+      delay = undefined;
       try {
         const replay = await this.rpc('terminal.replay', { ...target, anchor: 'screen' });
         if (stopped) return;
-        if (replay.workspace_id !== target.workspace_id || replay.surface_id !== target.surface_id || !replay.render_grid?.full) throw new RequestError(502, 'cmux returned a mismatched or incomplete terminal grid');
+        if (replay.workspace_id !== target.workspace_id || replay.surface_id !== target.surface_id) throw new RequestError(502, 'cmux returned a mismatched terminal grid');
+        if (!replay.render_grid?.full) {
+          // A tab cmux has just created answers with a partial grid for a few tens of ms; ending the stream here makes the browser wait seconds to reconnect.
+          incompleteSince ??= Date.now();
+          if (Date.now() - incompleteSince > this.terminalReadyTimeoutMs) throw new RequestError(502, 'cmux terminal grid was not complete after ' + this.terminalReadyTimeoutMs + ' ms');
+          delay = 10;
+          return;
+        }
+        incompleteSince = null;
         const { render_revision, state_seq, terminal_theme_revision, ...visual } = replay.render_grid;
         if (!isDeepStrictEqual(visual, lastFrame)) { lastFrame = visual; lastChange = Date.now(); await onFrame(replay.render_grid); }
       } catch (error) { if (!stopped) { stop(); onError(error); } }
       finally {
         running = false;
-        if (!stopped) timer = setTimeout(poll, pending ? 0 : Date.now() - lastChange < 1500 ? 1000 / 15 : 200);
+        if (!stopped) timer = setTimeout(poll, pending ? 0 : delay ?? (Date.now() - lastChange < 1500 ? 1000 / 15 : 200));
       }
     };
     this.on('input', wake);
