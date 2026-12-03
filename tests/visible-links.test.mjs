@@ -73,7 +73,7 @@ function terminal() {
   const dom=new JSDOM(html,{virtualConsole,url:'https://pokemux-test.invalid',runScripts:'outside-only',pretendToBeVisual:true}),w=dom.window;
   w.localStorage.setItem('cmux-pocket-customizations',JSON.stringify({shortcuts:[],snippets:[],keyboardMode:'native',keyboardDefaultVersion:1}));
   installPopover(w);w.isSecureContext=true;w.ResizeObserver=class{observe(){}disconnect(){}};w.HTMLElement.prototype.setPointerCapture=()=>{};
-  w.document.elementFromPoint=()=>null;w.Range.prototype.getClientRects=()=>[];w.matchMedia=()=>({matches:true});w.visualViewport={width:390,height:844,scale:1,offsetTop:0,offsetLeft:0,addEventListener(){}};
+  w.document.elementFromPoint=()=>null;w.Range.prototype.getClientRects=()=>[];w.matchMedia=()=>({matches:true});for(const [key,value] of Object.entries({width:1440,height:900}))Object.defineProperty(w.screen,key,{value,configurable:true});w.visualViewport={width:390,height:844,scale:1,offsetTop:0,offsetLeft:0,addEventListener(){}};
   w.EventSource=class{addEventListener(){}close(){}};w.HTMLDialogElement.prototype.showModal=function(){this.open=true};w.HTMLDialogElement.prototype.close=function(){this.open=false};
   w.__BlockSelection=BlockSelection;w.__RenderGrid=RenderGrid;w.__KanaComposer=KanaComposer;w.actions=[];w.opened=[];w.open=(...args)=>{w.opened.push(args);return null};
   w.fetch=async(path,options)=>{if(path==='/api/action')w.actions.push(JSON.parse(options.body));return {ok:true,status:200,json:async()=>({})}};
