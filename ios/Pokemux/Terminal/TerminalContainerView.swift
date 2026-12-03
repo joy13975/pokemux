@@ -19,6 +19,9 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     private var momentum: Momentum?
     private var momentumLink: CADisplayLink?
     private var momentumPoint = CGPoint.zero
+    private let pinch = UIPinchGestureRecognizer()
+    private var pinchStartSize: CGFloat = 0
+    static let fontSizeKey = "terminalFontSize"
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -35,6 +38,10 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         addSubview(input)
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
         for pan in [swipePan, wheelPan] { pan.delegate = self; addGestureRecognizer(pan) }
+        let saved = UserDefaults.standard.double(forKey: Self.fontSizeKey)
+        if saved > 0 { canvas.setFontSize(CGFloat(saved)) }
+        pinch.addTarget(self, action: #selector(pinched))
+        addGestureRecognizer(pinch)
         swipePan.addTarget(self, action: #selector(swiped))
         wheelPan.addTarget(self, action: #selector(wheeled))
     }
@@ -50,6 +57,18 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     }
 
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+    /// Pinching resizes the text; the terminal refits to the new cell count, and the size is remembered.
+    @objc private func pinched(_ pinch: UIPinchGestureRecognizer) {
+        switch pinch.state {
+        case .began: pinchStartSize = canvas.fontSize
+        case .changed:
+            canvas.setFontSize((pinchStartSize * pinch.scale).rounded(.toNearestOrEven))
+            scheduleViewportReport(); render()
+        case .ended: UserDefaults.standard.set(Double(canvas.fontSize), forKey: Self.fontSizeKey)
+        default: break
+        }
+    }
 
     @objc private func swiped(_ pan: UIPanGestureRecognizer) {
         let shortSide = min(window?.bounds.width ?? bounds.width, window?.bounds.height ?? bounds.height)
@@ -100,8 +119,8 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         guard let grid = session?.grid else { return }
         let lines = wheel.lines(forTravel: points)
         guard lines != 0 else { return }
-        let col = min(max(0, Int(floor((point.x - TerminalCanvasView.inset) / canvas.cellWidth))), grid.columns - 1)
-        let row = min(max(0, Int(floor(point.y / canvas.lineHeight))), grid.rows - 1)
+        let col = min(max(0, Int(floor(point.x / canvas.cellWidth))), grid.columns - 1)
+        let row = min(max(0, Int(floor((point.y - TerminalCanvasView.blockPadding) / canvas.lineHeight))), grid.rows - 1)
         session?.send(.scroll(lines: lines, col: col, row: row))
     }
 
@@ -139,7 +158,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         fitTimer?.invalidate()
         fitTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: false) { [weak self] _ in
             guard let self, bounds.width > 0, bounds.height > 0 else { return }
-            let columns = Int(floor((bounds.width - 2 * TerminalCanvasView.inset) / canvas.cellWidth)), rows = Int(floor(bounds.height / canvas.lineHeight))
+            let columns = Int(floor(bounds.width / canvas.cellWidth)), rows = Int(floor((bounds.height - 2 * TerminalCanvasView.blockPadding) / canvas.lineHeight))
             session?.setViewport(columns: columns, rows: rows)
         }
     }
@@ -148,8 +167,8 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         guard let session else { return }
         canvas.grid = session.grid
         let lineCount = canvas.lines.count
-        let contentHeight = max(bounds.height, CGFloat(lineCount) * canvas.lineHeight)
-        let width = max(bounds.width, CGFloat(session.grid.columns) * canvas.cellWidth + 2 * TerminalCanvasView.inset)
+        let contentHeight = max(bounds.height, CGFloat(lineCount) * canvas.lineHeight + 2 * TerminalCanvasView.blockPadding)
+        let width = max(bounds.width, CGFloat(session.grid.columns) * canvas.cellWidth)
         scrollView.contentSize = CGSize(width: width, height: contentHeight)
         scrollView.isScrollEnabled = !session.grid.wheelMode
         if followsBottom || scrollView.contentSize.height <= bounds.height {

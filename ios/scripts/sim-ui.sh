@@ -12,6 +12,8 @@ cookie="$(curl -s -i "$origin/fixture" | tr -d '\r' | sed -n 's/^Set-Cookie: pok
 [ -n "$cookie" ] || { echo "fixture at $origin gave no session cookie; is tests/browser-fixture.mjs running?" >&2; exit 1; }
 mkdir -p "$out"
 
+# Saved app state (a text size left by an earlier pinch) would change the layout under test.
+xcrun simctl uninstall "$device" dev.joy13975.pokemux 2>/dev/null || true
 # The simulator's one-time "slide to type" sheet would cover the keys.
 xcrun simctl boot "$device" 2>/dev/null || true
 xcrun simctl bootstatus "$device" -b >/dev/null
@@ -19,6 +21,7 @@ for key in DidShowGestureKeyboardIntroduction DidShowContinuousPathIntroduction;
   xcrun simctl spawn "$device" defaults write com.apple.keyboard.preferences "$key" -bool true
 done
 
+printf '%s' "pasted_clip_ok" | xcrun simctl pbcopy "$device"
 TEST_RUNNER_PMX_ORIGIN="$origin" TEST_RUNNER_PMX_SESSION="$cookie" TEST_RUNNER_PMX_WORKSPACE="$workspace" TEST_RUNNER_PMX_SURFACE="$surface" \
 TEST_RUNNER_PMX_SHELL_SURFACE="$(plutil -extract shellSurfaceId raw -o - "$fixture")" \
 TEST_RUNNER_PMX_SHOT_DIR="$(cd "$out" && pwd)" \

@@ -73,6 +73,19 @@ final class PokemuxClient: @unchecked Sendable {
         try await post("api/action", fields.merging(["action": name, "workspace_id": workspace, "surface_id": surface]) { $1 }, as: T.self)
     }
 
+    /// Uploads an image; the server saves it on the Mac and types its path into the terminal.
+    func uploadImage(_ data: Data, contentType: String, workspace: String, surface: String) async throws {
+        var components = URLComponents(url: origin.appendingPathComponent("api/image"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [.init(name: "workspace", value: workspace), .init(name: "surface", value: surface)]
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = "POST"
+        request.setValue(origin.absoluteString, forHTTPHeaderField: "Origin")
+        request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        request.httpBody = data
+        let (body, response) = try await session.data(for: request)
+        try check(body, response)
+    }
+
     /// The server pushes full terminal frames and tree updates on one stream per tab.
     func events(workspace: String, surface: String) -> AsyncThrowingStream<SSEEvent, Error> {
         AsyncThrowingStream { continuation in

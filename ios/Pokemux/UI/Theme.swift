@@ -1,10 +1,24 @@
 import SwiftUI
 
+/// The web client's color tokens (`:root` in index.html), unchanged.
 enum Theme {
-    static let chrome = Color(red: 0.055, green: 0.067, blue: 0.09)
-    static let raised = Color(red: 0.11, green: 0.13, blue: 0.17)
-    static let ink = Color(red: 0.878, green: 0.902, blue: 0.937)
-    static let muted = Color(red: 0.55, green: 0.6, blue: 0.68)
-    static let accent = Color(red: 0.5, green: 0.667, blue: 1)
-    static let line = Color.white.opacity(0.08)
+    static let bg = Color(hex: 0x0e1117)
+    static let paper = Color(hex: 0x11151c)
+    static let raised = Color(hex: 0x1b222d)
+    static let chrome = Color(hex: 0x151a23)
+    static let ink = Color(hex: 0xe0e6ef)
+    static let muted = Color(hex: 0x9aa7b8)
+    static let line = Color(hex: 0x2b3544)
+    static let blue = Color(hex: 0x80aaff)
+    static let action = Color(hex: 0x275fc4)
+    static let wash = Color(hex: 0x203453)
+    static let green = Color(hex: 0x79d4a0)
+    static let amber = Color(hex: 0xf2c078)
+    static let red = Color(hex: 0xff8d99)
+}
+
+extension Color {
+    init(hex: UInt32) {
+        self.init(red: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+    }
 }

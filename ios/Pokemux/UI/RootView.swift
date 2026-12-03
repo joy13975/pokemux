@@ -2,7 +2,8 @@ import SwiftUI
 
 struct RootView: View {
     @StateObject private var model = AppModel()
-    private let sidebarWidth: CGFloat = 300
+    @State private var width: CGFloat = 390
+    private var sidebarWidth: CGFloat { min(310, width * 0.86) }
 
     private var pulledDistance: CGFloat {
         if case .drawer(let distance, _) = model.swipe { return distance }
@@ -11,7 +12,7 @@ struct RootView: View {
 
     var body: some View {
         ZStack(alignment: .leading) {
-            Theme.chrome.ignoresSafeArea()
+            Theme.bg.ignoresSafeArea()
             content
             if model.sidebarOpen || pulledDistance > 0 {
                 let progress = model.sidebarOpen ? 1 : min(1, pulledDistance / sidebarWidth)
@@ -26,6 +27,7 @@ struct RootView: View {
                     .frame(maxWidth: .infinity, alignment: direction < 0 ? .leading : .trailing)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .preferredColorScheme(.dark)
         .task { await model.start() }
         .onChange(of: model.login.signedInGeneration) { _, _ in Task { await model.start() } }
@@ -57,7 +59,7 @@ struct RootView: View {
         VStack(spacing: 14) {
             Text(title).font(.title3.weight(.semibold)).foregroundStyle(Theme.ink)
             if let detail { Text(detail).font(.footnote).foregroundStyle(Theme.muted).multilineTextAlignment(.center) }
-            Button(action.0, action: action.1).buttonStyle(.borderedProminent)
+            Button(action.0, action: action.1).buttonStyle(.borderedProminent).tint(Theme.action)
         }
         .padding(24)
     }
@@ -81,12 +83,12 @@ struct TerminalPane: View {
             ZStack(alignment: .bottom) {
                 TerminalScreen(session: session, keyboard: keyboard) { [weak model] event, shortSide in model?.handleSwipe(event, shortSide: shortSide) }
                 if let status = session.status {
-                    Text(status).font(.footnote).foregroundStyle(Theme.ink)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(Theme.raised, in: Capsule()).padding(.bottom, 8)
+                    Text(status).font(.system(size: 11)).foregroundStyle(Theme.ink)
+                        .padding(.horizontal, 17).padding(.vertical, 11)
+                        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 9)).padding(.bottom, 24).padding(.horizontal, 12)
                 }
             }
-            if keyboard.wanted { ShortcutStrip(keyboard: keyboard, session: session) }
+            if keyboard.wanted { ShortcutDock(keyboard: keyboard, session: session) }
         }
         .background {
             Color(red: Double(session.grid.background.red) / 255, green: Double(session.grid.background.green) / 255, blue: Double(session.grid.background.blue) / 255)
@@ -97,7 +99,7 @@ struct TerminalPane: View {
     }
 }
 
-/// Names the tab a swipe is heading to; it fills with the accent color once releasing will switch to it.
+/// `.swipe-chip`: names the tab a swipe is heading to, on the edge it lies toward; it turns action-blue once releasing will switch to it.
 struct SwipeChip: View {
     let title: String
     let progress: CGFloat
@@ -105,13 +107,21 @@ struct SwipeChip: View {
     let leading: Bool
 
     var body: some View {
-        Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-            .foregroundStyle(armed ? Color.black : Theme.ink)
-            .padding(.horizontal, 14).frame(height: 56)
-            .background(armed ? Theme.accent : Theme.raised, in: Capsule())
-            .opacity(0.36 + 0.64 * progress)
-            .padding(leading ? .leading : .trailing, 8)
-            .allowsHitTesting(false)
-            .accessibilityIdentifier("swipe-chip")
+        let shape = UnevenRoundedRectangle(topLeadingRadius: leading ? 0 : 28, bottomLeadingRadius: leading ? 0 : 28, bottomTrailingRadius: leading ? 28 : 0, topTrailingRadius: leading ? 28 : 0)
+        HStack(spacing: 10) {
+            if leading { Image(systemName: "chevron.left").font(.system(size: 20, weight: .medium)) }
+            Text(title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+            if !leading { Image(systemName: "chevron.right").font(.system(size: 20, weight: .medium)) }
+        }
+        .foregroundStyle(armed ? Color.white : Theme.ink)
+        .padding(.leading, leading ? 14 : 22).padding(.trailing, leading ? 22 : 14)
+        .frame(height: 56)
+        .background(armed ? Theme.action : Theme.chrome, in: shape)
+        .overlay(shape.stroke(armed ? Theme.blue : Theme.line, lineWidth: 1))
+        .shadow(color: armed ? Theme.blue.opacity(0.4) : .black.opacity(0.67), radius: armed ? 2 : 12, y: armed ? 0 : 6)
+        .opacity(0.55 + 0.45 * progress)
+        .offset(x: (1 - progress) * (leading ? -40 : 40))
+        .allowsHitTesting(false)
+        .accessibilityIdentifier("swipe-chip")
     }
 }

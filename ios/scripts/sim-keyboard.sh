@@ -12,6 +12,8 @@ cookie="$(curl -s -i "$origin/fixture" | tr -d '\r' | sed -n 's/^Set-Cookie: pok
 [ -n "$cookie" ] || { echo "fixture at $origin gave no session cookie; is tests/browser-fixture.mjs running?" >&2; exit 1; }
 mkdir -p "$out"
 
+# Saved app state (a text size left by an earlier pinch) would change the layout under test.
+xcrun simctl uninstall "$device" dev.joy13975.pokemux 2>/dev/null || true
 # The simulator's one-time "slide to type" sheet would cover the keys.
 xcrun simctl boot "$device" 2>/dev/null || true
 xcrun simctl bootstatus "$device" -b >/dev/null

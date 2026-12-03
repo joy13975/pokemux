@@ -51,4 +51,27 @@ final class GestureTests: XCTestCase {
         drag(app, from: CGVector(dx: 0.5, dy: 0.7), to: CGVector(dx: 0.5, dy: 0.3))
         try shot("wheel-2-after-swipe-up")
     }
+
+    func testPinchChangesTheTextSizeAndPasteSendsTheClipboard() throws {
+        let app = try Fixture.launch()
+        let terminal = app.windows.firstMatch
+        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.typeText("size\n")
+        Thread.sleep(forTimeInterval: 1)
+        app.buttons["hide-keyboard"].tap()
+        try shot("pinch-0-before")
+        terminal.pinch(withScale: 1.6, velocity: 1)
+        Thread.sleep(forTimeInterval: 1.5)
+        try shot("pinch-1-zoomed-in")
+        terminal.pinch(withScale: 0.4, velocity: -1)
+        Thread.sleep(forTimeInterval: 1.5)
+        try shot("pinch-2-zoomed-out")
+
+        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Paste"].tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        try shot("paste-0-after")
+    }
 }

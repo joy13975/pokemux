@@ -4,32 +4,48 @@ import XCTest
 final class ModifierStateTests: XCTestCase {
     func testOneTapArmsOneKeyThenReleases() {
         var state = ModifierState()
-        state.tapCtrl()
-        XCTAssertTrue(state.consumeCtrl())
-        XCTAssertFalse(state.consumeCtrl())
+        state.tap(.ctrl)
+        XCTAssertEqual(state.consume(), [.ctrl])
+        XCTAssertEqual(state.consume(), [])
     }
 
     func testSecondTapLocksAndThirdReleases() {
         var state = ModifierState()
-        state.tapCtrl(); state.tapCtrl()
-        XCTAssertTrue(state.consumeCtrl())
-        XCTAssertTrue(state.consumeCtrl())
-        state.tapCtrl()
-        XCTAssertFalse(state.consumeCtrl())
+        state.tap(.ctrl); state.tap(.ctrl)
+        XCTAssertEqual(state.consume(), [.ctrl])
+        XCTAssertEqual(state.consume(), [.ctrl])
+        state.tap(.ctrl)
+        XCTAssertEqual(state.consume(), [])
+    }
+
+    func testSeveralModifiersComeOutInCanonicalOrder() {
+        var state = ModifierState()
+        state.tap(.shift); state.tap(.ctrl); state.tap(.alt)
+        XCTAssertEqual(state.consume(), [.ctrl, .alt, .shift])
     }
 }
 
 final class InputRoutingTests: XCTestCase {
     func testTypedTextStaysOneInputAndNewlineIsEnter() {
-        XCTAssertEqual(InputRouting.route("ls -la\npwd", ctrl: false), [.text("ls -la"), .key("Enter"), .text("pwd")])
+        XCTAssertEqual(InputRouting.route("ls -la\npwd", modifiers: []), [.text("ls -la"), .key("Enter"), .text("pwd")])
     }
 
     func testCtrlTurnsOnlyTheFirstLetterIntoAKey() {
-        XCTAssertEqual(InputRouting.route("Cx", ctrl: true), [.key("Ctrl-c"), .text("x")])
+        XCTAssertEqual(InputRouting.route("Cx", modifiers: [.ctrl]), [.key("Ctrl-c"), .text("x")])
     }
 
     func testCtrlLeavesNonControlCharactersAsText() {
-        XCTAssertEqual(InputRouting.route("日", ctrl: true), [.text("日")])
+        XCTAssertEqual(InputRouting.route("日", modifiers: [.ctrl]), [.text("日")])
+    }
+
+    func testAltChordsAnyCharacterAndShiftAloneIsLeftToTheKeyboard() {
+        XCTAssertEqual(InputRouting.route("b", modifiers: [.alt]), [.key("Alt-b")])
+        XCTAssertEqual(InputRouting.route("A", modifiers: [.shift]), [.text("A")])
+    }
+
+    func testNamedKeysTakeTheArmedModifiersInFront() {
+        XCTAssertEqual(InputRouting.key("Tab", modifiers: [.shift]), "Shift-Tab")
+        XCTAssertEqual(InputRouting.key("Escape", modifiers: []), "Escape")
     }
 
     func testArrowsAndEscapeAreNamedKeys() {

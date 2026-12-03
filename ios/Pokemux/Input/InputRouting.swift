@@ -1,50 +1,59 @@
 import UIKit
 
-/// Ctrl from the on-screen strip: one tap arms the next key, a second tap locks it, a third releases it.
-struct ModifierState: Equatable {
-    enum Ctrl { case off, once, locked }
-    private(set) var ctrl = Ctrl.off
+enum Modifier: String, CaseIterable {
+    case ctrl = "Ctrl", alt = "Alt", shift = "Shift", cmd = "Cmd"
+}
 
-    mutating func tapCtrl() {
-        switch ctrl {
-        case .off: ctrl = .once
-        case .once: ctrl = .locked
-        case .locked: ctrl = .off
+/// Modifiers armed from the shortcut dock: one tap arms the next key, a second tap locks it, a third releases it.
+struct ModifierState: Equatable {
+    enum Mode { case once, locked }
+    private var modes = [Modifier: Mode]()
+
+    func mode(_ modifier: Modifier) -> Mode? { modes[modifier] }
+
+    mutating func tap(_ modifier: Modifier) {
+        switch modes[modifier] {
+        case nil: modes[modifier] = .once
+        case .once?: modes[modifier] = .locked
+        case .locked?: modes[modifier] = nil
         }
     }
 
-    /// Whether the next key is a Ctrl key; a one-shot arm is spent by it.
-    mutating func consumeCtrl() -> Bool {
-        switch ctrl {
-        case .off: return false
-        case .once: ctrl = .off; return true
-        case .locked: return true
-        }
+    /// The armed modifiers for the next key, in Ctrl, Alt, Shift, Cmd order; one-shot arms are spent.
+    mutating func consume() -> [Modifier] {
+        let active = Modifier.allCases.filter { modes[$0] != nil }
+        for modifier in active where modes[modifier] == .once { modes[modifier] = nil }
+        return active
     }
 }
 
 /// Turns what the keyboards deliver into the inputs the Pokemux server takes.
 enum InputRouting {
-    /// Newlines are the Enter key; text is sent as typed. With `ctrl`, the first character becomes a Ctrl key.
-    static func route(_ text: String, ctrl: Bool) -> [TerminalSession.Input] {
+    /// Newlines are the Enter key; text is sent as typed. With modifiers, the first character becomes a chord key such as `Ctrl-c`.
+    static func route(_ text: String, modifiers: [Modifier]) -> [TerminalSession.Input] {
         var inputs = [TerminalSession.Input]()
         var pending = ""
         func flush() { if !pending.isEmpty { inputs.append(.text(pending)); pending = "" } }
         var first = true
         for character in text {
             defer { first = false }
-            if character == "\n" || character == "\r\n" || character == "\r" { flush(); inputs.append(.key("Enter")); continue }
-            if first, ctrl, let key = ctrlKey(for: character) { inputs.append(.key(key)); continue }
+            if character == "\n" || character == "\r\n" || character == "\r" { flush(); inputs.append(.key(key("Enter", modifiers: modifiers))); continue }
+            if first, let chord = chord(for: character, modifiers: modifiers) { inputs.append(.key(chord)); continue }
             pending.append(character)
         }
         flush()
         return inputs
     }
 
-    /// Ctrl pairs with ASCII letters and the control punctuation `@ [ \ ] ^ _`.
-    private static func ctrlKey(for character: Character) -> String? {
-        guard character.isASCII, character.isLetter || "@[\\]^_".contains(character) else { return nil }
-        return "Ctrl-" + character.lowercased()
+    /// A named key with the armed modifiers in front, as the server spells it.
+    static func key(_ name: String, modifiers: [Modifier]) -> String { (modifiers.map(\.rawValue) + [name]).joined(separator: "-") }
+
+    /// Shift alone is already applied by the keyboard. Ctrl pairs with ASCII letters and `@ [ \\ ] ^ _`; Alt and Cmd with any character.
+    private static func chord(for character: Character, modifiers: [Modifier]) -> String? {
+        let chorded = modifiers.filter { $0 != .shift }
+        guard !chorded.isEmpty else { return nil }
+        if chorded.contains(.ctrl), !(character.isASCII && (character.isLetter || "@[\\]^_".contains(character))) { return nil }
+        return key(character.lowercased(), modifiers: modifiers.contains(.shift) ? modifiers : chorded)
     }
 
     private static let namedKeys: [UIKeyboardHIDUsage: String] = [
@@ -82,7 +91,7 @@ enum InputQueue {
             while case .scroll(let more, let nextCol, let nextRow)? = queue.first, nextCol == col, nextRow == row,
                   more.signum() == lines.signum(), abs(lines + more) <= maxWheelLines { lines += more; queue.removeFirst() }
             return .scroll(lines: lines, col: col, row: row)
-        case .key:
+        case .key, .paste:
             return first
         }
     }

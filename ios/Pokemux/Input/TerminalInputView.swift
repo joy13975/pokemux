@@ -82,8 +82,8 @@ final class TerminalInputView: UIView, UITextInput {
     }
 
     private func send(_ text: String) {
-        let ctrl = keyboard?.modifiers.consumeCtrl() ?? false
-        for input in InputRouting.route(text, ctrl: ctrl) { session?.send(input) }
+        let modifiers = keyboard?.modifiers.consume() ?? []
+        for input in InputRouting.route(text, modifiers: modifiers) { session?.send(input) }
     }
 
     // MARK: Hardware keys the text system does not deliver as text

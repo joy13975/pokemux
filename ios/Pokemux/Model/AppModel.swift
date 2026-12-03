@@ -71,7 +71,8 @@ final class AppModel: ObservableObject {
         }
     }
 
-    var window: TreeWindow? { tree?.windows.first { $0.workspaces.contains { $0.id == workspaceId } } ?? tree?.windows.first }
+    var windows: [TreeWindow] { tree?.windows ?? [] }
+    var window: TreeWindow? { windows.first { $0.workspaces.contains { $0.id == workspaceId } } ?? windows.first }
     var workspace: TreeWorkspace? { window?.workspaces.first { $0.id == workspaceId } }
     var tabs: [TreeSurface] { workspace?.panes.flatMap(\.surfaces).filter { $0.type == "terminal" } ?? [] }
 
@@ -103,6 +104,33 @@ final class AppModel: ObservableObject {
 
     func hasUnread(workspace id: String, surface: String? = nil) -> Bool {
         tree?.notifications.contains { $0.workspaceId == id && !$0.isRead && (surface == nil || $0.surfaceId == surface) } ?? false
+    }
+
+    func select(window id: String) {
+        guard let target = windows.first(where: { $0.id == id }) else { return }
+        select(workspace: target.selectedWorkspaceId ?? target.workspaces.first?.id ?? "")
+    }
+
+    func newWorkspace(name: String) async {
+        guard let window else { return }
+        await manage(["action": "new-workspace", "window_id": window.id, "name": name.isEmpty ? "Workspace" : name])
+    }
+
+    func rename(workspace id: String, to name: String) async {
+        guard let window, !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        await manage(["action": "rename-workspace", "window_id": window.id, "workspace_id": id, "name": name])
+    }
+
+    func close(workspace id: String) async {
+        guard let window else { return }
+        await manage(["action": "close-workspace", "window_id": window.id, "workspace_id": id, "confirmed": true])
+    }
+
+    private func manage(_ fields: [String: Any]) async {
+        do {
+            try await client.post("api/manage", fields, as: PokemuxClient.Empty.self)
+            apply(tree: try await client.get("api/tree"))
+        } catch { phase = .failed(error.localizedDescription) }
     }
 
     func select(workspace id: String) {

@@ -3,7 +3,7 @@ import SwiftUI
 /// One open tab: its event stream, the grid it draws, the phone-size lease, and ordered input delivery.
 @MainActor
 final class TerminalSession: ObservableObject {
-    enum Input: Equatable { case text(String), key(String), scroll(lines: Int, col: Int, row: Int) }
+    enum Input: Equatable { case text(String), key(String), paste(String), scroll(lines: Int, col: Int, row: Int) }
 
     let grid = GridModel()
     @Published private(set) var revision = 0
@@ -119,6 +119,21 @@ final class TerminalSession: ObservableObject {
         Task { await drain() }
     }
 
+    /// Pastes the clipboard: an image is uploaded to the Mac and its path typed in; text goes in as a bracketed paste.
+    func pasteFromClipboard() {
+        let board = UIPasteboard.general
+        if let image = board.image, let png = image.pngData() {
+            Task { [client, workspace, surface] in
+                do { try await client.uploadImage(png, contentType: "image/png", workspace: workspace, surface: surface) }
+                catch { self.status = error.localizedDescription }
+            }
+        } else if let text = board.string, !text.isEmpty {
+            send(.paste(text))
+        } else {
+            status = "Clipboard is empty"
+        }
+    }
+
     private func drain() async {
         while !queue.isEmpty {
             let next = InputQueue.takeNext(from: &queue)
@@ -126,6 +141,7 @@ final class TerminalSession: ObservableObject {
                 switch next {
                 case .text(let text): try await client.action("input", workspace: workspace, surface: surface, ["text": text], as: PokemuxClient.Empty.self)
                 case .key(let key): try await client.action("key", workspace: workspace, surface: surface, ["key": key], as: PokemuxClient.Empty.self)
+                case .paste(let text): try await client.action("paste", workspace: workspace, surface: surface, ["text": text], as: PokemuxClient.Empty.self)
                 case .scroll(let lines, let col, let row): try await client.action("scroll", workspace: workspace, surface: surface, ["delta_lines": lines, "col": col, "row": row], as: PokemuxClient.Empty.self)
                 }
             } catch PokemuxError.unauthorized {

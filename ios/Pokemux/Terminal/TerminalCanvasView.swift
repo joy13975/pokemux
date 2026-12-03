@@ -6,13 +6,17 @@ private extension RGB {
 
 /// Draws the visible rows of a `GridModel`. It is screen-sized and repainted on scroll, so a long scrollback never needs a huge backing store.
 final class TerminalCanvasView: UIView {
-    static let fontSize: CGFloat = 13
-    private let regular = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
-    private let bold = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .bold)
-    /// Space left of column 0 so glyphs never touch the screen edge.
-    static let inset: CGFloat = 8
-    let cellWidth: CGFloat
-    let lineHeight: CGFloat
+    static let fontSizes: ClosedRange<CGFloat> = 8...22
+    static let defaultFontSize: CGFloat = 12
+    private var regular = UIFont.monospacedSystemFont(ofSize: defaultFontSize, weight: .regular)
+    private var bold = UIFont.monospacedSystemFont(ofSize: defaultFontSize, weight: .bold)
+    /// `.compact-layout .terminalwrap`: 12 pt above and below the text, none at the sides.
+    static let blockPadding: CGFloat = 12
+    /// `--terminal-leading`.
+    static let leading: CGFloat = 1.55
+    private(set) var cellWidth: CGFloat = 0
+    private(set) var lineHeight: CGFloat = 0
+    private(set) var fontSize = TerminalCanvasView.defaultFontSize
     private let cursorColor = UIColor(red: 0.5, green: 0.667, blue: 1, alpha: 1)
 
     weak var grid: GridModel?
@@ -21,15 +25,28 @@ final class TerminalCanvasView: UIView {
     var markedText = "" { didSet { if markedText != oldValue { setNeedsDisplay() } } }
 
     override init(frame: CGRect) {
-        cellWidth = ("M" as NSString).size(withAttributes: [.font: regular]).width
-        lineHeight = ceil(regular.lineHeight)
         super.init(frame: frame)
+        setFontSize(Self.defaultFontSize)
         isOpaque = true
         isUserInteractionEnabled = false
         contentMode = .redraw
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func setFontSize(_ size: CGFloat) {
+        fontSize = min(max(size, Self.fontSizes.lowerBound), Self.fontSizes.upperBound)
+        regular = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        bold = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .bold)
+        cellWidth = ("M" as NSString).size(withAttributes: [.font: regular]).width
+        lineHeight = fontSize * Self.leading
+        setNeedsDisplay()
+    }
+
+    /// Half the leading above the glyphs, as CSS centers text in its line box.
+    private var textInset: CGFloat { (lineHeight - regular.lineHeight) / 2 }
+
+    private func rowTop(_ row: Int) -> CGFloat { CGFloat(row) * lineHeight - offset.y + Self.blockPadding }
 
     /// Rows that are drawn: scrollback only exists on the primary screen.
     var lines: [[Span]] {
@@ -43,11 +60,11 @@ final class TerminalCanvasView: UIView {
         context.fill(bounds)
         let lines = self.lines
         guard !lines.isEmpty else { return }
-        let first = max(0, Int(floor(offset.y / lineHeight)))
-        let last = min(lines.count - 1, Int(ceil((offset.y + bounds.height) / lineHeight)))
+        let first = max(0, Int(floor((offset.y - Self.blockPadding) / lineHeight)))
+        let last = min(lines.count - 1, Int(ceil((offset.y + bounds.height - Self.blockPadding) / lineHeight)))
         guard first <= last else { return }
         for index in first...last {
-            let y = CGFloat(index) * lineHeight - offset.y
+            let y = rowTop(index)
             for span in lines[index] { draw(span, y: y, grid: grid, context: context) }
         }
         drawCursor(grid: grid, historyRows: lines.count - grid.screen.count, context: context)
@@ -58,7 +75,7 @@ final class TerminalCanvasView: UIView {
     func cursorRect() -> CGRect? {
         guard let grid, let cursor = grid.cursor else { return nil }
         let historyRows = lines.count - grid.screen.count
-        return CGRect(x: CGFloat(cursor.column) * cellWidth - offset.x + Self.inset, y: CGFloat(historyRows + cursor.row) * lineHeight - offset.y, width: cellWidth, height: lineHeight)
+        return CGRect(x: CGFloat(cursor.column) * cellWidth - offset.x, y: rowTop(historyRows + cursor.row), width: cellWidth, height: lineHeight)
     }
 
     private func drawMarkedText(grid: GridModel, historyRows: Int, context: CGContext) {
@@ -66,7 +83,7 @@ final class TerminalCanvasView: UIView {
         let width = CGFloat(CellWidth.of(markedText)) * cellWidth
         context.setFillColor(grid.background.color.cgColor)
         context.fill(CGRect(x: origin.minX, y: origin.minY, width: width, height: lineHeight))
-        (markedText as NSString).draw(at: origin.origin, withAttributes: [
+        (markedText as NSString).draw(at: CGPoint(x: origin.minX, y: origin.minY + textInset), withAttributes: [
             .font: regular, .foregroundColor: grid.foreground.color, .underlineStyle: NSUnderlineStyle.single.rawValue,
         ])
     }
@@ -76,7 +93,7 @@ final class TerminalCanvasView: UIView {
         var foreground = style.foreground ?? grid.foreground
         var background = style.background
         if style.inverse { (foreground, background) = (background ?? grid.background, foreground) }
-        let x = CGFloat(span.column) * cellWidth - offset.x + Self.inset
+        let x = CGFloat(span.column) * cellWidth - offset.x
         if let background, background != grid.background {
             context.setFillColor(background.color.cgColor)
             context.fill(CGRect(x: x, y: y, width: CGFloat(span.cellWidth) * cellWidth, height: lineHeight))
@@ -94,13 +111,13 @@ final class TerminalCanvasView: UIView {
         var run = "", runColumn = span.column, column = span.column
         func flush() {
             guard !run.isEmpty else { return }
-            (run as NSString).draw(at: CGPoint(x: CGFloat(runColumn) * cellWidth - offset.x + Self.inset, y: y), withAttributes: attributes)
+            (run as NSString).draw(at: CGPoint(x: CGFloat(runColumn) * cellWidth - offset.x, y: y + textInset), withAttributes: attributes)
             run = ""
         }
         for character in span.text {
             if character.isASCII { if run.isEmpty { runColumn = column }; run.append(character); column += 1; continue }
             flush()
-            (String(character) as NSString).draw(at: CGPoint(x: CGFloat(column) * cellWidth - offset.x + Self.inset, y: y), withAttributes: attributes)
+            (String(character) as NSString).draw(at: CGPoint(x: CGFloat(column) * cellWidth - offset.x, y: y + textInset), withAttributes: attributes)
             column += CellWidth.of(character)
         }
         flush()
@@ -108,8 +125,8 @@ final class TerminalCanvasView: UIView {
 
     private func drawCursor(grid: GridModel, historyRows: Int, context: CGContext) {
         guard let cursor = grid.cursor, cursor.visible else { return }
-        let x = CGFloat(cursor.column) * cellWidth - offset.x + Self.inset
-        let y = CGFloat(historyRows + cursor.row) * lineHeight - offset.y
+        let x = CGFloat(cursor.column) * cellWidth - offset.x
+        let y = rowTop(historyRows + cursor.row)
         context.setFillColor(cursorColor.withAlphaComponent(0.5).cgColor)
         context.setStrokeColor(cursorColor.cgColor)
         switch cursor.style {
