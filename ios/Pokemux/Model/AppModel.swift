@@ -290,6 +290,15 @@ final class AppModel: ObservableObject {
         return created
     }
 
+    /// A valid drop sends `move-workspace` and reloads the tree; a failure shows a toast (NAV-55).
+    func moveWorkspace(_ move: WorkspaceDrop.Move) async {
+        guard connected, let window else { return }
+        do {
+            try await manage(["action": "move-workspace", "window_id": window.id, "workspace_id": move.workspace,
+                              "group_id": move.group as Any? ?? NSNull(), "before_workspace_id": move.before as Any? ?? NSNull(), "move_group": move.moveGroup])
+        } catch { toast(error.localizedDescription) }
+    }
+
     func showCreateChooser() {
         guard let window else { return }
         dialog = .create(window: window.id, group: groupId(ofWorkspace: workspaceId))
@@ -374,6 +383,16 @@ final class AppModel: ObservableObject {
     func close(tab: String, workspace: String) async throws {
         try await client.action("close", workspace: workspace, surface: tab, as: PokemuxClient.Empty.self)
         try await reloadTree()
+    }
+
+    /// A drag released on a tab sends `reorder` while connected; the moved tab then becomes the selected one and modifiers clear (NAV-74).
+    func dropTab(_ tab: String, on drop: TabDrop.Drop) async {
+        guard connected, let workspace = workspaceId else { return }
+        do {
+            try await reorder(tab: tab, workspace: workspace, reference: drop.reference, after: drop.after)
+            keyboard.modifiers = ModifierState()
+            surfaceId = tab
+        } catch { toast(error.localizedDescription) }
     }
 
     /// Moves a tab before or after a sibling in its pane (NAV-76).

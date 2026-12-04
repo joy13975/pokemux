@@ -77,6 +77,87 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(close.waitForNonExistence(timeout: 3), "the scrim closes the sidebar")
     }
 
+    /// navigation.md NAV-73, NAV-74: hold a tab 350 ms, drag it past another tab's midpoint, and it lands after it and becomes the selected tab.
+    func testDraggingATabPastAnotherMovesItThereAndSelectsIt() throws {
+        let app = try Fixture.launch()
+        func tabs() -> [XCUIElement] {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Terminal'")).allElementsBoundByIndex
+                .filter { $0.frame.minY < 140 && $0.frame.height > 30 }.sorted { $0.frame.minX < $1.frame.minX }
+                .reduce(into: [XCUIElement]()) { list, element in if list.last.map({ abs($0.frame.minX - element.frame.minX) < 2 }) != true { list.append(element) } }
+        }
+        let initial = tabs()
+        XCTAssertEqual(initial.count, 3, "the fixture workspace has three tabs")
+        initial[0].tap()
+        Thread.sleep(forTimeInterval: 1)
+        try shot("tabdrag-0-before")
+        let first = initial[0].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let lastFrame = initial[2].frame
+        // Past the last tab's midpoint: its right half.
+        let target = first.withOffset(CGVector(dx: lastFrame.minX + lastFrame.width * 0.8 - initial[0].frame.midX, dy: 0))
+        first.press(forDuration: 0.6, thenDragTo: target)
+        Thread.sleep(forTimeInterval: 1.5)
+        try shot("tabdrag-1-after")
+        let after = tabs()
+        let selected = after.firstIndex { $0.value as? String == "selected" || $0.isSelected }
+        XCTAssertEqual(selected, 2, "the moved tab is now last and selected")
+    }
+
+    /// navigation.md NAV-46, NAV-50, NAV-55: hold a workspace row, drop it above another, and cmux reorders them. The test makes its own two
+    /// workspaces and closes both at the end, so nothing is left in the user's cmux.
+    func testDraggingAWorkspaceAboveAnotherReordersThem() throws {
+        let app = try Fixture.launch()
+        // Whatever fails, the two workspaces this test made are closed again through the app.
+        addTeardownBlock { if app.state == .runningForeground { for name in ["PmxTestOne", "PmxTestTwo"] { Self.closeIfListed(app, name) } } }
+        func create(_ name: String) throws {
+            app.buttons["Create workspace or group"].tap()
+            app.buttons["New workspace"].tap()
+            let field = app.textFields["name-field"]
+            XCTAssertTrue(field.waitForExistence(timeout: 3))
+            field.typeText(name)
+            app.buttons["Create"].tap()
+            // Creating selects the new workspace, which closes the sidebar (NAV-29, NAV-37); open it again to see the list.
+            XCTAssertTrue(app.buttons["Create workspace or group"].waitForNonExistence(timeout: 10))
+            openSidebar(app)
+            XCTAssertTrue(app.buttons["Actions for \(name)"].waitForExistence(timeout: 10), "\(name) is listed")
+        }
+        func close(_ name: String) {
+            app.buttons["Actions for \(name)"].tap()
+            app.buttons["Close workspace"].tap()
+            XCTAssertTrue(app.staticTexts["Close workspace?"].waitForExistence(timeout: 3))
+            app.buttons["Close workspace"].tap()   // the confirmation's red button
+            XCTAssertTrue(app.buttons["Actions for \(name)"].waitForNonExistence(timeout: 15), "\(name) is closed")
+        }
+        openSidebar(app)
+        try create("PmxTestOne")
+        try create("PmxTestTwo")
+        let one = app.buttons["Actions for PmxTestOne"], two = app.buttons["Actions for PmxTestTwo"]
+        XCTAssertLessThan(two.frame.minY, one.frame.minY, "a new workspace is listed above the one before it")
+        try shot("wsdrag-0-before")
+        // Hold DragOne's row, then drop it on the upper half of DragTwo's row.
+        let from = one.coordinate(withNormalizedOffset: CGVector(dx: -4, dy: 0.5))
+        let to = two.coordinate(withNormalizedOffset: CGVector(dx: -4, dy: 0.1))
+        from.press(forDuration: 0.7, thenDragTo: to)
+        Thread.sleep(forTimeInterval: 2)
+        try shot("wsdrag-1-after")
+        XCTAssertTrue(app.buttons["Create workspace or group"].exists, "a drop does not select a workspace, so the sidebar stays open")
+        XCTAssertLessThan(one.frame.minY, two.frame.minY, "DragOne now sits above DragTwo")
+        close("PmxTestOne")
+        close("PmxTestTwo")
+    }
+
+    private static func closeIfListed(_ app: XCUIApplication, _ name: String) {
+        if !app.buttons["Actions for \(name)"].exists {
+            let window = app.windows.firstMatch
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        }
+        guard app.buttons["Actions for \(name)"].waitForExistence(timeout: 3) else { return }
+        app.buttons["Actions for \(name)"].tap()
+        app.buttons["Close workspace"].tap()
+        guard app.staticTexts["Close workspace?"].waitForExistence(timeout: 3) else { return }
+        app.buttons["Close workspace"].tap()
+        _ = app.buttons["Actions for \(name)"].waitForNonExistence(timeout: 15)
+    }
+
     func testHoldingATabOpensItsActionsOnReleaseAndDoubleTapRenames() throws {
         let app = try Fixture.launch()
         let tabs = app.otherElements.matching(NSPredicate(format: "label == 'Terminal'"))

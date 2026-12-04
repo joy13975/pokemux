@@ -28,8 +28,16 @@ final class GestureTests: XCTestCase {
         try shot("swipe-0-start")
         let sidebarRow = app.buttons.matching(NSPredicate(format: "label CONTAINS 'live browser test'")).firstMatch
         XCTAssertFalse(sidebarRow.exists)
-        drag(app, from: CGVector(dx: 0.7, dy: 0.5), to: CGVector(dx: 0.6, dy: 0.5))
-        try shot("swipe-1-after-short-left")
+        // A short swipe toward the adjacent tab switches to it; which side that is depends on where the fixture's tab sits in the strip.
+        let tabs = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Terminal'")).allElementsBoundByIndex
+            .filter { $0.frame.minY < 140 && $0.frame.height > 30 }.sorted { $0.frame.minX < $1.frame.minX }
+        let selected = tabs.firstIndex { $0.isSelected } ?? 0
+        if selected < tabs.count / 2 {
+            drag(app, from: CGVector(dx: 0.7, dy: 0.5), to: CGVector(dx: 0.6, dy: 0.5))
+        } else {
+            drag(app, from: CGVector(dx: 0.6, dy: 0.5), to: CGVector(dx: 0.7, dy: 0.5))
+        }
+        try shot("swipe-1-after-short")
         drag(app, from: CGVector(dx: 0.1, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5))
         Thread.sleep(forTimeInterval: 0.5)
         try shot("swipe-2-after-long-right")

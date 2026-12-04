@@ -53,10 +53,14 @@ func tabLabel(_ title: String) -> String {
 }
 
 /// `.panetabs` / `.surfacetab`: rectangular tabs with a hairline border; the active one is paper-colored with a 2 pt blue underline.
-/// A double tap renames a tab; holding it 550 ms opens its actions on release instead of selecting it (NAV-71, NAV-72).
+/// A double tap renames a tab; holding it 550 ms opens its actions on release instead of selecting it; holding 350 ms and dragging
+/// sideways moves it within its pane (NAV-71 to NAV-74).
 struct TabStrip: View {
     @ObservedObject var model: AppModel
     @State private var pressStart: Date?
+    @State private var dragging: String?
+    @State private var drop: TabDrop.Drop?
+    @State private var slots = [String: TabDrop.Slot]()
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -64,15 +68,22 @@ struct TabStrip: View {
                 HStack(spacing: 1) {
                     ForEach(model.tabs) { tab in tabButton(tab) }
                 }
+                .coordinateSpace(name: "tabs")
             }
+            .scrollDisabled(dragging != nil)
             .onChange(of: model.surfaceId) { _, id in if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } } }
         }
+    }
+
+    private func paneId(of tab: String) -> String {
+        model.workspace?.panes.first { $0.surfaces.contains { $0.id == tab } }?.id ?? ""
     }
 
     private func tabButton(_ tab: TreeSurface) -> some View {
         let selected = tab.id == model.surfaceId
         let shape = UnevenRoundedRectangle(topLeadingRadius: 5, topTrailingRadius: 5)
         let unread = model.workspaceId.map { model.hasUnread(tab: tab.id, in: $0) } ?? false
+        let isTarget = drop?.reference == tab.id
         return HStack(spacing: 6) {
             Text(tabLabel(tab.title)).lineLimit(1)
             if unread { Circle().fill(Theme.amber).frame(width: 6, height: 6).accessibilityLabel("Unread notification") }
@@ -84,8 +95,14 @@ struct TabStrip: View {
         .background(selected ? Theme.paper : Theme.chrome, in: shape)
         .overlay(shape.stroke(Theme.line, lineWidth: 1))
         .overlay(alignment: .bottom) { Rectangle().fill(selected ? Theme.blue : .clear).frame(height: 2) }
+        // The drop target shows a 3 pt blue bar on the inner edge the tab will land beside (STYLE-53).
+        .overlay(alignment: drop?.after == true ? .trailing : .leading) { if isTarget { Theme.blue.frame(width: 3) } }
+        .opacity(dragging == tab.id ? 0.45 : 1)
         .contentShape(Rectangle())
         .id(tab.id)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("tabs")) } action: { frame in
+            slots[tab.id] = TabDrop.Slot(id: tab.id, pane: paneId(of: tab.id), minX: frame.minX, maxX: frame.maxX)
+        }
         .accessibilityElement().accessibilityLabel(tab.title.isEmpty ? "Terminal" : tab.title)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { model.surfaceId = tab.id }
@@ -95,10 +112,22 @@ struct TabStrip: View {
             .onChanged { _ in if pressStart == nil { pressStart = Date() } }
             .onEnded { value in
                 let held = pressStart.map { Date().timeIntervalSince($0) >= 0.55 } ?? false
-                if held, hypot(value.translation.width, value.translation.height) < 8, let workspace = model.workspaceId {
+                if held, dragging == nil, hypot(value.translation.width, value.translation.height) < 8, let workspace = model.workspaceId {
                     model.dialog = .tabActions(workspace: workspace, surface: tab.id)
                 }
                 DispatchQueue.main.async { pressStart = nil }
+            })
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.35, maximumDistance: 8)
+            .sequenced(before: DragGesture(minimumDistance: 8, coordinateSpace: .named("tabs")))
+            .onChanged { state in
+                guard case .second(true, let drag?) = state, abs(drag.translation.width) > abs(drag.translation.height) || dragging != nil else { return }
+                dragging = tab.id
+                drop = TabDrop.target(source: tab.id, finger: drag.location.x, slots: Array(slots.values))
+            }
+            .onEnded { state in
+                defer { dragging = nil; drop = nil }
+                guard case .second(true, let drag?) = state, let landing = TabDrop.target(source: tab.id, finger: drag.location.x, slots: Array(slots.values)) else { return }
+                Task { await model.dropTab(tab.id, on: landing) }
             })
     }
 
