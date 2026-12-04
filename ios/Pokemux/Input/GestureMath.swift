@@ -4,12 +4,12 @@ import Foundation
 /// Horizontal swipe on the terminal (gestures.md GEST-12 to GEST-26). Distances are fractions of the screen's short side, so portrait and
 /// landscape feel the same. A swipe arms the adjacent tab early (`tab`) and stays armed across a wide plateau, so overshooting does not
 /// matter; only a longer pull breaks away (`drawer`) into the sidebar (swiping right) or the menu (swiping left), which fades in until
-/// `opaque`. The drawer break-away is 55% of the web client's 0.45 and `opaque` 55% of its 0.6, on request (GEST-26). The drawer opens on
+/// `opaque`. The drawer breaks away at 0.25 and is opaque at 0.40, the web client's values since commit 5f097b8 (GEST-26). The drawer opens on
 /// release anywhere past the break. With no tab to switch to, the drawer follows the finger from the first point.
 struct SwipeZones {
     static let tab: CGFloat = 0.09
     static let drawer: CGFloat = 0.25
-    static let opaque: CGFloat = 0.33
+    static let opaque: CGFloat = 0.40
     static let fadeFloor: CGFloat = 0.1
     /// Overscroll below this shows no chip while a tab is adjacent.
     static let recognition: CGFloat = 8

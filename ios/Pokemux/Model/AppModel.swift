@@ -30,6 +30,8 @@ final class AppModel: ObservableObject {
     let client: PokemuxClient
     let login: AppLogin
     let keyboard = KeyboardState()
+    /// The fingers on the screen (gestures.md GEST-69).
+    let contacts = ContactMonitor()
     let scratchpad = Scratchpad()
     let settings: Settings
     let floating: FloatingState
@@ -55,6 +57,8 @@ final class AppModel: ObservableObject {
         self.settings = settings
         floating = FloatingState(settings: settings)
         scratchpad.onOpenChange = { [weak self] open in self?.activeSession?.followsCursor = open }
+        // A second finger abandons the swipe or pull in progress: any drawer preview returns, nothing opens and no tab switches (GEST-69).
+        contacts.onMultiTouch = { [weak self] in self?.endEdgePull() }
         client.onUnauthorized = { [weak self] in Task { @MainActor in self?.signOut() } }
     }
 
@@ -252,6 +256,7 @@ final class AppModel: ObservableObject {
     private(set) var edgePullOpens = false
 
     func pullEdge(_ edge: SwipeZones.Edge, distance: CGFloat, opens: Bool) {
+        guard !contacts.multiTouch else { return }
         pulledEdge = edge; edgePullOpens = opens
         swipe = .drawer(edge, distance: distance, opens: opens, fade: 1)
     }
@@ -268,6 +273,7 @@ final class AppModel: ObservableObject {
         func state(_ dx: CGFloat) -> SwipeZones.State {
             SwipeZones.state(dx: dx, shortSide: shortSide, hasPrevious: adjacentTab(-1) != nil, hasNext: adjacentTab(1) != nil)
         }
+        if contacts.multiTouch, event != .cancelled { swipe = .idle; return }
         switch event {
         case .moved(let dx):
             swipe = state(dx)

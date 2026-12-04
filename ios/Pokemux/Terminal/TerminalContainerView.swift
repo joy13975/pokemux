@@ -15,10 +15,15 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     /// True while the Scratchpad is open.
     var holdFit: () -> Bool = { false }
     var onSwipe: ((Swipe, CGFloat) -> Void)?
+    /// The fingers on the screen: a second one turns a wheel drag into a local pan (GEST-60).
+    var contacts: ContactMonitor?
     private let swipePan = UIPanGestureRecognizer()
     private let wheelPan = UIPanGestureRecognizer()
     private var wheel = WheelAccumulator()
-    private var wheelTravel: CGFloat = 0
+    private var wheelTravel = CGPoint.zero
+    /// The drag has had a second finger: it pans the content and never coasts, even after the second finger lifts (GEST-60).
+    private var wheelPansLocally = false
+    private var localPanFinger = CGPoint.zero
     private var swipeStartOffset: CGFloat = 0
     /// Every wheel step of a drag and its coast targets the cell where the finger first touched (GEST-56).
     private var wheelStart = CGPoint.zero
@@ -155,14 +160,22 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     @objc private func wheeled(_ pan: UIPanGestureRecognizer) {
         switch pan.state {
         case .began:
-            stopMomentum(); wheel = WheelAccumulator(pointsPerLine: 24 / CGFloat(settings.scrollSensitivity)); wheelTravel = 0
+            stopMomentum(); wheel = WheelAccumulator(pointsPerLine: 24 / CGFloat(settings.scrollSensitivity)); wheelTravel = .zero; wheelPansLocally = false
             wheelStart = pan.location(in: self)
             session?.followsCursor = false
         case .changed:
-            let travel = pan.translation(in: self).y
-            sendWheel(points: travel - wheelTravel, at: wheelStart)
+            let travel = pan.translation(in: self), finger = pan.location(ofTouch: 0, in: self)
+            if contacts?.multiTouch == true {
+                // The first finger's own movement, since the translation of two touches is their midpoint's.
+                if wheelPansLocally { panContent(by: CGPoint(x: finger.x - localPanFinger.x, y: finger.y - localPanFinger.y)) }
+                wheelPansLocally = true
+            } else if !wheelPansLocally {
+                sendWheel(points: travel.y - wheelTravel.y, at: wheelStart)
+            }
+            localPanFinger = finger
             wheelTravel = travel
         case .ended:
+            guard !wheelPansLocally else { return }
             momentumPoint = wheelStart
             let velocity = pan.velocity(in: self).y
             let coasting = Momentum(velocity: velocity, inertia: CGFloat(settings.scrollInertia), pointsPerLine: wheel.pointsPerLine)
@@ -174,6 +187,12 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         default:
             break
         }
+    }
+
+    /// The content follows the finger 1:1 on both axes, stopping at its edges (GEST-67).
+    private func panContent(by delta: CGPoint) {
+        let maxX = max(0, scrollView.contentSize.width - bounds.width), maxY = max(0, scrollView.contentSize.height - bounds.height)
+        scrollView.contentOffset = CGPoint(x: min(max(0, scrollView.contentOffset.x - delta.x), maxX), y: min(max(0, scrollView.contentOffset.y - delta.y), maxY))
     }
 
     @objc private func coast(_ link: CADisplayLink) {
@@ -443,6 +462,7 @@ struct TerminalScreen: UIViewRepresentable {
     var holdFit: () -> Bool
     var onSelection: (Bool) -> Void
     var onSwipe: (Swipe, CGFloat) -> Void
+    var contacts: ContactMonitor
 
     func makeUIView(context: Context) -> TerminalContainerView {
         let view = TerminalContainerView()
@@ -450,6 +470,7 @@ struct TerminalScreen: UIViewRepresentable {
         session.view = view
         view.input.keyboard = keyboard
         view.onSwipe = onSwipe
+        view.contacts = contacts
         view.holdFit = holdFit
         view.onSelection = onSelection
         view.settings = settings

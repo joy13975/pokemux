@@ -81,6 +81,63 @@ final class GestureTests: XCTestCase {
         try shot("plateau-4-opened")
     }
 
+    /// GEST-69: a swipe made with a second finger down abandons itself. The same swipe with one finger breaks away into the menu. A second
+    /// finger landing mid-swipe is covered by `AbandonedSwipeTests`: the synthesizer cannot land one late without a stray touch.
+    func testASecondFingerAbandonsASwipeAndTheOneFingerSwipeOpensTheMenu() throws {
+        let app = try Fixture.launch()
+        let window = app.windows.firstMatch.frame
+        let menu = app.buttons["Recover last closed tab"]
+        let chip = app.descendants(matching: .any)["swipe-chip"]
+        func point(_ fx: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: window.width * fx, y: y) }
+        // One finger from near the right edge pulling left 130 pt, which is past the drawer's break-away (100 pt on this screen).
+        let swipe = MultiTouch.Finger(down: point(0.9, window.height * 0.5), moves: [(point(0.9, window.height * 0.5).applying(.init(translationX: -130, y: 0)), 1.0)], lift: 1.6)
+        try MultiTouch.play([swipe])
+        XCTAssertTrue(menu.waitForExistence(timeout: 3), "with one finger the swipe opens the menu")
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap()
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 3))
+
+        // The same swipe, with a second finger down on the top bar.
+        let second = MultiTouch.Finger(down: point(0.8, 65), lift: 1.8)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1.2) { try? self.shot("abandon-1-second-finger-down") }
+        try MultiTouch.play([swipe, second])
+        Thread.sleep(forTimeInterval: 0.5)
+        try shot("abandon-2-after-release")
+        XCTAssertFalse(menu.exists, "a second finger abandons the swipe, so nothing opens")
+        XCTAssertFalse(chip.exists, "and no chip is left behind")
+    }
+
+    /// Puts the shell tab in a full-screen application that takes the wheel and echoes it, then drags one finger down the terminal for
+    /// 2 s over 300 pt, with a second finger down on the top bar for the whole drag when `secondFinger` is set (GEST-60).
+    private func wheelDrag(secondFinger: Bool, zoomed: Bool, name: String) throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        let window = app.windows.firstMatch
+        Fixture.showKeyboard(app)
+        app.typeText("printf '\\033[?1049h\\033[?1000h\\033[?1006h'; seq 1 60 | sed 's/$/ ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz/'; cat -v\n")
+        Thread.sleep(forTimeInterval: 2)
+        Fixture.hideKeyboard(app)
+        if zoomed { window.pinch(withScale: 2.4, velocity: 2); Thread.sleep(forTimeInterval: 1) }
+        try shot("\(name)-0-before")
+        let frame = window.frame
+        let finger = MultiTouch.Finger(down: CGPoint(x: frame.width * 0.5, y: frame.height * 0.3), moves: [(CGPoint(x: frame.width * 0.35, y: frame.height * 0.3 + 300), 2.0)], lift: 2.1)
+        var fingers = [finger]
+        if secondFinger { fingers.append(MultiTouch.Finger(down: CGPoint(x: frame.width * 0.8, y: 65), lift: 2.2)) }
+        try MultiTouch.play(fingers)
+        Thread.sleep(forTimeInterval: 1.5)
+        try shot("\(name)-1-after")
+    }
+
+    func testWheelDragWithOneFingerSendsWheelStepsTheWholeWay() throws {
+        try wheelDrag(secondFinger: false, zoomed: false, name: "wheel-one")
+    }
+
+    func testASecondFingerStopsWheelStepsAndPansTheContentLocally() throws {
+        try wheelDrag(secondFinger: true, zoomed: false, name: "wheel-two")
+    }
+
+    func testASecondFingerPansAZoomedTerminalInsteadOfSendingWheelSteps() throws {
+        try wheelDrag(secondFinger: true, zoomed: true, name: "wheel-zoomed")
+    }
+
     /// gestures.md GEST-9: a zoomed terminal pans before a swipe pulls anything; only travel past the edge opens the sidebar.
     func testAZoomedTerminalPansBeforeItPullsTheSidebar() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")

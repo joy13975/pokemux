@@ -95,6 +95,7 @@ struct RootView: View {
     var body: some View {
         ZStack(alignment: .leading) {
             Theme.bg.ignoresSafeArea()
+            ContactWatcher(monitor: model.contacts).allowsHitTesting(false)
             content
             if model.phase == .connected { edgeStrips }
             drawer(.left)
@@ -177,7 +178,7 @@ struct TerminalPane: View {
     var body: some View {
         VStack(spacing: 0) {
             if session.lost { ConnectionNotice() }
-            TerminalScreen(session: session, keyboard: keyboard, settings: model.settings.record, holdFit: { [model] in model.scratchpad.isOpen }, onSelection: { [model] in model.selectionChanged($0) }) { [weak model] event, shortSide in model?.handleSwipe(event, shortSide: shortSide) }
+            TerminalScreen(session: session, keyboard: keyboard, settings: model.settings.record, holdFit: { [model] in model.scratchpad.isOpen }, onSelection: { [model] in model.selectionChanged($0) }, onSwipe: { [weak model] event, shortSide in model?.handleSwipe(event, shortSide: shortSide) }, contacts: model.contacts)
         }
         .background {
             Color(red: Double(session.grid.background.red) / 255, green: Double(session.grid.background.green) / 255, blue: Double(session.grid.background.blue) / 255)

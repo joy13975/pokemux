@@ -120,7 +120,7 @@ final class CompositionTests: XCTestCase {
 }
 
 final class SwipeZonesTests: XCTestCase {
-    /// Zones at a 400 pt short side: tab change arms at 36, the drawer breaks away at 100 and is opaque at 132 (GEST-12 to GEST-26).
+    /// Zones at a 400 pt short side: tab change arms at 36, the drawer breaks away at 100 and is opaque at 160 (GEST-12 to GEST-26).
     private let side: CGFloat = 400
 
     private func state(_ dx: CGFloat, previous: Bool = true, next: Bool = true) -> SwipeZones.State {
@@ -156,15 +156,15 @@ final class SwipeZonesTests: XCTestCase {
 
     func testTheDrawerFadesFromTenPercentToOpaqueOverTheFadeLength() throws {
         XCTAssertEqual(try XCTUnwrap(drawer(state(100))).fade, 0.1, accuracy: 1e-9)
-        XCTAssertEqual(try XCTUnwrap(drawer(state(116))).fade, 0.55, accuracy: 1e-9)
-        XCTAssertEqual(try XCTUnwrap(drawer(state(132))).fade, 1, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(drawer(state(130))).fade, 0.55, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(drawer(state(160))).fade, 1, accuracy: 1e-9)
         XCTAssertEqual(try XCTUnwrap(drawer(state(300))).fade, 1, accuracy: 1e-9)
     }
 
     func testWithNoTabToSwitchToTheDrawerFollowsFromTheFirstPointButOpensOnlyPastTheTabDistance() throws {
         let early = try XCTUnwrap(drawer(state(10, previous: false)))
         XCTAssertFalse(early.opens)
-        XCTAssertEqual(early.fade, 0.1 + 0.9 * 10 / 32, accuracy: 1e-9)
+        XCTAssertEqual(early.fade, 0.1 + 0.9 * 10 / 60, accuracy: 1e-9)
         XCTAssertTrue(try XCTUnwrap(drawer(state(36, previous: false))).opens)
         XCTAssertEqual(try XCTUnwrap(drawer(state(-36, next: false))).edge, .right)
     }
@@ -226,5 +226,58 @@ final class OverscrollTests: XCTestCase {
     func testMovingBackScrollsTheContentBackAndEndsTheOverscroll() {
         XCTAssertEqual(SwipeTravel.overscroll(dx: 50, startOffset: 30, maxOffset: 100), 20)
         XCTAssertEqual(SwipeTravel.overscroll(dx: 10, startOffset: 30, maxOffset: 100), 0)
+    }
+}
+
+@MainActor
+final class ContactMonitorTests: XCTestCase {
+    func testASecondFingerStartsMultiTouchOnceAndItLastsUntilEveryFingerIsUp() {
+        let monitor = ContactMonitor()
+        var started = 0, finished = 0
+        monitor.onMultiTouch = { started += 1 }
+        monitor.onAllUp = { finished += 1 }
+        monitor.down(1)
+        XCTAssertFalse(monitor.multiTouch)
+        monitor.down(2)
+        monitor.down(3)
+        XCTAssertTrue(monitor.multiTouch)
+        XCTAssertEqual(started, 1, "a third finger is not a new second finger")
+        monitor.up(2)
+        monitor.up(3)
+        XCTAssertTrue(monitor.multiTouch, "the first finger keeps the contact abandoned after the others lift (GEST-69)")
+        monitor.up(1)
+        XCTAssertFalse(monitor.multiTouch)
+        XCTAssertEqual(finished, 1)
+    }
+
+    func testAFingerThatLandsAfterAnotherCannotStartASwipeOnItsOwn() {
+        let monitor = ContactMonitor()
+        monitor.down(1)
+        monitor.down(2)
+        monitor.up(1)
+        XCTAssertTrue(monitor.multiTouch, "the second finger alone is still part of the abandoned contact (GEST-2)")
+    }
+
+    func testALoneFingerAfterEveryoneLiftedIsAFreshContact() {
+        let monitor = ContactMonitor()
+        monitor.down(1); monitor.down(2); monitor.up(1); monitor.up(2)
+        monitor.down(3)
+        XCTAssertFalse(monitor.multiTouch)
+    }
+}
+
+@MainActor
+final class AbandonedSwipeTests: XCTestCase {
+    func testASecondFingerClearsAPullInProgressAndTheRestOfTheContactDoesNothing() {
+        let model = AppModel()
+        model.pullEdge(.left, distance: 90, opens: true)
+        model.contacts.down(1)
+        model.contacts.down(2)
+        XCTAssertEqual(model.swipe, .idle, "the drawer preview returns (GEST-69)")
+        XCTAssertFalse(model.edgePullOpens, "releasing opens nothing")
+        model.pullEdge(.left, distance: 120, opens: true)
+        XCTAssertEqual(model.swipe, .idle, "the finger that is still down cannot restart the pull")
+        model.handleSwipe(.moved(-200), shortSide: 400)
+        XCTAssertEqual(model.swipe, .idle)
     }
 }
