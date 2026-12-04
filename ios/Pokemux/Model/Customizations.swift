@@ -26,11 +26,15 @@ struct Customizations: Codable, Equatable {
     private var _confirmInterrupt: Bool?
     private var _scrollSensitivity: Double?
     private var _scrollInertia: Int?
+    private var _desktopCursorSize: Double?
+    private var _desktopPanSensitivity: Double?
+    private var _desktopPinchSensitivity: Double?
 
     private enum CodingKeys: String, CodingKey {
         case shortcuts, snippets, groupOrder, _blockSelection = "blockSelection", floatingPosition, joystickPosition, lastShortcut, floatingFunctions, floatingTransparency, floatingButtonsTransparency, dismissedUpdate
         case _shortcutRows = "shortcutRows", _typingSize = "typingSize", _restoreOverview = "restoreOverview"
         case _confirmInterrupt = "confirmInterrupt", _scrollSensitivity = "scrollSensitivity", _scrollInertia = "scrollInertia"
+        case _desktopCursorSize = "desktopCursorSize", _desktopPanSensitivity = "desktopPanSensitivity", _desktopPinchSensitivity = "desktopPinchSensitivity"
     }
 
     static func load() -> Customizations {
@@ -76,6 +80,19 @@ struct Customizations: Codable, Equatable {
     var scrollInertia: Int {
         get { min(max(_scrollInertia ?? 50, 0), 100) }
         set { _scrollInertia = newValue }
+    }
+    /// Remote Desktop: the pointer arrow's width in points, and how far a drag or pinch moves it (navigation.md NAV-102).
+    var desktopCursorSize: Double {
+        get { min(max(_desktopCursorSize ?? 12, 6), 36) }
+        set { _desktopCursorSize = newValue }
+    }
+    var desktopPanSensitivity: Double {
+        get { min(max(_desktopPanSensitivity ?? 1.3, 0.25), 3) }
+        set { _desktopPanSensitivity = newValue }
+    }
+    var desktopPinchSensitivity: Double {
+        get { min(max(_desktopPinchSensitivity ?? 1, 0.25), 3) }
+        set { _desktopPinchSensitivity = newValue }
     }
 
     private static func percent(_ value: Int?) -> Int { min(max(value ?? 0, 0), 70) }

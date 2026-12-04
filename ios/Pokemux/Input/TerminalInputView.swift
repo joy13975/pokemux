@@ -16,7 +16,7 @@ private final class TextRange: UITextRange {
 /// An invisible first responder that receives both keyboards. The terminal keeps no editable text of its own: the only text it holds
 /// is the marked (composing) text, which is drawn at the cursor and sent once when it is committed.
 final class TerminalInputView: UIView, UITextInput {
-    weak var session: TerminalSession?
+    weak var session: (any InputTarget)?
     var keyboard: KeyboardState?
     var onMarkedTextChange: ((String) -> Void)?
     var caretRect: () -> CGRect = { .zero }

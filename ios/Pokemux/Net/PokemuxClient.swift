@@ -85,6 +85,24 @@ final class PokemuxClient: @unchecked Sendable {
 
     struct Empty: Decodable {}
 
+    /// Starts the Mac's desktop engine; its failure message is the Remote Desktop status (desktop.md DESK-1).
+    func startDesktop() async throws { try await post("api/desktop", as: Empty.self) }
+
+    /// Puts text on the Mac's clipboard so Cmd+V can paste it (input.md INPUT-105).
+    func setDesktopClipboard(_ text: String) async throws { try await post("api/desktop/clipboard", ["text": text], as: Empty.self) }
+
+    /// The request that opens the desktop stream (`nsl1`): the server checks the session cookie and this server's origin (DESK-2).
+    func desktopSocketRequest(take: Bool) -> URLRequest {
+        var components = URLComponents(url: origin.appendingPathComponent("api/desktop/stream"), resolvingAgainstBaseURL: false)!
+        if take { components.queryItems = [URLQueryItem(name: "take", value: "1")] }
+        var request = URLRequest(url: components.url!)
+        request.setValue(origin.absoluteString, forHTTPHeaderField: "Origin")
+        request.setValue("nsl1", forHTTPHeaderField: "Sec-WebSocket-Protocol")
+        return request
+    }
+
+    var sessionConfiguration: URLSessionConfiguration { session.configuration }
+
     /// Runs a terminal action (`input`, `key`, `viewport`, …) against one tab.
     @discardableResult
     func action<T: Decodable>(_ name: String, workspace: String, surface: String, _ fields: [String: Any] = [:], as type: T.Type) async throws -> T {

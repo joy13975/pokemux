@@ -100,6 +100,7 @@ struct Sidebar: View {
     private var footer: some View {
         HStack(spacing: 4) {
             footerButton("Inbox", icon: .inbox, badge: model.attentionCount) { model.dialog = .inbox }
+            footerButton("Desktop", icon: .host) { model.openDesktop() }
             footerButton("Host", icon: .host) { model.dialog = .host }
             footerButton("Lock", icon: .lock) { Task { await model.logout() } }
         }

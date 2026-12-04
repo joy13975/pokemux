@@ -104,7 +104,7 @@ struct KeysPanel: View {
     /// Tapping a snippet pastes its text without Enter, clears one-shot modifiers and closes the panel (INPUT-63, INPUT-32).
     private func insert(_ snippet: Customizations.Snippet) {
         _ = keyboard.modifiers.consume()
-        model.activeSession?.send(.paste(snippet.text))
+        model.inputTarget?.send(.paste(snippet.text))
         keyboard.panelOpen = false
     }
 

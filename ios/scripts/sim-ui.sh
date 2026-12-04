@@ -28,7 +28,7 @@ cmux send --workspace "$workspace" --surface "$shell" $'printf \'\\033[?1000l\\0
 
 printf '%s' "pasted_clip_ok" | xcrun simctl pbcopy "$device"
 TEST_RUNNER_PMX_ORIGIN="$origin" TEST_RUNNER_PMX_SESSION="$cookie" TEST_RUNNER_PMX_WORKSPACE="$workspace" TEST_RUNNER_PMX_SURFACE="$surface" \
-TEST_RUNNER_PMX_SHELL_SURFACE="$shell" \
+TEST_RUNNER_PMX_SHELL_SURFACE="$shell" TEST_RUNNER_PMX_DESKTOP_LOG="${PMX_FAKE_ENGINE_LOG:-}" \
 TEST_RUNNER_PMX_SHOT_DIR="$(cd "$out" && pwd)" \
 xcodebuild test -project Pokemux.xcodeproj -scheme PokemuxUI -only-testing:PokemuxUITests/${ONLY:-KeyboardTests} -destination "platform=iOS Simulator,id=$device" \
   -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "error:|XCTAssert|TEST (SUCCEEDED|FAILED)|Test Case.*(passed|failed)" || true

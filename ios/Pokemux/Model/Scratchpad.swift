@@ -78,7 +78,7 @@ final class Scratchpad: ObservableObject {
         }
     }
 
-    func canSend(to session: TerminalSession?) -> Bool { !sending && !text.isEmpty && session?.connected == true }
+    func canSend(to session: (any InputTarget)?) -> Bool { !sending && !text.isEmpty && session?.connected == true }
 
     func save() {
         saveTask?.cancel()
@@ -104,7 +104,7 @@ final class Scratchpad: ObservableObject {
     }
 
     /// Pastes the draft into `session`, then presses Enter if asked; history moves on only once delivery succeeded.
-    func send(to session: TerminalSession?, pressEnter: Bool, keyboard: KeyboardState) async {
+    func send(to session: (any InputTarget)?, pressEnter: Bool, keyboard: KeyboardState) async {
         guard canSend(to: session), let session else { return }
         save()
         _ = keyboard.modifiers.consume()

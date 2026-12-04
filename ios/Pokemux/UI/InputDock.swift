@@ -180,7 +180,7 @@ struct KeyCap: View {
     /// The web client's `sendKey`: a modifier key cycles its modifier; any other key goes out with the armed modifiers in front.
     private func press() {
         if let modifier = Modifier(rawValue: key.key) { keyboard.modifiers.tap(modifier); return }
-        model.activeSession?.send(.key(InputRouting.key(key.key, modifiers: keyboard.modifiers.consume())))
+        model.inputTarget?.send(.key(InputRouting.key(key.key, modifiers: keyboard.modifiers.consume())))
     }
 
     @ViewBuilder private var label: some View {

@@ -36,6 +36,17 @@ struct SettingsDialog: View {
                     settings.update { $0.scrollInertia = Int(value) }
                 }
 
+                heading("Desktop")
+                slider("Cursor size", value: record.desktopCursorSize, range: 6...36, step: 1, shown: "\(Int(record.desktopCursorSize))px") { value in
+                    settings.update { $0.desktopCursorSize = value }
+                }
+                slider("Pan sensitivity", value: record.desktopPanSensitivity, range: 0.25...3, step: 0.05, shown: "\(record.desktopPanSensitivity.formatted())×") { value in
+                    settings.update { $0.desktopPanSensitivity = value }
+                }
+                slider("Pinch sensitivity", value: record.desktopPinchSensitivity, range: 0.25...3, step: 0.25, shown: "\(record.desktopPinchSensitivity.formatted())×") { value in
+                    settings.update { $0.desktopPinchSensitivity = value }
+                }
+
                 heading("Floating controls")
                 slider("Floating handles transparency", value: Double(min(record.floatingTransparency ?? 0, 70)), range: 0...70, step: 5, shown: "\(min(record.floatingTransparency ?? 0, 70))%") { value in
                     settings.update { $0.floatingTransparency = Int(value) }

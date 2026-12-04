@@ -9,8 +9,8 @@ final class AppModel: ObservableObject {
     /// The window the sidebar lists; selecting a workspace elsewhere leaves it alone (navigation.md NAV-70).
     @Published var windowId: String?
     /// Switching workspace or tab releases every modifier (INPUT-35).
-    @Published var workspaceId: String? { didSet { if workspaceId != oldValue { keyboard.modifiers = ModifierState() } } }
-    @Published var surfaceId: String? { didSet { if surfaceId != oldValue { keyboard.modifiers = ModifierState() } } }
+    @Published var workspaceId: String? { didSet { if workspaceId != oldValue { keyboard.modifiers = ModifierState(); closeDesktop() } } }
+    @Published var surfaceId: String? { didSet { if surfaceId != oldValue { keyboard.modifiers = ModifierState(); closeDesktop() } } }
     @Published var sidebarOpen = false { didSet { stowKeyboardForDrawers() } }
     @Published var menuOpen = false { didSet { stowKeyboardForDrawers() } }
     /// The one toast: a new message replaces it and it hides 2500 ms after the latest (NAV-133).
@@ -37,7 +37,11 @@ final class AppModel: ObservableObject {
     let floating: FloatingState
     /// The tab on screen; the dock and the Scratchpad send to it.
     @Published private(set) var activeSession: TerminalSession?
-    /// The tab on screen has a live stream and accepts input.
+    /// The Mac's desktop, while the Remote Desktop screen is open (navigation.md NAV-129 to NAV-132).
+    @Published private(set) var desktop: DesktopSession?
+    /// Where typed text, keys, paste and Scratchpad sends go: the desktop while it is open, else the tab on screen.
+    var inputTarget: (any InputTarget)? { desktop ?? activeSession }
+    /// The target on screen has a live stream and accepts input.
     @Published private(set) var connected = false
     let sizing = PhoneSizing()
     /// Each terminal tab keeps its grid for the life of the app (terminal.md TERM-29).
@@ -148,7 +152,38 @@ final class AppModel: ObservableObject {
 
     func hide(_ session: TerminalSession) {
         session.onConnection = nil
-        if activeSession === session { activeSession = nil; connected = false }
+        if activeSession === session { activeSession = nil; if desktop == nil { connected = false } }
+    }
+
+    /// Opening Remote Desktop closes block selection, releases phone sizing, closes the terminal stream, clears pending modifiers and
+    /// folds the cursor wings; the keyboard starts hidden (NAV-129, TERM-137).
+    func openDesktop() {
+        guard desktop == nil else { return }
+        activeSession?.view?.closeSelection()
+        activeSession?.releaseSizing()
+        closeDrawers()
+        dialog = nil
+        floating.closeWings()
+        keyboard.modifiers = ModifierState()
+        keyboard.wanted = false
+        let session = DesktopSession(client: client) { [settings] in (settings.record.desktopPanSensitivity, settings.record.desktopPinchSensitivity) }
+        session.onKeyDelivered = { [weak self] in self?.floating.delivered(key: $0) }
+        session.onReadyChange = { [weak self] ready in
+            self?.connected = ready
+            if !ready { self?.keyboard.modifiers = ModifierState() }
+        }
+        desktop = session
+        connected = false
+        session.open()
+    }
+
+    /// Leaving Remote Desktop shows the terminal again; typing stays on if it was (NAV-131).
+    func closeDesktop() {
+        guard let session = desktop else { return }
+        session.close()
+        desktop = nil
+        keyboard.modifiers = ModifierState()
+        connected = activeSession?.connected ?? false
     }
 
     func signOut() {

@@ -115,7 +115,8 @@ struct RootView: View {
         .preferredColorScheme(.dark)
         .task { await model.start() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { model.activeSession?.foregrounded() } else if phase == .background { model.activeSession?.backgrounded() }
+            if phase == .active { model.activeSession?.foregrounded(); model.desktop?.foregrounded() }
+            else if phase == .background { model.activeSession?.backgrounded(); model.desktop?.backgrounded() }
         }
         .onChange(of: model.login.signedInGeneration) { _, _ in Task { await model.start() } }
     }
@@ -131,25 +132,39 @@ struct RootView: View {
         case .connected:
             VStack(spacing: 0) {
                 if let offer = model.updateOffer, !model.sidebarVisible, !model.keyboard.active { UpdateNotice(model: model, offer: offer) }
-                TopBar(model: model) { withAnimation(Motion.settle) { model.openDrawer(.left) } }
-                if let workspace = model.workspaceId, let tab = model.currentTab {
-                    VStack(spacing: 0) {
-                        if tab.type == "terminal" {
-                            TerminalPane(model: model, workspace: workspace, surface: tab.id).id(tab.id)
-                            InputDock(model: model, settings: model.settings, keyboard: model.keyboard, scratchpad: model.scratchpad, space: paneHeight)
-                        } else {
-                            BrowserPlaceholder(tab: tab)
-                        }
-                    }
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { paneHeight = $0 }
-                    .overlay { if !model.blockSelecting { FloatingLayer(model: model, floating: model.floating, keyboard: model.keyboard, scratchpad: model.scratchpad, settings: model.settings) } }
+                if let desktop = model.desktop {
+                    desktopContent(desktop)
                 } else {
-                    Spacer(minLength: 0)
-                    Text("No terminal in this workspace").foregroundStyle(Theme.muted)
-                    Spacer(minLength: 0)
+                    TopBar(model: model) { withAnimation(Motion.settle) { model.openDrawer(.left) } }
+                    if let workspace = model.workspaceId, let tab = model.currentTab {
+                        VStack(spacing: 0) {
+                            if tab.type == "terminal" {
+                                TerminalPane(model: model, workspace: workspace, surface: tab.id).id(tab.id)
+                                InputDock(model: model, settings: model.settings, keyboard: model.keyboard, scratchpad: model.scratchpad, space: paneHeight)
+                            } else {
+                                BrowserPlaceholder(tab: tab)
+                            }
+                        }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { paneHeight = $0 }
+                        .overlay { if !model.blockSelecting { FloatingLayer(model: model, floating: model.floating, keyboard: model.keyboard, scratchpad: model.scratchpad, settings: model.settings) } }
+                    } else {
+                        Spacer(minLength: 0)
+                        Text("No terminal in this workspace").foregroundStyle(Theme.muted)
+                        Spacer(minLength: 0)
+                    }
                 }
             }
         }
+    }
+
+    /// Remote Desktop in place of the tab bar and terminal, with the same dock and floating controls acting on the Mac (INPUT-104, FLOAT-59).
+    private func desktopContent(_ desktop: DesktopSession) -> some View {
+        VStack(spacing: 0) {
+            DesktopScreen(model: model, desktop: desktop, keyboard: model.keyboard, settings: model.settings)
+            InputDock(model: model, settings: model.settings, keyboard: model.keyboard, scratchpad: model.scratchpad, space: paneHeight)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { paneHeight = $0 }
+        .overlay { FloatingLayer(model: model, floating: model.floating, keyboard: model.keyboard, scratchpad: model.scratchpad, settings: model.settings) }
     }
 
     private func message(_ title: String, detail: String?, action: (String, () -> Void)) -> some View {

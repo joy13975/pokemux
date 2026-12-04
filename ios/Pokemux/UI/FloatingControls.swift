@@ -21,8 +21,8 @@ struct FloatingLayer: View {
                 ? FloatingGeometry.openJoystickCenter(FloatingGeometry.center(fraction: floating.joystickFraction, in: space), wings: wings, in: space)
                 : FloatingGeometry.center(fraction: floating.joystickFraction, in: space)
             ZStack(alignment: .topLeading) {
-                if floating.wingsOpen { WingsView(model: model, floating: floating, keyboard: keyboard, center: joystick, wings: wings).compositingGroup().opacity(settings.record.buttonsOpacity).zIndex(1) }
-                Joystick(model: model, floating: floating, space: space, center: joystick).opacity(settings.record.handleOpacity).zIndex(2)
+                if floating.wingsOpen, model.desktop == nil { WingsView(model: model, floating: floating, keyboard: keyboard, center: joystick, wings: wings).compositingGroup().opacity(settings.record.buttonsOpacity).zIndex(1) }
+                if model.desktop == nil { Joystick(model: model, floating: floating, space: space, center: joystick).opacity(settings.record.handleOpacity).zIndex(2) }
                 HandleAndPills(model: model, floating: floating, keyboard: keyboard, scratchpad: scratchpad, settings: settings, space: space, center: handle).zIndex(3)
             }
             .coordinateSpace(name: Self.space)
@@ -104,13 +104,13 @@ private struct HandleAndPills: View {
 
     /// One pill per slot of the saved Function 1 to 5 list (FLOAT-49, FLOAT-60 to FLOAT-65).
     private var pills: [Pill] {
-        let session = model.activeSession
+        let session = model.activeSession, target = model.inputTarget
         let last = floating.lastShortcut
         return settings.record.floatingFunctionList.map { slot in
             switch slot {
-            case "zoom": Pill(title: "Zoom toggle", label: "Zoom toggle", enabled: session != nil) { session?.view?.toggleZoom() }
-            case "recent": Pill(title: last ?? "Last shortcut", label: last.map { "Last-used shortcut: \($0)" } ?? "Last-used shortcut", enabled: session != nil) { repeatLastShortcut() }
-            case "paste": Pill(title: "Paste", label: "Paste", enabled: session != nil) { paste() }
+            case "zoom": Pill(title: "Zoom toggle", label: "Zoom toggle", enabled: target != nil) { target?.toggleZoom() }
+            case "recent": Pill(title: last ?? "Last shortcut", label: last.map { "Last-used shortcut: \($0)" } ?? "Last-used shortcut", enabled: target != nil) { repeatLastShortcut() }
+            case "paste": Pill(title: "Paste", label: "Paste", enabled: target != nil) { paste() }
             case "keyboard":
                 Pill(title: keyboard.active ? "Hide keyboard" : "Show keyboard", label: keyboard.active ? "Hide keyboard" : "Show keyboard", enabled: model.connected) { keyboard.toggle(scratchpad: scratchpad) }
             case "selection":
@@ -121,7 +121,7 @@ private struct HandleAndPills: View {
             case let slot where slot.hasPrefix("snippet:"):
                 // A snippet slot pastes the snippet's text, clearing one-shot modifiers (FLOAT-64); a removed one says so (FLOAT-65).
                 if let snippet = settings.record.customSnippets.first(where: { $0.id == String(slot.dropFirst(8)) }) {
-                    Pill(title: snippet.name, label: snippet.name, enabled: model.connected) { _ = keyboard.modifiers.consume(); session?.send(.paste(snippet.text)) }
+                    Pill(title: snippet.name, label: snippet.name, enabled: model.connected) { _ = keyboard.modifiers.consume(); target?.send(.paste(snippet.text)) }
                 } else {
                     Pill(title: "Removed action", label: "Removed action", enabled: true) { model.toast("This saved action was removed. Choose another in Settings.") }
                 }
@@ -244,14 +244,14 @@ private struct HandleAndPills: View {
     /// A key slot sends the key exactly as a strip key does (FLOAT-63).
     private func sendKey(_ key: String) {
         if let modifier = Modifier(rawValue: key) { keyboard.modifiers.tap(modifier); return }
-        model.activeSession?.send(.key(InputRouting.key(key, modifiers: keyboard.modifiers.consume())))
+        model.inputTarget?.send(.key(InputRouting.key(key, modifiers: keyboard.modifiers.consume())))
     }
 
     /// The tab is captured before the read, so a switch while it waits cannot redirect the paste (INPUT-87).
     private func paste() {
         _ = keyboard.modifiers.consume()
-        guard let session = model.activeSession else { return }
-        Task { await Clipboard.read().forEach(session.send) }
+        guard let target = model.inputTarget else { return }
+        Task { await Clipboard.read().forEach(target.send) }
     }
 }
 

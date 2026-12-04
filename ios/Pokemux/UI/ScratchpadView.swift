@@ -135,7 +135,7 @@ private struct SendButton: View {
     private struct Item { let title: String, label: String, enabled: Bool, run: () -> Void }
 
     private var items: [Item] {
-        let canSend = scratchpad.canSend(to: model.activeSession), idle = !scratchpad.sending
+        let canSend = scratchpad.canSend(to: model.inputTarget), idle = !scratchpad.sending
         let maximized = scratchpad.size == .maximized
         return [
             Item(title: "Prev scratch", label: "Prev scratch", enabled: idle && scratchpad.history.canBrowse(by: -1)) { scratchpad.browse(by: -1) },
@@ -149,7 +149,7 @@ private struct SendButton: View {
     }
 
     var body: some View {
-        let canSend = scratchpad.canSend(to: model.activeSession)
+        let canSend = scratchpad.canSend(to: model.inputTarget)
         Text("Send").font(.system(size: 12, weight: .semibold))
             .foregroundStyle(canSend ? Color.white : Theme.muted)
             .frame(width: DockMetrics.actionWidth).frame(maxHeight: .infinity)
@@ -218,7 +218,7 @@ private struct SendButton: View {
     }
 
     private func send(pressEnter: Bool) {
-        Task { await scratchpad.send(to: model.activeSession, pressEnter: pressEnter, keyboard: keyboard) }
+        Task { await scratchpad.send(to: model.inputTarget, pressEnter: pressEnter, keyboard: keyboard) }
     }
 }
 
@@ -289,11 +289,11 @@ private struct ScratchEditor: UIViewRepresentable {
         let attributes: [NSAttributedString.Key: Any] = [.font: MonoFont.regular(fontSize), .foregroundColor: UIColor(Theme.ink), .paragraphStyle: style]
         view.typingAttributes = attributes
         if view.text != scratchpad.text { view.attributedText = NSAttributedString(string: scratchpad.text, attributes: attributes) }
-        view.onBackspaceAtStart = { [model, keyboard] in model.activeSession?.send(.key(InputRouting.key("Backspace", modifiers: keyboard.modifiers.consume()))) }
+        view.onBackspaceAtStart = { [model, keyboard] in model.inputTarget?.send(.key(InputRouting.key("Backspace", modifiers: keyboard.modifiers.consume()))) }
         view.onEscape = { [scratchpad, keyboard] in scratchpad.stow(keyboard: keyboard) }
         view.onImages = { [model, keyboard] images in
             _ = keyboard.modifiers.consume()
-            images.forEach { model.activeSession?.send($0) }
+            images.forEach { model.inputTarget?.send($0) }
         }
         // Focus follows the model; a stow that hands the keyboard to the terminal leaves the terminal to take first responder.
         if scratchpad.editing, !view.isFirstResponder, view.window != nil { view.becomeFirstResponder() }
