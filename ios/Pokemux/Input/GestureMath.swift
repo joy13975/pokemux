@@ -79,3 +79,11 @@ struct Momentum {
 enum Swipe: Equatable {
     case moved(CGFloat), ended(CGFloat), cancelled
 }
+
+enum SwipeTravel {
+    /// The horizontal travel that is past the content's edge, signed like the finger: positive pulls toward the previous tab and left
+    /// drawer. The content consumes the travel first (gestures.md GEST-9).
+    static func overscroll(dx: CGFloat, startOffset: CGFloat, maxOffset: CGFloat) -> CGFloat {
+        dx > 0 ? max(0, dx - startOffset) : min(0, dx + (maxOffset - startOffset))
+    }
+}

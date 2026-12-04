@@ -42,6 +42,29 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(app.buttons["Recover last closed tab"].waitForExistence(timeout: 3), "a long swipe left must open the menu")
     }
 
+    /// gestures.md GEST-9: a zoomed terminal pans before a swipe pulls anything; only travel past the edge opens the sidebar.
+    func testAZoomedTerminalPansBeforeItPullsTheSidebar() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        let window = app.windows.firstMatch
+        Fixture.showKeyboard(app)
+        app.typeText("clear; echo 0123456789012345678901234567890123456789012345678901234567890123456789\n")
+        Fixture.hideKeyboard(app)
+        window.pinch(withScale: 2.4, velocity: 2)
+        Thread.sleep(forTimeInterval: 1)
+        try shot("pan-0-zoomed")
+        let sidebar = app.buttons["Create workspace or group"]
+        // Pulling the content to its right edge uses the travel up as panning, so no drawer opens.
+        drag(app, from: CGVector(dx: 0.9, dy: 0.5), to: CGVector(dx: 0.65, dy: 0.5))
+        XCTAssertFalse(app.buttons["Settings"].exists, "panning left through the content does not open the app menu")
+        try shot("pan-1-panned-left")
+        // Back toward the left edge: still panning.
+        drag(app, from: CGVector(dx: 0.4, dy: 0.5), to: CGVector(dx: 0.7, dy: 0.5))
+        XCTAssertFalse(sidebar.exists, "panning back through the content does not open the sidebar")
+        // Now at the left edge, a long pull right is overscroll and opens the sidebar.
+        drag(app, from: CGVector(dx: 0.05, dy: 0.5), to: CGVector(dx: 0.95, dy: 0.5))
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 3), "travel past the edge opens the sidebar")
+    }
+
     func testWheelGoesToAFullScreenApplicationThatTakesTheMouse() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         Fixture.showKeyboard(app)

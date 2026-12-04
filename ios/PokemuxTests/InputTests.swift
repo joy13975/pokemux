@@ -179,3 +179,25 @@ final class InputQueueTests: XCTestCase {
         XCTAssertEqual(InputQueue.takeNext(from: &queue), .text("ab"))
     }
 }
+
+/// gestures.md GEST-9: a terminal wider than the view pans first; only travel past the edge drives the tab chip and the drawers.
+final class OverscrollTests: XCTestCase {
+    func testWithNothingToPanEveryPointOfTravelIsOverscroll() {
+        XCTAssertEqual(SwipeTravel.overscroll(dx: 40, startOffset: 0, maxOffset: 0), 40)
+        XCTAssertEqual(SwipeTravel.overscroll(dx: -40, startOffset: 0, maxOffset: 0), -40)
+    }
+
+    func testContentPansFirstAndOnlyTheTravelPastTheEdgeCounts() {
+        // Finger right moves the content right: 30 pt of room to the left edge.
+        XCTAssertEqual(SwipeTravel.overscroll(dx: 20, startOffset: 30, maxOffset: 100), 0)
+        XCTAssertEqual(SwipeTravel.overscroll(dx: 50, startOffset: 30, maxOffset: 100), 20)
+        // Finger left: 70 pt of room to the right edge.
+        XCTAssertEqual(SwipeTravel.overscroll(dx: -60, startOffset: 30, maxOffset: 100), 0)
+        XCTAssertEqual(SwipeTravel.overscroll(dx: -90, startOffset: 30, maxOffset: 100), -20)
+    }
+
+    func testMovingBackScrollsTheContentBackAndEndsTheOverscroll() {
+        XCTAssertEqual(SwipeTravel.overscroll(dx: 50, startOffset: 30, maxOffset: 100), 20)
+        XCTAssertEqual(SwipeTravel.overscroll(dx: 10, startOffset: 30, maxOffset: 100), 0)
+    }
+}

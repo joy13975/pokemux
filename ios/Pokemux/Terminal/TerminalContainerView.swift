@@ -19,6 +19,9 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     private let wheelPan = UIPanGestureRecognizer()
     private var wheel = WheelAccumulator()
     private var wheelTravel: CGFloat = 0
+    private var swipeStartOffset: CGFloat = 0
+    /// Every wheel step of a drag and its coast targets the cell where the finger first touched (GEST-56).
+    private var wheelStart = CGPoint.zero
     private var momentum: Momentum?
     private var momentumLink: CADisplayLink?
     private var momentumPoint = CGPoint.zero
@@ -105,13 +108,21 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     /// Scrollback scrolls natively; a full-screen application that takes the wheel gets wheel lines instead. A mostly horizontal drag switches tabs or pulls the sidebar.
     override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
         if isSelecting, recognizer === swipePan || recognizer === wheelPan || recognizer === pinch { return false }
-        guard let pan = recognizer as? UIPanGestureRecognizer else { return true }
-        let velocity = pan.velocity(in: self)
-        if pan === swipePan { return abs(velocity.x) > 2 * abs(velocity.y) }
-        return session?.grid.wheelMode == true && abs(velocity.y) >= abs(velocity.x)
+        guard let pan = recognizer as? UIPanGestureRecognizer, pan === swipePan || pan === wheelPan else { return true }
+        // Nothing is decided until the finger has moved; then the larger travel wins for the rest of the contact (GEST-7).
+        let travel = pan.translation(in: self), horizontal = abs(travel.x) >= abs(travel.y)
+        if pan === swipePan { return horizontal }
+        return session?.grid.wheelMode == true && !horizontal
     }
 
-    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    /// The scroll view may pan sideways with the swipe, since a wide terminal pans before it pulls a tab or drawer (GEST-9); the swipe and the
+    /// wheel never share a contact with it otherwise, so a horizontal swipe does not also scroll vertically (GEST-8, GEST-50).
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        let scroll = scrollView.panGestureRecognizer
+        if recognizer === swipePan && other === scroll || recognizer === scroll && other === swipePan { return true }
+        if recognizer === wheelPan || other === wheelPan || recognizer === swipePan || other === swipePan { return false }
+        return true
+    }
 
     /// Pinching zooms the text locally, between the smaller of the start size and the full-grid size and 22 pt, keeping the content under
     /// the fingers' midpoint under it. The terminal's phone size stays at the saved Text size and nothing is saved (GEST-64, GEST-65).
@@ -129,7 +140,9 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
 
     @objc private func swiped(_ pan: UIPanGestureRecognizer) {
         let shortSide = min(window?.bounds.width ?? bounds.width, window?.bounds.height ?? bounds.height)
-        let travel = pan.translation(in: self).x
+        if pan.state == .began { swipeStartOffset = scrollView.contentOffset.x }
+        let maxOffset = max(0, scrollView.contentSize.width - bounds.width)
+        let travel = SwipeTravel.overscroll(dx: pan.translation(in: self).x, startOffset: swipeStartOffset, maxOffset: maxOffset)
         switch pan.state {
         case .changed: onSwipe?(.moved(travel), shortSide)
         case .ended: onSwipe?(.ended(travel), shortSide)
@@ -142,12 +155,13 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         switch pan.state {
         case .began:
             stopMomentum(); wheel = WheelAccumulator(pointsPerLine: 24 / CGFloat(settings.scrollSensitivity)); wheelTravel = 0
+            wheelStart = pan.location(in: self)
         case .changed:
             let travel = pan.translation(in: self).y
-            sendWheel(points: travel - wheelTravel, at: pan.location(in: self))
+            sendWheel(points: travel - wheelTravel, at: wheelStart)
             wheelTravel = travel
         case .ended:
-            momentumPoint = pan.location(in: self)
+            momentumPoint = wheelStart
             let velocity = pan.velocity(in: self).y
             let coasting = Momentum(velocity: velocity, inertia: CGFloat(settings.scrollInertia), pointsPerLine: wheel.pointsPerLine)
             guard coasting.isMoving else { return }
