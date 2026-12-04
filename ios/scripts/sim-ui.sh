@@ -11,6 +11,7 @@ workspace="$(plutil -extract workspaceId raw -o - "$fixture")" surface="$(plutil
 cookie="$(curl -s -i "$origin/fixture" | tr -d '\r' | sed -n 's/^Set-Cookie: pokemux=\([a-f0-9]*\);.*/\1/p')"
 [ -n "$cookie" ] || { echo "fixture at $origin gave no session cookie; is tests/browser-fixture.mjs running?" >&2; exit 1; }
 mkdir -p "$out"
+shell="$(plutil -extract shellSurfaceId raw -o - "$fixture")" || { echo "the fixture has no shell tab; start it with POKEMUX_CANARY_SHELL=1" >&2; exit 1; }
 
 # Saved app state (a text size left by an earlier pinch) would change the layout under test.
 xcrun simctl uninstall "$device" dev.joy13975.pokemux 2>/dev/null || true
@@ -21,9 +22,13 @@ for key in DidShowGestureKeyboardIntroduction DidShowContinuousPathIntroduction;
   xcrun simctl spawn "$device" defaults write com.apple.keyboard.preferences "$key" -bool true
 done
 
+# Each test starts from a clear shell tab: no running program, no mouse modes, primary screen.
+cmux send --workspace "$workspace" --surface "$shell" $'\x03' >/dev/null
+cmux send --workspace "$workspace" --surface "$shell" $'printf \'\\033[?1000l\\033[?1006l\\033[?1049l\'; clear\n' >/dev/null
+
 printf '%s' "pasted_clip_ok" | xcrun simctl pbcopy "$device"
 TEST_RUNNER_PMX_ORIGIN="$origin" TEST_RUNNER_PMX_SESSION="$cookie" TEST_RUNNER_PMX_WORKSPACE="$workspace" TEST_RUNNER_PMX_SURFACE="$surface" \
-TEST_RUNNER_PMX_SHELL_SURFACE="$(plutil -extract shellSurfaceId raw -o - "$fixture")" \
+TEST_RUNNER_PMX_SHELL_SURFACE="$shell" \
 TEST_RUNNER_PMX_SHOT_DIR="$(cd "$out" && pwd)" \
 xcodebuild test -project Pokemux.xcodeproj -scheme PokemuxUI -only-testing:PokemuxUITests/${ONLY:-KeyboardTests} -destination "platform=iOS Simulator,id=$device" \
   -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "error:|XCTAssert|TEST (SUCCEEDED|FAILED)|Test Case.*(passed|failed)" || true

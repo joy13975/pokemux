@@ -29,7 +29,8 @@ struct ModifierState: Equatable {
 
 /// Turns what the keyboards deliver into the inputs the Pokemux server takes.
 enum InputRouting {
-    /// Newlines are the Enter key; text is sent as typed. With modifiers, the first character becomes a chord key such as `Ctrl-c`.
+    /// Newlines are the Enter key; text is sent as typed. With armed modifiers the first character becomes a key with them in front,
+    /// as typed (`Shift-a`, `Alt-b`), like the web client's `directInput`; Ctrl with c is the interrupt key `Ctrl-C`.
     static func route(_ text: String, modifiers: [Modifier]) -> [TerminalSession.Input] {
         var inputs = [TerminalSession.Input]()
         var pending = ""
@@ -38,7 +39,10 @@ enum InputRouting {
         for character in text {
             defer { first = false }
             if character == "\n" || character == "\r\n" || character == "\r" { flush(); inputs.append(.key(key("Enter", modifiers: modifiers))); continue }
-            if first, let chord = chord(for: character, modifiers: modifiers) { inputs.append(.key(chord)); continue }
+            if first, !modifiers.isEmpty {
+                inputs.append(.key(modifiers == [.ctrl] && character.lowercased() == "c" ? "Ctrl-C" : key(character == " " ? "Space" : String(character), modifiers: modifiers)))
+                continue
+            }
             pending.append(character)
         }
         flush()
@@ -47,14 +51,6 @@ enum InputRouting {
 
     /// A named key with the armed modifiers in front, as the server spells it.
     static func key(_ name: String, modifiers: [Modifier]) -> String { (modifiers.map(\.rawValue) + [name]).joined(separator: "-") }
-
-    /// Shift alone is already applied by the keyboard. Ctrl pairs with ASCII letters and `@ [ \\ ] ^ _`; Alt and Cmd with any character.
-    private static func chord(for character: Character, modifiers: [Modifier]) -> String? {
-        let chorded = modifiers.filter { $0 != .shift }
-        guard !chorded.isEmpty else { return nil }
-        if chorded.contains(.ctrl), !(character.isASCII && (character.isLetter || "@[\\]^_".contains(character))) { return nil }
-        return key(character.lowercased(), modifiers: modifiers.contains(.shift) ? modifiers : chorded)
-    }
 
     private static let namedKeys: [UIKeyboardHIDUsage: String] = [
         .keyboardUpArrow: "Up", .keyboardDownArrow: "Down", .keyboardLeftArrow: "Left", .keyboardRightArrow: "Right",
@@ -91,7 +87,7 @@ enum InputQueue {
             while case .scroll(let more, let nextCol, let nextRow)? = queue.first, nextCol == col, nextRow == row,
                   more.signum() == lines.signum(), abs(lines + more) <= maxWheelLines { lines += more; queue.removeFirst() }
             return .scroll(lines: lines, col: col, row: row)
-        case .key, .paste:
+        case .key, .paste, .mouse:
             return first
         }
     }

@@ -20,6 +20,8 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     private var momentumLink: CADisplayLink?
     private var momentumPoint = CGPoint.zero
     private let pinch = UIPinchGestureRecognizer()
+    private let tap = UITapGestureRecognizer()
+    private var touchDown: (point: CGPoint, time: TimeInterval)?
     private var pinchStartSize: CGFloat = 0
     static let fontSizeKey = "terminalFontSize"
 
@@ -36,7 +38,8 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         input.onMarkedTextChange = { [weak self] in self?.canvas.markedText = $0 }
         input.caretRect = { [weak self] in self?.canvas.cursorRect() ?? .zero }
         addSubview(input)
-        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        tap.addTarget(self, action: #selector(tapped))
+        tap.delegate = self
         addGestureRecognizer(tap)
         for pan in [swipePan, wheelPan] { pan.delegate = self; addGestureRecognizer(pan); tap.require(toFail: pan) }
         let saved = UserDefaults.standard.double(forKey: Self.fontSizeKey)
@@ -130,8 +133,29 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         if newWindow == nil { stopMomentum() }
     }
 
-    /// A tap on the terminal is the only thing that brings the keyboard up by itself.
-    @objc private func tapped() { _ = input.becomeFirstResponder() }
+    /// The cell is taken where the finger landed, as the web client does, so a layout shift during the tap cannot move the click.
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if recognizer === tap { touchDown = (touch.location(in: self), touch.timestamp) }
+        return true
+    }
+
+    /// A tap opens a link under the finger on the phone. Otherwise it brings the keyboard up, and a full-screen application that
+    /// takes the mouse first gets a click at that cell if the tap lasted at most 300 ms.
+    @objc private func tapped() {
+        guard let down = touchDown, let session else { return }
+        let grid = session.grid
+        let hit = TerminalHit(cellWidth: canvas.cellWidth, lineHeight: canvas.lineHeight, offset: scrollView.contentOffset, padding: TerminalCanvasView.blockPadding,
+                              historyLines: canvas.lines.count - grid.screen.count, columns: grid.columns, rows: grid.rows)
+        let cell = hit.cell(at: down.point)
+        if let cell, let url = TerminalLinks.url(in: canvas.lines, line: cell.line, column: cell.column, columns: grid.columns) {
+            UIApplication.shared.open(url)
+            return
+        }
+        if grid.mouseReporting, ProcessInfo.processInfo.systemUptime - down.time <= 0.3, let cell, let row = cell.screenRow(hit) {
+            session.send(.mouse(col: cell.column, row: row))
+        }
+        _ = input.becomeFirstResponder()
+    }
 
     /// Follows the shared keyboard wish: tab switches rebuild this view, and Hide in the strip clears the wish.
     func syncKeyboard(wanted: Bool) {

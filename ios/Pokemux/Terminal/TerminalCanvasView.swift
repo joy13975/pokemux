@@ -1,3 +1,4 @@
+import CoreText
 import UIKit
 
 private extension RGB {
@@ -10,6 +11,8 @@ final class TerminalCanvasView: UIView {
     static let defaultFontSize: CGFloat = 12
     private var regular = UIFont.monospacedSystemFont(ofSize: defaultFontSize, weight: .regular)
     private var bold = UIFont.monospacedSystemFont(ofSize: defaultFontSize, weight: .bold)
+    private var symbols = SymbolFonts.font(over: .monospacedSystemFont(ofSize: defaultFontSize, weight: .regular))
+    private var boldSymbols = SymbolFonts.font(over: .monospacedSystemFont(ofSize: defaultFontSize, weight: .bold))
     /// `.compact-layout .terminalwrap`: 12 pt above and below the text, none at the sides.
     static let blockPadding: CGFloat = 12
     /// `--terminal-leading`.
@@ -38,6 +41,8 @@ final class TerminalCanvasView: UIView {
         fontSize = min(max(size, Self.fontSizes.lowerBound), Self.fontSizes.upperBound)
         regular = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         bold = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .bold)
+        symbols = SymbolFonts.font(over: regular)
+        boldSymbols = SymbolFonts.font(over: bold)
         cellWidth = ("M" as NSString).size(withAttributes: [.font: regular]).width
         lineHeight = fontSize * Self.leading
         setNeedsDisplay()
@@ -99,15 +104,12 @@ final class TerminalCanvasView: UIView {
             context.fill(CGRect(x: x, y: y, width: CGFloat(span.cellWidth) * cellWidth, height: lineHeight))
         }
         guard !style.invisible else { return }
-        var attributes: [NSAttributedString.Key: Any] = [
-            .font: style.bold ? bold : regular,
-            .foregroundColor: foreground.color.withAlphaComponent(style.faint ? 0.5 : 1),
-        ]
-        if style.italic { attributes[.obliqueness] = 0.2 }
-        if style.underline { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
-        if style.strikethrough { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+        let color = foreground.color.withAlphaComponent(style.faint ? 0.5 : 1)
+        let attributes: [NSAttributedString.Key: Any] = [.font: style.bold ? bold : regular, .foregroundColor: color, .obliqueness: style.italic ? 0.2 : 0]
+        let baseline = y + textInset + regular.ascender
 
-        // ASCII shares the font's advance, so a run is one draw; other glyphs may fall back to fonts with other advances and sit on their own cell.
+        // ASCII shares the terminal font's advance, so a run is one draw. Any other grapheme sits on its own cells, on the same baseline,
+        // in the bundled symbol faces unless it asks for emoji presentation.
         var run = "", runColumn = span.column, column = span.column
         func flush() {
             guard !run.isEmpty else { return }
@@ -117,10 +119,23 @@ final class TerminalCanvasView: UIView {
         for character in span.text {
             if character.isASCII { if run.isEmpty { runColumn = column }; run.append(character); column += 1; continue }
             flush()
-            (String(character) as NSString).draw(at: CGPoint(x: CGFloat(column) * cellWidth - offset.x, y: y + textInset), withAttributes: attributes)
+            var glyph = attributes
+            if SymbolFonts.usesBundledFaces(character) { glyph[.font] = style.bold ? boldSymbols : symbols }
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: String(character), attributes: glyph))
+            context.saveGState()
+            context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+            context.textPosition = CGPoint(x: CGFloat(column) * cellWidth - offset.x, y: baseline)
+            CTLineDraw(line, context)
+            context.restoreGState()
             column += CellWidth.of(character)
         }
         flush()
+
+        // Decorations span every cell of the span, whatever face drew each glyph.
+        let width = CGFloat(span.cellWidth) * cellWidth
+        context.setFillColor(color.cgColor)
+        if style.underline { context.fill(CGRect(x: x, y: baseline + 1, width: width, height: 1)) }
+        if style.strikethrough { context.fill(CGRect(x: x, y: baseline - regular.xHeight / 2, width: width, height: 1)) }
     }
 
     private func drawCursor(grid: GridModel, historyRows: Int, context: CGContext) {

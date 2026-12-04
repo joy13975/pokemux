@@ -30,17 +30,16 @@ final class InputRoutingTests: XCTestCase {
         XCTAssertEqual(InputRouting.route("ls -la\npwd", modifiers: []), [.text("ls -la"), .key("Enter"), .text("pwd")])
     }
 
-    func testCtrlTurnsOnlyTheFirstLetterIntoAKey() {
-        XCTAssertEqual(InputRouting.route("Cx", modifiers: [.ctrl]), [.key("Ctrl-c"), .text("x")])
-    }
-
-    func testCtrlLeavesNonControlCharactersAsText() {
-        XCTAssertEqual(InputRouting.route("日", modifiers: [.ctrl]), [.text("日")])
-    }
-
-    func testAltChordsAnyCharacterAndShiftAloneIsLeftToTheKeyboard() {
+    func testAnArmedModifierTurnsTheTypedCharacterIntoAKeyAsTyped() {
+        XCTAssertEqual(InputRouting.route("x", modifiers: [.ctrl]), [.key("Ctrl-x")])
+        XCTAssertEqual(InputRouting.route("c", modifiers: [.ctrl]), [.key("Ctrl-C")], "Ctrl-C is the interrupt key")
         XCTAssertEqual(InputRouting.route("b", modifiers: [.alt]), [.key("Alt-b")])
-        XCTAssertEqual(InputRouting.route("A", modifiers: [.shift]), [.text("A")])
+        XCTAssertEqual(InputRouting.route("a", modifiers: [.shift]), [.key("Shift-a")], "the dock's Shift applies to a letter from the iOS keyboard")
+        XCTAssertEqual(InputRouting.route("日", modifiers: [.ctrl, .shift]), [.key("Ctrl-Shift-日")])
+    }
+
+    func testOnlyTheFirstCharacterTakesTheModifiers() {
+        XCTAssertEqual(InputRouting.route("Cx", modifiers: [.ctrl]), [.key("Ctrl-C"), .text("x")])
     }
 
     func testNamedKeysTakeTheArmedModifiersInFront() {
