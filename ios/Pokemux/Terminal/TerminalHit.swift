@@ -70,3 +70,17 @@ enum TerminalLinks {
         expression.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) != nil
     }
 }
+
+/// Where following the cursor scrolls (terminal.md TERM-79, TERM-80): nil while the cursor row and the footer under it are in view.
+enum CursorReveal {
+    static let margin: CGFloat = 8
+
+    static func offset(current: CGFloat, viewHeight: CGFloat, contentHeight: CGFloat, cursorTop: CGFloat, cursorBottom: CGFloat, footerBottom: CGFloat) -> CGFloat? {
+        let bottom = max(cursorBottom, footerBottom)
+        let target: CGFloat
+        if cursorTop < current { target = cursorTop - margin }
+        else if bottom > current + viewHeight { target = min(bottom - viewHeight + margin, cursorTop) }
+        else { return nil }
+        return min(max(0, target), max(0, contentHeight - viewHeight))
+    }
+}

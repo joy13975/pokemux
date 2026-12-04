@@ -73,3 +73,64 @@ final class SymbolFontTests: XCTestCase {
         for name in SymbolFonts.faceNames { XCTAssertNotNil(UIFont(name: name, size: 12), name) }
     }
 }
+
+/// terminal.md TERM-79 and TERM-80: following the cursor scrolls only when its row (or the footer under it) is out of view.
+final class CursorRevealTests: XCTestCase {
+    func testAVisibleCursorRowLeavesTheScrollPositionAlone() {
+        XCTAssertNil(CursorReveal.offset(current: 100, viewHeight: 400, contentHeight: 2000, cursorTop: 200, cursorBottom: 218, footerBottom: 260))
+    }
+
+    func testACursorRowAboveTheViewEndsUpEightBelowTheTop() {
+        XCTAssertEqual(CursorReveal.offset(current: 500, viewHeight: 400, contentHeight: 2000, cursorTop: 300, cursorBottom: 318, footerBottom: 318), 292)
+    }
+
+    func testAFooterBelowTheViewEndsUpEightAboveTheBottomWithoutPushingTheCursorOffTheTop() {
+        XCTAssertEqual(CursorReveal.offset(current: 0, viewHeight: 400, contentHeight: 2000, cursorTop: 600, cursorBottom: 618, footerBottom: 700), 308)
+        XCTAssertEqual(CursorReveal.offset(current: 0, viewHeight: 400, contentHeight: 2000, cursorTop: 600, cursorBottom: 618, footerBottom: 1200), 600)
+    }
+
+    func testTheOffsetStaysInsideTheContent() {
+        XCTAssertEqual(CursorReveal.offset(current: 0, viewHeight: 400, contentHeight: 1000, cursorTop: 980, cursorBottom: 998, footerBottom: 998), 600)
+    }
+}
+
+/// A repaint must not move a terminal being read (terminal.md TERM-78, TERM-82, TERM-85); input turns following on.
+@MainActor
+final class ScrollPositionTests: XCTestCase {
+    private func container() throws -> (TerminalContainerView, TerminalSession) {
+        let session = TerminalSession(client: PokemuxClient(origin: URL(string: "http://localhost:1")!), workspace: "w", surface: "s", onTree: { _ in }, onSignedOut: {})
+        let json = """
+        {"format":"cmux.render-grid.v1","render_epoch":"E","render_revision":1,"full":true,"rows":3,"columns":10,"active_screen":"primary",
+         "cursor":{"row":1,"column":0,"visible":true,"style":"block"},"row_spans":[],"scrollback_rows":100,"scrollback_spans":[]}
+        """
+        let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
+        try session.grid.apply(decoder.decode(RenderFrame.self, from: Data(json.utf8)))
+        let view = TerminalContainerView(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+        view.session = session
+        let window = UIWindow(frame: view.frame)
+        window.addSubview(view)
+        view.layoutIfNeeded()
+        view.render()
+        return (view, session)
+    }
+
+    /// A drag that starts at the bottom moves the view a few points at a time, and a streaming line repaints in between.
+    func testARepaintLeavesAViewTheUserHasNudgedAwayFromTheBottomWhereItIs() throws {
+        let (view, _) = try container()
+        let bottom = view.scrollView.contentSize.height - view.bounds.height
+        view.scrollView.contentOffset.y = bottom - 20
+        view.render()
+        XCTAssertEqual(view.scrollView.contentOffset.y, bottom - 20, accuracy: 0.5, "snapped back toward the bottom")
+        view.scrollView.contentOffset.y = 500
+        view.render()
+        XCTAssertEqual(view.scrollView.contentOffset.y, 500)
+    }
+
+    func testInputTurnsFollowingOnAndTheNextRepaintRevealsTheCursorRow() throws {
+        let (view, session) = try container()
+        view.scrollView.contentOffset.y = 500
+        session.send(.text("x"))
+        view.render()
+        XCTAssertGreaterThan(view.scrollView.contentOffset.y, 1000, "the cursor row is near the bottom of 103 lines")
+    }
+}

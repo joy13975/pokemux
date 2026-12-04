@@ -115,7 +115,11 @@ final class TerminalSession: ObservableObject {
 
     // MARK: Input
 
+    /// The view keeps the cursor row in sight after typed input and sends, until the user scrolls (terminal.md TERM-82).
+    var followsCursor = false
+
     func send(_ input: Input) {
+        switch input { case .scroll, .mouse: break; default: followsCursor = true }
         queue.append(input)
         queued += 1
         guard !draining else { return }

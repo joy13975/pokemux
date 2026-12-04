@@ -9,8 +9,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     weak var session: TerminalSession? { didSet { input.session = session } }
     private var reportedSize: (Int, Int)?
     private var fitTimer: Timer?
-    /// Stays true until the user scrolls away from the bottom, so a resize (keyboard) keeps the newest lines in view.
-    private var followsBottom = true
+    private var pinToBottomOnRender = false
     var onSwipe: ((Swipe, CGFloat) -> Void)?
     private let swipePan = UIPanGestureRecognizer()
     private let wheelPan = UIPanGestureRecognizer()
@@ -65,7 +64,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     /// Pinching resizes the text; the terminal refits to the new cell count, and the size is remembered.
     @objc private func pinched(_ pinch: UIPinchGestureRecognizer) {
         switch pinch.state {
-        case .began: pinchStartSize = canvas.fontSize
+        case .began: pinchStartSize = canvas.fontSize; session?.followsCursor = false
         case .changed:
             canvas.setFontSize((pinchStartSize * pinch.scale).rounded(.toNearestOrEven))
             scheduleViewportReport(); render()
@@ -170,9 +169,12 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func layoutSubviews() {
+        // A terminal scrolled to the bottom stays there when the visible area changes (TERM-84); one being read stays put.
+        let wasAtBottom = scrollView.contentOffset.y + scrollView.frame.height >= scrollView.contentSize.height - TerminalCanvasView.blockPadding - 1
         super.layoutSubviews()
         canvas.frame = bounds
         scrollView.frame = bounds
+        if wasAtBottom, scrollView.contentSize.height > bounds.height { pinToBottomOnRender = true }
         scheduleViewportReport()
         render()
     }
@@ -195,19 +197,32 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         let width = max(bounds.width, CGFloat(session.grid.columns) * canvas.cellWidth)
         scrollView.contentSize = CGSize(width: width, height: contentHeight)
         scrollView.isScrollEnabled = !session.grid.wheelMode
-        if followsBottom || scrollView.contentSize.height <= bounds.height {
-            scrollView.contentOffset = CGPoint(x: scrollView.contentOffset.x, y: max(0, contentHeight - bounds.height))
-        }
+        let maxOffset = max(0, contentHeight - bounds.height)
+        var y = min(scrollView.contentOffset.y, maxOffset)
+        if pinToBottomOnRender { y = maxOffset; pinToBottomOnRender = false }
+        // The view follows the cursor only after input, never while a finger is on it or it is coasting (TERM-78, TERM-82).
+        if (session.followsCursor || input.isFirstResponder), !scrollView.isDragging, !scrollView.isDecelerating, let reveal = revealOffset(current: y, contentHeight: contentHeight) { y = reveal }
+        if y != scrollView.contentOffset.y { scrollView.contentOffset.y = y }
         canvas.offset = scrollView.contentOffset
         canvas.setNeedsDisplay()
     }
 
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { session?.followsCursor = false }
+
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if scrollView.isDragging || scrollView.isDecelerating {
-            followsBottom = scrollView.contentOffset.y + bounds.height >= scrollView.contentSize.height - 2 * canvas.lineHeight
-        }
         canvas.offset = scrollView.contentOffset
         canvas.setNeedsDisplay()
+    }
+
+    /// Where following the cursor scrolls to, or nil when the cursor row and the footer under it are in view.
+    private func revealOffset(current: CGFloat, contentHeight: CGFloat) -> CGFloat? {
+        guard let grid = session?.grid, let cursor = grid.cursor else { return nil }
+        let lines = canvas.lines, pad = TerminalCanvasView.blockPadding
+        let row = lines.count - grid.screen.count + cursor.row
+        let footer = lines.lastIndex { !$0.isEmpty }.map { max($0, row) } ?? row
+        return CursorReveal.offset(current: current, viewHeight: bounds.height, contentHeight: contentHeight,
+                                   cursorTop: CGFloat(row) * canvas.lineHeight + pad, cursorBottom: CGFloat(row + 1) * canvas.lineHeight + pad,
+                                   footerBottom: CGFloat(footer + 1) * canvas.lineHeight + pad)
     }
 }
 
