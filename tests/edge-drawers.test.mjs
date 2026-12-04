@@ -189,6 +189,23 @@ test('the chip fills ahead of the finger and then stays put while the finger kee
   pointer(w,wrap,'pointerup',150,400);assert.equal(active(),'owned-next');
  });
 });
+test('once armed, the chip outline fills in step with the pull toward the drawer and the drawer takes over when it is full',()=>{
+ zones(({w,d,wrap,guide,dialog})=>{
+  const chip=guide.querySelector('.swipe-chip');Object.defineProperties(chip,{offsetWidth:{value:200,configurable:true},offsetHeight:{value:56,configurable:true}});
+  const fill=()=>Number(guide.querySelector('.swipe-break-fill').getAttribute('stroke-dasharray').split(' ')[0]);
+  pointer(w,wrap,'pointerdown',380,400);
+  const readings=[];
+  for(const distance of [20,34,70,105,140,170]){pointer(w,wrap,'pointermove',380-distance,400);readings.push([distance,fill()])}
+  assert.deepEqual(readings.slice(0,2).map(([,value])=>value),[0,0],'Nothing fills before the tab change is armed');
+  for(let index=2;index<readings.length;index++)assert.ok(readings[index][1]>readings[index-1][1],`The outline keeps filling (${readings[index-1]} then ${readings[index]})`);
+  assert.ok(Math.abs(readings[3][1]-(105-35.1)/(175.5-35.1))<.01,`Halfway through the plateau the outline is half full (${readings[3][1]})`);
+  assert.ok(readings.at(-1)[1]>.9&&readings.at(-1)[1]<1,'Just before the break-away it is nearly full');
+  assert.match(guide.querySelector('.swipe-break-track').getAttribute('d'),/^M0 1\.5H172A26\.5 26\.5 0 0 1 172 54\.5H0$/,'The outline follows the chip from its screen edge around the rounded end');
+  pointer(w,wrap,'pointermove',380-180,400);
+  assert.equal(guide.hidden,true);assert.equal(dialog.open,true,'A full outline hands over to the drawer');
+  pointer(w,wrap,'pointercancel',200,400);
+ });
+});
 test('past the break the drawer follows the finger and fades in while releasing already opens it',()=>{
  zones(({w,d,wrap,active,guide,dialog})=>{
   pointer(w,wrap,'pointerdown',380,400);pointer(w,wrap,'pointermove',180,400);
