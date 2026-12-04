@@ -57,6 +57,9 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
 
     private var textSize: CGFloat { CGFloat(settings.typingSize) }
 
+    /// The Text size the last viewport report was measured with.
+    private var fittedTextSize: CGFloat?
+
     /// A local zoom (pinch or Zoom toggle) that is never saved; nil shows the saved Text size (GEST-65).
     private(set) var manualSize: CGFloat? { didSet { if manualSize != oldValue { closeSelection(); canvas.setFontSize(manualSize ?? textSize); render() } } }
 
@@ -406,16 +409,18 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     }
 
     /// With the keyboard open the fit keeps the height it had for the same width; otherwise it uses the visible height plus the keyboard's
-    /// (TERM-126). It is not recomputed while the Scratchpad is open, except for the first measurement (TERM-127).
+    /// (TERM-126). While the Scratchpad is open it is not recomputed, except for the first measurement and a changed Text size (TERM-127).
     private func reportViewport() {
         guard let session, bounds.width > 0, bounds.height > 0 else { return }
-        if holdFit(), session.hasWantedSize { return }
+        let held = holdFit() && session.hasWantedSize
+        if held, fittedTextSize == textSize { return }
         var height = bounds.height
-        if input.keyboard?.visible == true {
+        if input.keyboard?.visible == true || held {
             if let rest = restingSize, rest.width == bounds.width { height = rest.height } else { height += input.keyboard?.keyboardHeight ?? 0 }
         } else {
             restingSize = (bounds.width, bounds.height)
         }
+        fittedTextSize = textSize
         let base = TerminalCanvasView.metrics(forSize: textSize)
         session.setViewport(columns: Int(floor(bounds.width / base.cellWidth)), rows: Int(floor((height - 2 * TerminalCanvasView.blockPadding) / base.lineHeight)))
     }
