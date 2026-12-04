@@ -20,6 +20,7 @@ final class AppModel: ObservableObject {
     let login: AppLogin
     let keyboard = KeyboardState()
     let scratchpad = Scratchpad()
+    let floating = FloatingState()
     /// The tab on screen; the dock and the Scratchpad send to it.
     weak var activeSession: TerminalSession?
     #if DEBUG

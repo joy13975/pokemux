@@ -10,6 +10,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     private var reportedSize: (Int, Int)?
     private var fitTimer: Timer?
     private var pinToBottomOnRender = false
+    private var keyboardWasWanted = false
     var onSwipe: ((Swipe, CGFloat) -> Void)?
     private let swipePan = UIPanGestureRecognizer()
     private let wheelPan = UIPanGestureRecognizer()
@@ -23,6 +24,32 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     private var touchDown: (point: CGPoint, time: TimeInterval)?
     private var pinchStartSize: CGFloat = 0
     static let fontSizeKey = "terminalFontSize"
+    static let defaultTextSize: CGFloat = 12
+
+    /// The saved Text size; the terminal's size on the phone is requested from it, whatever the local zoom is.
+    private var textSize: CGFloat {
+        let saved = UserDefaults.standard.double(forKey: Self.fontSizeKey)
+        return saved > 0 ? CGFloat(saved) : Self.defaultTextSize
+    }
+
+    /// A local zoom (pinch or Zoom toggle) that is never saved; nil shows the saved Text size (GEST-65).
+    private(set) var manualSize: CGFloat? { didSet { if manualSize != oldValue { canvas.setFontSize(manualSize ?? textSize); render() } } }
+
+    /// The size at which the whole grid fits the view, never above 16 pt (floating.md FLOAT-51 `full`).
+    private var fullViewSize: CGFloat {
+        guard let grid = session?.grid else { return textSize }
+        let base = TerminalCanvasView.metrics(forSize: 16), pad = 2 * TerminalCanvasView.blockPadding
+        let content = CGFloat(canvas.lines.count) * base.lineHeight
+        return 16 * min(1, bounds.width / (CGFloat(grid.columns) * base.cellWidth), (bounds.height - pad) / max(content, 1))
+    }
+
+    /// Zoom toggle: the full-grid size, or back to the saved Text size when already there.
+    func toggleZoom() {
+        if abs(canvas.fontSize - fullViewSize) < 0.16 { manualSize = nil } else {
+            manualSize = fullViewSize
+            scrollView.contentOffset.x = 0
+        }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -41,8 +68,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         tap.delegate = self
         addGestureRecognizer(tap)
         for pan in [swipePan, wheelPan] { pan.delegate = self; addGestureRecognizer(pan); tap.require(toFail: pan) }
-        let saved = UserDefaults.standard.double(forKey: Self.fontSizeKey)
-        if saved > 0 { canvas.setFontSize(CGFloat(saved)) }
+        canvas.setFontSize(textSize)
         pinch.addTarget(self, action: #selector(pinched))
         addGestureRecognizer(pinch)
         swipePan.addTarget(self, action: #selector(swiped))
@@ -61,14 +87,16 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
 
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
-    /// Pinching resizes the text; the terminal refits to the new cell count, and the size is remembered.
+    /// Pinching zooms the text locally, between the smaller of the start size and the full-grid size and 22 pt, keeping the content under
+    /// the fingers' midpoint under it. The terminal's phone size stays at the saved Text size and nothing is saved (GEST-64, GEST-65).
     @objc private func pinched(_ pinch: UIPinchGestureRecognizer) {
         switch pinch.state {
         case .began: pinchStartSize = canvas.fontSize; session?.followsCursor = false
         case .changed:
-            canvas.setFontSize((pinchStartSize * pinch.scale).rounded(.toNearestOrEven))
-            scheduleViewportReport(); render()
-        case .ended: UserDefaults.standard.set(Double(canvas.fontSize), forKey: Self.fontSizeKey)
+            let old = canvas.fontSize
+            manualSize = min(max(pinchStartSize * pinch.scale, min(pinchStartSize, fullViewSize)), TerminalCanvasView.fontSizes.upperBound)
+            let ratio = canvas.fontSize / old, mid = pinch.location(in: self)
+            scrollView.contentOffset = CGPoint(x: max(0, (scrollView.contentOffset.x + mid.x) * ratio - mid.x), y: max(0, (scrollView.contentOffset.y + mid.y) * ratio - mid.y))
         default: break
         }
     }
@@ -159,6 +187,9 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     func syncKeyboard(wanted: Bool) {
         if wanted, !input.isFirstResponder, window != nil { _ = input.becomeFirstResponder() }
         if !wanted, input.isFirstResponder { _ = input.resignFirstResponder() }
+        // Closing the keyboard returns a local zoom to the saved Text size (GEST-65).
+        if !wanted, keyboardWasWanted { manualSize = nil }
+        keyboardWasWanted = wanted
     }
 
     override func didMoveToWindow() {
@@ -184,7 +215,8 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         fitTimer?.invalidate()
         fitTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: false) { [weak self] _ in
             guard let self, bounds.width > 0, bounds.height > 0 else { return }
-            let columns = Int(floor(bounds.width / canvas.cellWidth)), rows = Int(floor((bounds.height - 2 * TerminalCanvasView.blockPadding) / canvas.lineHeight))
+            let base = TerminalCanvasView.metrics(forSize: textSize)
+            let columns = Int(floor(bounds.width / base.cellWidth)), rows = Int(floor((bounds.height - 2 * TerminalCanvasView.blockPadding) / base.lineHeight))
             session?.setViewport(columns: columns, rows: rows)
         }
     }
@@ -234,6 +266,7 @@ struct TerminalScreen: UIViewRepresentable {
     func makeUIView(context: Context) -> TerminalContainerView {
         let view = TerminalContainerView()
         view.session = session
+        session.view = view
         view.input.keyboard = keyboard
         view.onSwipe = onSwipe
         return view

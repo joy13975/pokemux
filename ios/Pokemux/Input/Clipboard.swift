@@ -23,3 +23,10 @@ enum Clipboard {
         return [.paste(text)]
     }
 }
+
+extension Clipboard {
+    /// Reads the clipboard off the main thread: another app's content can make iOS ask for permission, and that wait must not freeze the app.
+    static func read() async -> [TerminalSession.Input] {
+        await Task.detached { inputs(from: .general) }.value
+    }
+}

@@ -41,6 +41,7 @@ struct InputDock: View {
         }
         .padding(.horizontal, gutter)
         .background(Theme.chrome.ignoresSafeArea(edges: .bottom))
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { model.floating.dockHeight = $0 }
     }
 
     /// The strip, then its grip (`.inputdock`): it shrinks to the grip row while stowed, and follows the finger while pulled.

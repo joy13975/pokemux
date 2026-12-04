@@ -72,6 +72,7 @@ struct RootView: View {
                         InputDock(model: model, keyboard: model.keyboard, scratchpad: model.scratchpad, space: paneHeight)
                     }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { paneHeight = $0 }
+                    .overlay { FloatingLayer(model: model, floating: model.floating, keyboard: model.keyboard, scratchpad: model.scratchpad) }
                 } else {
                     Spacer(minLength: 0)
                     Text("No terminal in this workspace").foregroundStyle(Theme.muted)
@@ -113,7 +114,10 @@ struct TerminalPane: View {
             Color(red: Double(session.grid.background.red) / 255, green: Double(session.grid.background.green) / 255, blue: Double(session.grid.background.blue) / 255)
                 .ignoresSafeArea()
         }
-        .onAppear { session.start(); model.activeSession = session }
+        .onAppear {
+            session.start(); model.activeSession = session
+            session.onKeyDelivered = { [weak model] in model?.floating.delivered(key: $0) }
+        }
         .onDisappear {
             session.stop()
             if model.activeSession === session { model.activeSession = nil }

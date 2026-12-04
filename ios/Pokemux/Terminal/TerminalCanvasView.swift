@@ -7,7 +7,8 @@ private extension RGB {
 
 /// Draws the visible rows of a `GridModel`. It is screen-sized and repainted on scroll, so a long scrollback never needs a huge backing store.
 final class TerminalCanvasView: UIView {
-    static let fontSizes: ClosedRange<CGFloat> = 8...22
+    /// Text size runs 10...22 (Settings); a local zoom may go below it to fit the whole grid (gestures.md GEST-64, GEST-65).
+    static let fontSizes: ClosedRange<CGFloat> = 3...22
     static let defaultFontSize: CGFloat = 12
     private var regular = UIFont.monospacedSystemFont(ofSize: defaultFontSize, weight: .regular)
     private var bold = UIFont.monospacedSystemFont(ofSize: defaultFontSize, weight: .bold)
@@ -43,9 +44,13 @@ final class TerminalCanvasView: UIView {
         bold = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .bold)
         symbols = SymbolFonts.font(over: regular)
         boldSymbols = SymbolFonts.font(over: bold)
-        cellWidth = ("M" as NSString).size(withAttributes: [.font: regular]).width
-        lineHeight = fontSize * Self.leading
+        (cellWidth, lineHeight) = Self.metrics(forSize: fontSize)
         setNeedsDisplay()
+    }
+
+    /// A cell's width and a line's height at a text size.
+    static func metrics(forSize size: CGFloat) -> (cellWidth: CGFloat, lineHeight: CGFloat) {
+        (("M" as NSString).size(withAttributes: [.font: UIFont.monospacedSystemFont(ofSize: size, weight: .regular)]).width, size * leading)
     }
 
     /// Half the leading above the glyphs, as CSS centers text in its line box.

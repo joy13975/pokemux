@@ -115,6 +115,11 @@ final class TerminalSession: ObservableObject {
 
     // MARK: Input
 
+    /// The view this session draws on, for actions that act on it (zoom).
+    weak var view: TerminalContainerView?
+    /// Called with the key after the server acknowledged it; the last-used shortcut follows it (floating.md FLOAT-53).
+    var onKeyDelivered: ((String) -> Void)?
+
     /// The view keeps the cursor row in sight after typed input and sends, until the user scrolls (terminal.md TERM-82).
     var followsCursor = false
 
@@ -151,7 +156,9 @@ final class TerminalSession: ObservableObject {
             do {
                 switch next {
                 case .text(let text): try await client.action("input", workspace: workspace, surface: surface, ["text": text], as: PokemuxClient.Empty.self)
-                case .key(let key): try await client.action("key", workspace: workspace, surface: surface, ["key": key], as: PokemuxClient.Empty.self)
+                case .key(let key):
+                    try await client.action("key", workspace: workspace, surface: surface, ["key": key], as: PokemuxClient.Empty.self)
+                    onKeyDelivered?(key)
                 case .paste(let text): try await client.action("paste", workspace: workspace, surface: surface, ["text": text], as: PokemuxClient.Empty.self)
                 case .scroll(let lines, let col, let row): try await client.action("scroll", workspace: workspace, surface: surface, ["delta_lines": lines, "col": col, "row": row], as: PokemuxClient.Empty.self)
                 case .mouse(let col, let row): try await client.action("mouse", workspace: workspace, surface: surface, ["col": col, "row": row], as: PokemuxClient.Empty.self)
