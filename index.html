@@ -1282,6 +1282,7 @@ function subscribeTerminal(force=false){
  stream.addEventListener('phone.fit',event=>{if(!active())return;streamFit=null;try{adoptPhoneFit(request,owner,JSON.parse(event.data))}catch(error){setConnection(false);stream.close();say(error.message)}});
  let framed=false;
  stream.addEventListener('terminal.render_grid',event=>{if(!active())return;try{let grid=grids.get(target);if(!grid){grid=new RenderGrid(viewportRect);grids.set(target,grid)}if(grid.apply(JSON.parse(event.data))){if(!framed){framed=true;inputDiagnostic('stream-frame',{columns:grid.columns,rows:grid.rows})}paintTerminal();if($('search').value)renderSidebar()}}catch(error){setConnection(false);stream.close();say(error.message)}});
+ stream.addEventListener('update.status',event=>{if(active())try{applyUpdateStatus(JSON.parse(event.data))}catch(error){console.error('Pokemux update status rejected:',error);say(error.message)}});
  stream.addEventListener('workspace.updated',event=>{if(active())try{applyTree(JSON.parse(event.data))}catch(error){setConnection(false);stream.close();say(error.message)}});
  stream.onerror=async()=>{if(!active())return;streamFit=null;inputDiagnostic('stream-error');stream.interrupted=true;setConnection(false);if(!document.hidden)say('Stream interrupted. Reconnecting…');try{const auth=await api('auth');if(active()&&!auth.authenticated){stream.close();location.replace('/setup')}}catch(error){if(active())say(error.message)}};
  stream.addEventListener('disconnected',()=>stream.onerror());
@@ -1289,7 +1290,7 @@ function subscribeTerminal(force=false){
 }
 function resumeStream(){if(!document.hidden&&current&&(!eventStream||eventStream.readyState===EventSource.CLOSED||eventStream.readyState===EventSource.CONNECTING&&eventStream.interrupted))subscribeTerminal(true)}
 const pageRevision=document.querySelector('meta[name="pokemux-revision"]').content;
-let updateOffer,updateRequest,updateCheckedAt=-Infinity;
+let updateOffer,updateRequest;
 new ResizeObserver(syncFloating).observe($('updateNotice'));
 
 function updateDetails(status){
@@ -1320,18 +1321,17 @@ function updateDetails(status){
  if(origin.state==='unconfigured')return {title:'No Git origin configured',body:'Add an origin to the Pokemux checkout on your Mac to check for updates.'};
  return {title:'Pokemux is up to date',body:'Running commit '+running.slice(0,8)+'.'};
 }
-function checkForUpdates(manual=false){
- if(!manual&&(!pageRevision||!connected||document.hidden||Date.now()-updateCheckedAt<15000))return;
- if(updateRequest)return updateRequest;
- updateCheckedAt=Date.now();
- updateRequest=api('update-status').then(status=>{
-  const details=updateDetails(status);
-  updateOffer=details.kind?details:null;
-  const visible=updateOffer&&preferences.dismissedUpdate!==updateOffer.kind+':'+updateOffer.revision;
-  $('updateNotice').hidden=!visible;
-  $('updateSummary').textContent=visible?details.title:'';
-  return details;
- },error=>{
+function applyUpdateStatus(status){
+ const details=updateDetails(status);
+ updateOffer=details.kind?details:null;
+ const visible=updateOffer&&preferences.dismissedUpdate!==updateOffer.kind+':'+updateOffer.revision;
+ $('updateNotice').hidden=!visible;
+ $('updateSummary').textContent=visible?details.title:'';
+ return details;
+}
+// The notice follows the status the Mac pushes on the event stream; the Updates dialog asks for it on demand.
+function checkForUpdates(){
+ updateRequest??=api('update-status').then(applyUpdateStatus,error=>{
   $('updateNotice').hidden=true;
   console.warn('Pokemux update check failed:',error.message);
   return {title:'Couldn’t check for updates',body:error.message};
@@ -1341,7 +1341,7 @@ function checkForUpdates(manual=false){
 async function showUpdates(){
  $('dialog').close();
  openDialog('Updates','<div id="updateResult" role="status">Checking for updates…</div>');
- const result=$('updateResult'),details=await checkForUpdates(true);
+ const result=$('updateResult'),details=await checkForUpdates();
  if(!result.isConnected||!$('dialog').open)return;
  result.innerHTML=`<h3>${esc(details.title)}</h3><p>${esc(details.body)}</p>${details.commands?`<pre class="reviewtext">${esc(details.commands)}</pre><p>${esc(details.after)}</p>`:''}`;
  if(details.kind==='reload'){
@@ -1354,7 +1354,7 @@ $('updateLater').onclick=()=>{
  preferences.dismissedUpdate=updateOffer.kind+':'+updateOffer.revision;
  persistPreferences();$('updateNotice').hidden=true;
 };
-function activateApp(){resumeStream();activatePhoneFit();checkForUpdates()}
+function activateApp(){resumeStream();activatePhoneFit()}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)phoneForeground=false;else activateApp()});
 window.addEventListener('focus',activateApp);
 window.addEventListener('pageshow',()=>{activateApp();if(connected)viewportDiagnostic('pageshow')});

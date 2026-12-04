@@ -69,3 +69,23 @@ test('uses origin HEAD without tracking, distinguishes divergence and works offl
   assert.equal(offline.running, local);
   assert.equal(checker.running, initial);
 });
+
+test('subscribers get a fresh status every five minutes without waiting for the check cache, and nothing runs once the last one leaves', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const { source, checkout, initial, commit } = await fixture(t);
+  const checker = await startUpdateChecker(checkout);
+  assert.equal((await checker.check()).origin.state, 'current');
+  const statuses = [], pending = () => new Promise(resolve => { const poll = () => statuses.length ? resolve() : setTimeout(poll, 10); poll(); });
+  const leave = checker.subscribe(status => statuses.push(status));
+  const revision = await commit(source, 'next', 'Improve the terminal');
+  git(source, 'push', 'origin', 'stable');
+  t.mock.timers.tick(5 * 60 * 1000);
+  await pending();
+  assert.deepEqual(statuses[0].origin, { state: 'ahead', ref: 'refs/heads/stable', revision, commits: 1 });
+  assert.equal(statuses[0].running, initial);
+  leave();
+  statuses.length = 0;
+  t.mock.timers.tick(10 * 60 * 1000);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(statuses.length, 0);
+});

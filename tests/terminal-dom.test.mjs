@@ -7,9 +7,9 @@ import {KeyboardDecoder,calibrate} from '../keyboard.mjs';
 import { KanaComposer } from '../kana.mjs';
 import { installPopover } from './popover-fixture.mjs';
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-function terminal(saved,legacyTouchProperties=true) {
+function terminal(saved,legacyTouchProperties=true,revision='') {
   const virtualConsole=new VirtualConsole();virtualConsole.on('jsdomError',error=>{if(error.type==='unhandled-exception')throw error});
-  const dom = new JSDOM(html, { virtualConsole, url: 'https://pokemux-test.invalid', runScripts: 'outside-only', pretendToBeVisual: true }), w = dom.window;
+  const dom = new JSDOM(revision?html.replace('<meta name="pokemux-revision" content="">',`<meta name="pokemux-revision" content="${revision}">`):html, { virtualConsole, url: 'https://pokemux-test.invalid', runScripts: 'outside-only', pretendToBeVisual: true }), w = dom.window;
   w.localStorage.setItem("cmux-pocket-customizations",JSON.stringify({shortcuts:[],snippets:[],keyboardMode:"native",keyboardDefaultVersion:1,...saved}));
   if(!legacyTouchProperties)for(const name of ['ontouchstart','ontouchmove','ontouchend','ontouchcancel'])delete w.HTMLElement.prototype[name];
   w.isSecureContext=true;w.diagnostics=[];w.diagnosticRequests=[];
@@ -787,6 +787,22 @@ test('cancelled TUI motion cannot dispatch behind an in-flight scroll request',a
 });
 
 
+test('the update notice follows pushed status, honours Later per revision, and nothing polls when the app returns to the foreground',async()=>{
+ const dom=terminal({},true,'r1'),w=dom.window,d=w.document,paths=[];
+ try{
+  const fetch=w.fetch;w.fetch=(path,options)=>{paths.push(path);return fetch(path,options)};
+  const push=(revision,commits=1)=>w.fixtureStream.handlers['update.status']({data:JSON.stringify({running:'r1',local:'r1',origin:{state:'ahead',ref:'refs/heads/main',revision,commits}})});
+  assert.equal(d.getElementById('updateNotice').hidden,true);
+  push('r2');assert.equal(d.getElementById('updateNotice').hidden,false);assert.equal(d.getElementById('updateSummary').textContent,'Update available');
+  d.getElementById('updateLater').click();assert.equal(d.getElementById('updateNotice').hidden,true);
+  push('r2');assert.equal(d.getElementById('updateNotice').hidden,true,'A dismissed revision stays dismissed when the status is pushed again');
+  push('r3',2);assert.equal(d.getElementById('updateNotice').hidden,false,'A newer revision shows again');
+  w.fixtureStream.handlers['update.status']({data:JSON.stringify({running:'r9',local:'r9',origin:{state:'current',ref:'refs/heads/main',revision:'r9',commits:0}})});
+  assert.equal(d.getElementById('updateNotice').hidden,false,'A running build the page does not have is offered as a reload');assert.equal(d.getElementById('updateSummary').textContent,'New build ready');
+  w.dispatchEvent(new w.Event('focus'));d.dispatchEvent(new w.Event('visibilitychange'));w.dispatchEvent(new w.Event('pageshow'));await new Promise(r=>w.setTimeout(r,20));
+  assert.equal(paths.includes('/api/update-status'),false,'Foreground events no longer ask the server about updates');
+ }finally{dom.window.close()}
+});
 test('shared metadata updates render the received inventory without fetching it again',()=>{
  const dom=terminal(),w=dom.window,d=w.document;
  try{

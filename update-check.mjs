@@ -49,24 +49,46 @@ export async function startUpdateChecker(cwd) {
     return { ref, revision: await revision(observedOrigin) };
   }
 
+  async function check(refresh = false) {
+    if (refresh || Date.now() - checkedAt >= checkInterval) {
+      checkedAt = Date.now();
+      remote = readOrigin().catch(error => {
+        checkedAt = -Infinity;
+        throw error;
+      });
+    }
+    const [local, observed] = await Promise.all([revision(), remote]);
+    let origin = observed;
+    if (observed.revision) {
+      const [left, right] = (await git('rev-list', '--left-right', '--count',
+        local + '...' + observed.revision)).split(/\s+/).map(Number);
+      origin = { ...observed, commits: right, state: right ? (left ? 'diverged' : 'ahead') : 'current' };
+    }
+    return { running, local, origin };
+  }
+
+  const listeners = new Set();
+  let timer;
+  async function publish() {
+    try {
+      const status = await check(true);
+      for (const listener of listeners) listener(status);
+    } catch (error) {
+      console.error('Pokemux update check failed:', error.message);
+    }
+  }
+
   return {
     running,
-    async check() {
-      if (Date.now() - checkedAt >= checkInterval) {
-        checkedAt = Date.now();
-        remote = readOrigin().catch(error => {
-          checkedAt = -Infinity;
-          throw error;
-        });
-      }
-      const [local, observed] = await Promise.all([revision(), remote]);
-      let origin = observed;
-      if (observed.revision) {
-        const [left, right] = (await git('rev-list', '--left-right', '--count',
-          local + '...' + observed.revision)).split(/\s+/).map(Number);
-        origin = { ...observed, commits: right, state: right ? (left ? 'diverged' : 'ahead') : 'current' };
-      }
-      return { running, local, origin };
+    check: () => check(),
+    // One fetch of origin every five minutes serves every open stream, and none runs while nobody listens.
+    subscribe(listener) {
+      listeners.add(listener);
+      timer ??= setInterval(publish, checkInterval).unref();
+      return () => {
+        listeners.delete(listener);
+        if (!listeners.size) { clearInterval(timer); timer = undefined; }
+      };
     }
   };
 }

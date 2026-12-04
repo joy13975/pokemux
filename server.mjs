@@ -173,6 +173,19 @@ export function application({ bridge, auth, updates, desktop = new DesktopEngine
             output.write(`event: phone.fit\nid: 1\ndata: ${JSON.stringify(fit)}\n\n`);
           }
           const stream = { req, output, surface: target.surface_id }; streams.add(stream);
+          let unsubscribe;
+          if (updates) {
+            // The page learns about a new build the moment its stream opens, which every restart forces.
+            let sent;
+            const send = status => {
+              const data = JSON.stringify(status);
+              if (data === sent || output.writableEnded || output.destroyed) return;
+              if (!auth.session(req)?.authenticated) { output.end(); return; }
+              sent = data; output.write(`event: update.status\ndata: ${data}\n\n`);
+            };
+            updates.check().then(send, error => console.error('Pokemux update check failed:', error.message));
+            unsubscribe = updates.subscribe(send);
+          }
           const heartbeat = setInterval(() => {
             if (output.writableEnded || output.destroyed) return;
             if (!auth.session(req)?.authenticated) output.end();
@@ -186,7 +199,7 @@ export function application({ bridge, auth, updates, desktop = new DesktopEngine
               output.once('drain', ready); output.once('close', ready);
             });
           }, error => { console.error('cmux terminal mirror failed:', error.message); output.end(); });
-          res.on('close', () => { stop(); clearInterval(heartbeat); streams.delete(stream); });
+          res.on('close', () => { stop(); unsubscribe?.(); clearInterval(heartbeat); streams.delete(stream); });
           return;
         }
         throw new RequestError(404, 'Unknown action');
