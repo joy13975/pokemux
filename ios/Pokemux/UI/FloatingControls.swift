@@ -95,6 +95,8 @@ private struct HandleAndPills: View {
     @State private var chosen: Int?
     @State private var grab = CGSize.zero
     @State private var holdTask: Task<Void, Never>?
+    @GestureState private var handleTouch = false
+    @State private var handleDone = false
 
     private enum Mode { case pending, choose, move }
 
@@ -177,7 +179,11 @@ private struct HandleAndPills: View {
             .shadow(color: .black.opacity(0.53), radius: 6, y: 2)
             .contentShape(Circle())
             .tracked(floating, as: "handle")
-            .gesture(drag)
+            .gesture(drag.trackingTouch($handleTouch, completed: $handleDone))
+            .onTouchCancelled(handleTouch, completed: $handleDone) {
+                // A cancelled touch ends the gesture and collapses the pills without running an action (FLOAT-41).
+                holdTask?.cancel(); press = nil; mode = .pending; chosen = nil; floating.collapse()
+            }
             .accessibilityElement().accessibilityLabel("Floating functions")
             .accessibilityValue(floating.expanded ? "Expanded" : "Collapsed").accessibilityAddTraits(.isButton)
             .accessibilityAction { floating.closeWings(); floating.expanded.toggle() }
@@ -261,6 +267,8 @@ private struct Joystick: View {
     @State private var cancelled = false
     @State private var grab = CGSize.zero
     @State private var holdTask: Task<Void, Never>?
+    @GestureState private var joystickTouch = false
+    @State private var joystickDone = false
 
     private static let glyph = SVGPath.parse("m18 13 4-4 4 4m5 5 4 4-4 4m-5 5-4 4-4-4m-5-5-4-4 4-4")
 
@@ -281,7 +289,11 @@ private struct Joystick: View {
             .contentShape(RoundedRectangle(cornerRadius: 13))
             .position(center)
             .tracked(floating, as: "joystick")
-            .gesture(drag)
+            .gesture(drag.trackingTouch($joystickTouch, completed: $joystickDone))
+            .onTouchCancelled(joystickTouch, completed: $joystickDone) {
+                // A hold or move cut short neither latches nor moves (FLOAT-97).
+                holdTask?.cancel(); press = nil; held = false; moving = false; cancelled = false
+            }
             .accessibilityElement().accessibilityLabel("Cursor arrows")
             .accessibilityValue(open ? "Expanded" : "Collapsed")
             .accessibilityHint(floating.latched ? "Arrows locked open. Tap to close." : "Tap for one arrow action. Hold to lock open; hold and drag to move.")
@@ -329,6 +341,8 @@ private struct WingsView: View {
     let wings: FloatingGeometry.Wings
     @State private var pressed: Int?
     @State private var repeating: Task<Void, Never>?
+    @GestureState private var wingTouch = false
+    @State private var wingDone = false
 
     private struct Wing { let dx: CGFloat, dy: CGFloat, distance: CGFloat, key: String, count: Int, name: String }
 
@@ -358,7 +372,8 @@ private struct WingsView: View {
                     .contentShape(RoundedRectangle(cornerRadius: 10))
                     .position(x: center.x + wing.dx * wing.distance * wings.stride, y: center.y + wing.dy * wing.distance * wings.stride)
                     .tracked(floating, as: "wing\(index)")
-                    .gesture(press(index, wing))
+                    .gesture(press(index, wing).trackingTouch($wingTouch, completed: $wingDone))
+                    .onTouchCancelled(wingTouch, completed: $wingDone) { stop() }
                     .accessibilityElement().accessibilityLabel(wing.name).accessibilityAddTraits(.isButton)
                     .accessibilityAction { send(wing, mods: keyboard.modifiers.consume()); if !floating.latched { floating.closeWings() } }
             }

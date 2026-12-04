@@ -20,6 +20,8 @@ final class TerminalInputView: UIView, UITextInput {
     var keyboard: KeyboardState?
     var onMarkedTextChange: ((String) -> Void)?
     var caretRect: () -> CGRect = { .zero }
+    /// Copies an open selection; true when it did, so the key is not also sent (input.md INPUT-28).
+    var copySelection: () -> Bool = { false }
 
     var isComposing: Bool { !markedString.isEmpty }
     private(set) var markedString = "" { didSet { if markedString != oldValue { onMarkedTextChange?(markedString) } } }
@@ -106,6 +108,7 @@ final class TerminalInputView: UIView, UITextInput {
             guard markedString.isEmpty, let key = press.key,
                   let name = InputRouting.hardwareKey(code: key.keyCode, characters: key.charactersIgnoringModifiers, modifiers: key.modifierFlags)
             else { unhandled.insert(press); continue }
+            if name == "Ctrl-C" || name == "Ctrl-X", copySelection() { continue }
             session?.send(.key(InputRouting.key(name, modifiers: keyboard?.modifiers.consume() ?? [])))
         }
         if !unhandled.isEmpty { super.pressesBegan(unhandled, with: event) }

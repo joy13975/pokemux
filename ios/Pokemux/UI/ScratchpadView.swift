@@ -11,6 +11,8 @@ struct ScratchpadLayer: View {
     /// The shortcut dock's height above the Scratchpad.
     let dockAbove: CGFloat
     @State private var pull: CGFloat?
+    @GestureState private var gripTouch = false
+    @State private var gripDone = false
     @State private var menuOpen = false
 
     /// The Scratchpad uses the saved Text size (SCRATCH-26).
@@ -36,7 +38,8 @@ struct ScratchpadLayer: View {
             grip(icon: .scratchpad, open: scratchpad.isOpen, label: "Scratchpad")
                 .accessibilityHint(["Pull up or press Up to open", "Pull up or press Up to maximize, or down to stow", "Pull down or press Down to shrink"][scratchpad.size == .stowed ? 0 : scratchpad.size == .compact ? 1 : 2])
                 .onTapGesture { if scratchpad.isOpen { scratchpad.stow(keyboard: keyboard) } else { scratchpad.size = .compact } }
-                .gesture(gripDrag)
+                .gesture(gripDrag.trackingTouch($gripTouch, completed: $gripDone))
+                .onTouchCancelled(gripTouch, completed: $gripDone) { withAnimation(Motion.settle) { pull = nil } }
             ScratchEditorRow(model: model, keyboard: keyboard, scratchpad: scratchpad, fontSize: fontSize, menuItemHeight: min(40, (space - 69) / 5), menuOpen: $menuOpen)
                 .frame(height: pull ?? restingHeight, alignment: .top)
                 .clipShape(PullClip(clips: pull != nil || !scratchpad.isOpen))
@@ -123,6 +126,8 @@ private struct SendButton: View {
     @State private var armed: Int?
     @State private var holding: Task<Void, Never>?
     @State private var pressed = false
+    @GestureState private var sendTouch = false
+    @State private var sendDone = false
     @State private var itemFrames = [Int: CGRect]()
     @State private var sendFrame = CGRect.zero
 
@@ -153,7 +158,11 @@ private struct SendButton: View {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("scratch-send")) } action: { sendFrame = $0 }
             // A zero-height frame on Send's top edge, with the menu hanging upward from it (SCRATCH-60).
             .overlay(alignment: .topTrailing) { if menuOpen { menu.frame(height: 0, alignment: .bottomTrailing) } }
-            .gesture(press)
+            .gesture(press.trackingTouch($sendTouch, completed: $sendDone))
+            .onTouchCancelled(sendTouch, completed: $sendDone) {
+                // A cancelled press closes the menu and sends nothing, and a later release over Send sends nothing either (SCRATCH-64).
+                holding?.cancel(); menuOpen = false; armed = nil; pressed = false
+            }
             .coordinateSpace(name: "scratch-send")
             .accessibilityElement()
             .accessibilityLabel("Send")

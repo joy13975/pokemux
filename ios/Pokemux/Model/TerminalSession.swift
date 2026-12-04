@@ -295,7 +295,8 @@ final class TerminalSession: ObservableObject {
         queued += 1
         guard connected else { finish(1, failed: true); return }
         if case .key(let key) = input, InputRouting.isInterrupt(key), holdsInterrupt?(self) == true { finish(1, failed: true); return }
-        switch input { case .scroll, .mouse: break; default: followsCursor = true }
+        // Input other than a scroll or click ends any selection (the terminal resumes painting) and turns cursor following on (INPUT-25, TERM-82).
+        switch input { case .scroll, .mouse: break; default: followsCursor = true; view?.closeSelection() }
         queue.append(input)
         guard !draining else { return }
         draining = true

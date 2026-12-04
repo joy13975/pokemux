@@ -73,4 +73,27 @@ final class SelectionTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         try shot("nat-2-pasted")
     }
+
+    /// input.md INPUT-28, INPUT-25: with a selection open, hardware Ctrl+C copies and does not interrupt; typing then ends the selection.
+    func testCtrlCCopiesAnOpenSelectionAndTypingClosesIt() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        Fixture.showKeyboard(app)
+        app.typeText("clear; cat -v\n")
+        app.typeText("selection_alive\n")
+        Thread.sleep(forTimeInterval: 1)
+        Fixture.hideKeyboard(app)
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.2)).press(forDuration: 0.8, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.26)))
+        XCTAssertTrue(app.buttons["Copy"].waitForExistence(timeout: 3), "a box is selected")
+        app.typeKey("c", modifierFlags: .control)
+        Thread.sleep(forTimeInterval: 1)
+        // cat is still running: typing a line comes back echoed instead of running as a command; typing closes the selection.
+        Fixture.showKeyboard(app)
+        app.typeText("still_cat\n")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertFalse(app.buttons["Copy"].exists, "typing closes the selection")
+        try shot("ctrlc-0-after")
+        app.typeText(XCUIKeyboardKey.delete.rawValue)
+        app.buttons["Keyboard"].tap()
+    }
 }

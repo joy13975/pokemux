@@ -26,6 +26,8 @@ struct InputDock: View {
     let space: CGFloat
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var stripPull: CGFloat?
+    @GestureState private var stripTouch = false
+    @State private var stripDone = false
     @State private var dockHeight: CGFloat = 0
 
     private var landscape: Bool { verticalSizeClass == .compact }
@@ -66,7 +68,8 @@ struct InputDock: View {
         .padding([.top, .horizontal], DockMetrics.padding).padding(.bottom, DockMetrics.padding)
         .background(Theme.chrome)
         .overlay(alignment: .top) { Theme.line.frame(height: 1) }
-        .simultaneousGesture(stripDrag)
+        .simultaneousGesture(stripDrag.trackingTouch($stripTouch, completed: $stripDone))
+        .onTouchCancelled(stripTouch, completed: $stripDone) { withAnimation(Motion.settle) { stripPull = nil } }
         .accessibilityElement(children: .contain)
     }
 

@@ -57,6 +57,29 @@ final class NavigationTests: XCTestCase {
         app.buttons["Close"].tap()
     }
 
+    /// gestures.md GEST-28 to GEST-33: a pull from a screen edge drags its drawer out and opens it at half or more.
+    func testEdgePullsOpenTheDrawersOnlyPastHalfWay() throws {
+        let app = try Fixture.launch()
+        let window = app.windows.firstMatch
+        let sidebar = app.buttons["Create workspace or group"], menu = app.buttons["Settings"]
+        func pull(from: CGFloat, to: CGFloat) {
+            window.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.45)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.45)))
+            Thread.sleep(forTimeInterval: 0.8)
+        }
+        pull(from: 0.01, to: 0.15)
+        XCTAssertFalse(sidebar.exists, "a short pull from the left edge springs back")
+        pull(from: 0.01, to: 0.7)
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 3), "a long pull from the left edge opens the sidebar")
+        try shot("edge-0-left")
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        XCTAssertTrue(sidebar.waitForNonExistence(timeout: 3))
+        pull(from: 0.99, to: 0.85)
+        XCTAssertFalse(menu.exists, "a short pull from the right edge springs back")
+        pull(from: 0.99, to: 0.3)
+        XCTAssertTrue(menu.waitForExistence(timeout: 3), "a long pull from the right edge opens the app menu")
+        try shot("edge-1-right")
+    }
+
     /// gestures.md GEST-43: dragging an open drawer toward its edge follows the finger; half or more out keeps it, less closes it.
     func testDraggingAnOpenSidebarClosedOnlyPastHalfWayAndTheScrimClosesIt() throws {
         let app = try Fixture.launch()
@@ -193,8 +216,9 @@ final class NavigationTests: XCTestCase {
         XCTAssertGreaterThan(last.frame.minY, mid + 40, "the list still scrolls after a hold")
     }
 
-    /// navigation.md NAV-65: a strip with more tabs than fit scrolls sideways under the finger.
-    func testATabStripWiderThanTheScreenScrollsSideways() throws {
+    /// navigation.md NAV-65: a strip with more tabs than fit scrolls sideways under the finger. It adds tabs to the fixture's workspace, so it is
+    /// named to run after the tests that count tabs.
+    func testWideTabStripScrollsSideways() throws {
         let app = try Fixture.launch()
         let window = app.windows.firstMatch
         for n in 1...5 {
@@ -216,11 +240,15 @@ final class NavigationTests: XCTestCase {
         // The strip is already at its right end (the new tab is selected); drag along it to the right to reveal the first tabs.
         let row = first.frame.midY
         let height = window.frame.height
-        let strip = window.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: row / height))
-        strip.press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: row / height)))
+        // Drag toward whichever end has more tabs hidden: right when the strip is scrolled along, left when it sits at its first tab.
+        let towardsStart = before < -1
+        let from: CGFloat = towardsStart ? 0.2 : 0.8, to: CGFloat = towardsStart ? 0.8 : 0.2
+        let strip = window.coordinate(withNormalizedOffset: CGVector(dx: from, dy: row / height))
+        strip.press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: to, dy: row / height)))
         Thread.sleep(forTimeInterval: 1)
         try shot("tabscroll-1")
-        XCTAssertGreaterThan(tabs()[0].frame.minX, before + 20, "the strip scrolled under the finger (it stops at its first tab)")
+        let after = tabs()[0].frame.minX
+        XCTAssertTrue(towardsStart ? after > before + 20 : after < before - 20, "the strip scrolled under the finger (\(before) to \(after))")
     }
 
     func testHoldingATabOpensItsActionsOnReleaseAndDoubleTapRenames() throws {

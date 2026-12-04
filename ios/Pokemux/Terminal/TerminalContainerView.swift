@@ -86,6 +86,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         nativeSelection.onSelection = { [weak self] present in self?.nativeSelectionChanged(present) }
         input.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
         input.onMarkedTextChange = { [weak self] in self?.canvas.markedText = $0 }
+        input.copySelection = { [weak self] in self?.copySelectionIfAny() ?? false }
         input.caretRect = { [weak self] in self?.canvas.cursorRect() ?? .zero }
         addSubview(input)
         tap.addTarget(self, action: #selector(tapped))
@@ -140,7 +141,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
 
     @objc private func swiped(_ pan: UIPanGestureRecognizer) {
         let shortSide = min(window?.bounds.width ?? bounds.width, window?.bounds.height ?? bounds.height)
-        if pan.state == .began { swipeStartOffset = scrollView.contentOffset.x }
+        if pan.state == .began { swipeStartOffset = scrollView.contentOffset.x; session?.followsCursor = false }
         let maxOffset = max(0, scrollView.contentSize.width - bounds.width)
         let travel = SwipeTravel.overscroll(dx: pan.translation(in: self).x, startOffset: swipeStartOffset, maxOffset: maxOffset)
         switch pan.state {
@@ -156,6 +157,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         case .began:
             stopMomentum(); wheel = WheelAccumulator(pointsPerLine: 24 / CGFloat(settings.scrollSensitivity)); wheelTravel = 0
             wheelStart = pan.location(in: self)
+            session?.followsCursor = false
         case .changed:
             let travel = pan.translation(in: self).y
             sendWheel(points: travel - wheelTravel, at: wheelStart)
@@ -204,8 +206,9 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if recognizer === tap {
             touchDown = (touch.location(in: self), touch.timestamp)
-            // A press anywhere on the terminal closes the keys panel (INPUT-59).
+            // A press anywhere on the terminal closes the keys panel (INPUT-59) and stops the view following the cursor (TERM-82).
             input.keyboard?.panelOpen = false
+            session?.followsCursor = false
         }
         // A press anywhere outside the handles and Copy closes the selection and is not also a terminal tap (TERM-118).
         if recognizer === tap, isSelecting, !(touch.view?.isDescendant(of: overlay ?? nativeSelection) ?? false) { suppressTap = true; closeSelection() }
@@ -259,6 +262,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
             }
             guard let cell else { press.state = .cancelled; return }
             stopMomentum()
+            session.followsCursor = false
             if !settings.blockSelection { beginNativeSelection(at: point); return }
             scrollView.panGestureRecognizer.isEnabled = false
             let frozen = session.grid.snapshot()
@@ -313,6 +317,20 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
             onSelection(false)
             render()
         }
+    }
+
+    /// With a selection open, Ctrl-C or Ctrl-X copies it and sends nothing to the terminal (TERM-104, INPUT-28). Returns whether it did.
+    func copySelectionIfAny() -> Bool {
+        if let overlay, !overlay.text.isEmpty {
+            UIPasteboard.general.string = overlay.text
+            session?.toast("Copied")
+            return true
+        }
+        if nativeSelection.isActive, let range = nativeSelection.selectedTextRange, !range.isEmpty, let text = nativeSelection.text(in: range) {
+            UIPasteboard.general.string = text
+            return true
+        }
+        return false
     }
 
     /// Closes the selection and paints the latest frame (TERM-118, TERM-120).

@@ -11,6 +11,8 @@ struct RootView: View {
     private var drawerWidth: CGFloat { verticalSizeClass == .compact ? min(380, width * 0.48) : min(310, width * 0.86) }
     /// How far a finger has dragged an open drawer toward its own edge (GEST-43).
     @State private var closeTravel: CGFloat = 0
+    @GestureState private var edgeTouch = false
+    @State private var edgeDone = false
 
     private func pulled(_ edge: SwipeZones.Edge) -> CGFloat {
         if case .drawer(edge, let distance, _) = model.swipe { return distance }
@@ -25,7 +27,9 @@ struct RootView: View {
         if open || distance > 0 {
             let progress = open ? 1 - closeTravel / drawerWidth : min(1, distance / drawerWidth)
             let hidden = (1 - progress) * drawerWidth
-            let scrim = edge == .left ? Color(hex: 0x17212c).opacity(0.33 * progress) : Color.black.opacity(0.55 * progress)
+            // The scrim darkens along p² × (3 − 2p), more gently than the drawer moves at first (GEST-32).
+            let smooth = progress * progress * (3 - 2 * progress)
+            let scrim = edge == .left ? Color(hex: 0x17212c).opacity(0.33 * smooth) : Color.black.opacity(0.55 * smooth)
             scrim.ignoresSafeArea().onTapGesture { Motion.settle { closeDrawers() } }
             Group {
                 if edge == .left { Sidebar(model: model) { Motion.settle { closeDrawers() } } } else { AppMenu(model: model) { Motion.settle { closeDrawers() } } }
@@ -57,10 +61,41 @@ struct RootView: View {
 
     private func closeDrawers() { model.closeDrawers() }
 
+    /// The two invisible edge strips, 18 pt wide from the top of the screen to the top of the dock: a pull from one drags its drawer out
+    /// 1:1, and letting go at half or more opens it (gestures.md GEST-28 to GEST-33). They are how the drawers open from a tab that has
+    /// no terminal to swipe on.
+    private var edgeStrips: some View {
+        HStack(spacing: 0) {
+            edgeStrip(.left)
+            Spacer(minLength: 0)
+            edgeStrip(.right)
+        }
+        .padding(.bottom, model.floating.dockHeight)
+        .ignoresSafeArea(edges: .top)
+    }
+
+    private func edgeStrip(_ edge: SwipeZones.Edge) -> some View {
+        Color.clear.frame(width: 18).contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 8, coordinateSpace: .global)
+                .onChanged { value in
+                    guard abs(value.translation.width) >= abs(value.translation.height) || model.pulledEdge == edge else { return }
+                    let inward = max(0, edge == .left ? value.translation.width : -value.translation.width)
+                    model.pullEdge(edge, distance: min(inward, drawerWidth), opens: inward / drawerWidth >= 0.5)
+                }
+                .onEnded { _ in
+                    let opens = model.edgePullOpens
+                    model.endEdgePull()
+                    if opens { Motion.settle { model.openDrawer(edge) } }
+                }
+                .trackingTouch($edgeTouch, completed: $edgeDone))
+            .onTouchCancelled(edgeTouch, completed: $edgeDone) { model.endEdgePull() }
+    }
+
     var body: some View {
         ZStack(alignment: .leading) {
             Theme.bg.ignoresSafeArea()
             content
+            if model.phase == .connected { edgeStrips }
             drawer(.left)
             drawer(.right)
             if case .tab(let direction, let progress, let armed) = model.swipe, let tab = model.adjacentTab(direction) {

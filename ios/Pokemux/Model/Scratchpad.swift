@@ -35,7 +35,9 @@ final class Scratchpad: ObservableObject {
     enum Size { case stowed, compact, maximized }
 
     static let defaultsKey = "pokemux-scratchpad-history"
-    @Published var size = Size.stowed
+    @Published var size = Size.stowed { didSet { notifyOpenChange(from: oldValue) } }
+    /// Opening turns the active terminal's cursor following on and closing turns it off (terminal.md TERM-82).
+    var onOpenChange: (Bool) -> Void = { _ in }
     @Published var text: String { didSet { if text != oldValue { scheduleSave() } } }
     @Published private(set) var sending = false
     /// The editor holds the keyboard.
@@ -54,6 +56,8 @@ final class Scratchpad: ObservableObject {
     }
 
     var isOpen: Bool { size != .stowed }
+
+    private func notifyOpenChange(from old: Size) { if (old == .stowed) != (size == .stowed) { onOpenChange(isOpen) } }
 
     /// Stowing saves the draft; an editor typing on the keyboard hands it straight to the terminal (SCRATCH-15).
     func stow(keyboard: KeyboardState) {

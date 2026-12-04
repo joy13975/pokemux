@@ -54,6 +54,7 @@ final class AppModel: ObservableObject {
         let settings = Settings()
         self.settings = settings
         floating = FloatingState(settings: settings)
+        scratchpad.onOpenChange = { [weak self] open in self?.activeSession?.followsCursor = open }
         client.onUnauthorized = { [weak self] in Task { @MainActor in self?.signOut() } }
     }
 
@@ -131,6 +132,8 @@ final class AppModel: ObservableObject {
     /// The tab on screen: input, the dock and the floating controls act on it, and its connection drives theirs.
     func show(_ session: TerminalSession) {
         activeSession = session
+        // Switching to another terminal turns cursor following on only while the Scratchpad is open (TERM-82).
+        session.followsCursor = scratchpad.isOpen
         connected = session.connected
         session.onConnection = { [weak self, weak session] up in
             guard let self, activeSession === session else { return }
@@ -222,6 +225,20 @@ final class AppModel: ObservableObject {
     var sidebarVisible: Bool {
         if case .drawer(.left, _, _) = swipe { return true }
         return sidebarOpen
+    }
+
+    /// An edge pull in progress: which drawer, and whether releasing now opens it.
+    private(set) var pulledEdge: SwipeZones.Edge?
+    private(set) var edgePullOpens = false
+
+    func pullEdge(_ edge: SwipeZones.Edge, distance: CGFloat, opens: Bool) {
+        pulledEdge = edge; edgePullOpens = opens
+        swipe = .drawer(edge, distance: distance, opens: opens)
+    }
+
+    func endEdgePull() {
+        pulledEdge = nil; edgePullOpens = false
+        swipe = .idle
     }
 
     func closeDrawers() { sidebarOpen = false; menuOpen = false }
