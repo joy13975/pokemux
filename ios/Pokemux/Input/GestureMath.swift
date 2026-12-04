@@ -1,22 +1,28 @@
 import CoreGraphics
 import Foundation
 
-/// Horizontal swipe on the terminal. Distances are fractions of the screen's short side, so portrait and landscape feel the same, and are
-/// half the web client's (0.13, 0.25) on request. A short swipe arms the adjacent tab; a longer one pulls out the sidebar (swiping
-/// right) or the menu (swiping left). The drawer opens on release once the finger has gone past the distance that arms a tab switch,
-/// so no distance past that point cancels it. With no tab to switch to, the drawer follows the finger from the first point.
+/// Horizontal swipe on the terminal (gestures.md GEST-12 to GEST-26). Distances are fractions of the screen's short side, so portrait and
+/// landscape feel the same. A swipe arms the adjacent tab early (`tab`) and stays armed across a wide plateau, so overshooting does not
+/// matter; only a longer pull breaks away (`drawer`) into the sidebar (swiping right) or the menu (swiping left), which fades in until
+/// `opaque`. The drawer break-away is 55% of the web client's 0.45 and `opaque` 55% of its 0.6, on request (GEST-26). The drawer opens on
+/// release anywhere past the break. With no tab to switch to, the drawer follows the finger from the first point.
 struct SwipeZones {
-    static let tab: CGFloat = 0.065
-    static let drawer: CGFloat = 0.125
+    static let tab: CGFloat = 0.09
+    static let drawer: CGFloat = 0.25
+    static let opaque: CGFloat = 0.33
+    static let fadeFloor: CGFloat = 0.1
+    /// Overscroll below this shows no chip while a tab is adjacent.
+    static let recognition: CGFloat = 8
 
     enum Edge: Equatable { case left, right }
 
     enum State: Equatable {
         case idle
-        /// `progress` fills 0...1 toward the adjacent tab; `armed` once releasing will switch to it.
-        case tab(direction: Int, progress: CGFloat, armed: Bool)
-        /// The drawer on `edge` follows the finger by `distance` points; `opens` once releasing will leave it open.
-        case drawer(Edge, distance: CGFloat, opens: Bool)
+        /// `progress` is the chip's eased fill toward the adjacent tab; `armed` once releasing will switch to it; `pull` fills the chip's
+        /// outline from 0 where the tab arms to 1 where the drawer breaks away.
+        case tab(direction: Int, progress: CGFloat, armed: Bool, pull: CGFloat)
+        /// The drawer on `edge` follows the finger by `distance` points at opacity `fade`; `opens` once releasing will leave it open.
+        case drawer(Edge, distance: CGFloat, opens: Bool, fade: CGFloat)
     }
 
     /// `dx` is the finger's travel (positive to the right). `direction` -1 is the previous tab, +1 the next tab.
@@ -26,9 +32,14 @@ struct SwipeZones {
         let direction = dx > 0 ? -1 : 1
         let hasAdjacent = direction < 0 ? hasPrevious : hasNext
         let start = hasAdjacent ? drawer * shortSide : 0
-        if distance >= start { return .drawer(dx > 0 ? .left : .right, distance: distance, opens: distance >= max(start, tab * shortSide)) }
-        let progress = min(1, distance / (tab * shortSide))
-        return .tab(direction: direction, progress: progress, armed: progress == 1)
+        if distance >= start {
+            let fade = fadeFloor + (1 - fadeFloor) * min(1, (distance - start) / ((opaque - drawer) * shortSide))
+            return .drawer(dx > 0 ? .left : .right, distance: distance, opens: distance >= max(start, tab * shortSide), fade: fade)
+        }
+        guard distance >= recognition else { return .idle }
+        let filled = min(1, distance / (tab * shortSide))
+        let pull = max(0, (distance - tab * shortSide) / ((drawer - tab) * shortSide))
+        return .tab(direction: direction, progress: 1 - (1 - filled) * (1 - filled), armed: filled == 1, pull: pull)
     }
 }
 

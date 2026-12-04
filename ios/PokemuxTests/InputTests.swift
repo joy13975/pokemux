@@ -120,26 +120,53 @@ final class CompositionTests: XCTestCase {
 }
 
 final class SwipeZonesTests: XCTestCase {
+    /// Zones at a 400 pt short side: tab change arms at 36, the drawer breaks away at 100 and is opaque at 132 (GEST-12 to GEST-26).
     private let side: CGFloat = 400
 
-    func testShortSwipeArmsTheAdjacentTabOnlyAtFullDistance() {
-        XCTAssertEqual(SwipeZones.state(dx: -13, shortSide: side, hasPrevious: true, hasNext: true), .tab(direction: 1, progress: 0.5, armed: false))
-        XCTAssertEqual(SwipeZones.state(dx: -26, shortSide: side, hasPrevious: true, hasNext: true), .tab(direction: 1, progress: 1, armed: true))
+    private func state(_ dx: CGFloat, previous: Bool = true, next: Bool = true) -> SwipeZones.State {
+        SwipeZones.state(dx: dx, shortSide: side, hasPrevious: previous, hasNext: next)
     }
 
-    func testRightSwipeAtTheDrawerZoneOpensTheSidebarOnReleaseWithNoFurtherTravel() {
-        XCTAssertEqual(SwipeZones.state(dx: 49, shortSide: side, hasPrevious: true, hasNext: true), .tab(direction: -1, progress: 1, armed: true))
-        XCTAssertEqual(SwipeZones.state(dx: 50, shortSide: side, hasPrevious: true, hasNext: true), .drawer(.left, distance: 50, opens: true))
+    private func drawer(_ state: SwipeZones.State) -> (edge: SwipeZones.Edge, distance: CGFloat, opens: Bool, fade: CGFloat)? {
+        if case .drawer(let edge, let distance, let opens, let fade) = state { return (edge, distance, opens, fade) }
+        return nil
     }
 
-    func testLeftSwipeAtTheDrawerZoneOpensTheMenuOnReleaseWithNoFurtherTravel() {
-        XCTAssertEqual(SwipeZones.state(dx: -50, shortSide: side, hasPrevious: true, hasNext: true), .drawer(.right, distance: 50, opens: true))
+    func testNothingShowsBelowEightPointsWhenATabIsAdjacent() {
+        XCTAssertEqual(state(-7), .idle)
+        XCTAssertEqual(state(-8), .tab(direction: 1, progress: 1 - pow(1 - 8.0 / 36, 2), armed: false, pull: 0))
     }
 
-    func testWithNoTabToSwitchToTheDrawerFollowsFromTheFirstPointButOpensOnlyPastTheTabDistance() {
-        XCTAssertEqual(SwipeZones.state(dx: 10, shortSide: side, hasPrevious: false, hasNext: true), .drawer(.left, distance: 10, opens: false))
-        XCTAssertEqual(SwipeZones.state(dx: 26, shortSide: side, hasPrevious: false, hasNext: true), .drawer(.left, distance: 26, opens: true))
-        XCTAssertEqual(SwipeZones.state(dx: -26, shortSide: side, hasPrevious: true, hasNext: false), .drawer(.right, distance: 26, opens: true))
+    func testTheChipEasesInAheadOfTheFingerAndArmsAtFullDistance() {
+        XCTAssertEqual(state(-18), .tab(direction: 1, progress: 0.75, armed: false, pull: 0))
+        XCTAssertEqual(state(-36), .tab(direction: 1, progress: 1, armed: true, pull: 0))
+    }
+
+    func testTheChipStaysArmedAcrossThePlateauAndItsOutlineFillsTowardTheBreakAway() {
+        XCTAssertEqual(state(-68), .tab(direction: 1, progress: 1, armed: true, pull: 0.5))
+        XCTAssertEqual(state(99), .tab(direction: -1, progress: 1, armed: true, pull: 63.0 / 64))
+    }
+
+    func testTheDrawerBreaksAwayAtItsZoneAndOpensOnReleaseWithNoFurtherTravel() throws {
+        let right = try XCTUnwrap(drawer(state(-100)))
+        XCTAssertEqual(right.edge, .right)
+        XCTAssertTrue(right.opens)
+        XCTAssertEqual(try XCTUnwrap(drawer(state(100))).edge, .left)
+    }
+
+    func testTheDrawerFadesFromTenPercentToOpaqueOverTheFadeLength() throws {
+        XCTAssertEqual(try XCTUnwrap(drawer(state(100))).fade, 0.1, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(drawer(state(116))).fade, 0.55, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(drawer(state(132))).fade, 1, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(drawer(state(300))).fade, 1, accuracy: 1e-9)
+    }
+
+    func testWithNoTabToSwitchToTheDrawerFollowsFromTheFirstPointButOpensOnlyPastTheTabDistance() throws {
+        let early = try XCTUnwrap(drawer(state(10, previous: false)))
+        XCTAssertFalse(early.opens)
+        XCTAssertEqual(early.fade, 0.1 + 0.9 * 10 / 32, accuracy: 1e-9)
+        XCTAssertTrue(try XCTUnwrap(drawer(state(36, previous: false))).opens)
+        XCTAssertEqual(try XCTUnwrap(drawer(state(-36, next: false))).edge, .right)
     }
 }
 

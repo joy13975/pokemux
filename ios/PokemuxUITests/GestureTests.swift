@@ -50,6 +50,37 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(app.buttons["Recover last closed tab"].waitForExistence(timeout: 3), "a long swipe left must open the menu")
     }
 
+    /// Holds a swipe from the right edge toward the left by `points`, and takes `name`'s screenshot while the finger is still down.
+    private func holdSwipe(_ app: XCUIApplication, points: CGFloat, shot name: String) throws {
+        let window = app.windows.firstMatch
+        let width = window.frame.width
+        let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+        let end = window.coordinate(withNormalizedOffset: CGVector(dx: 0.9 - points / width, dy: 0.5))
+        let picture = XCTestExpectation(description: name)
+        var failure: Error?
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {
+            do { try self.shot(name) } catch { failure = error }
+            picture.fulfill()
+        }
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 2.5)
+        wait(for: [picture], timeout: 5)
+        if let failure { throw failure }
+    }
+
+    /// GEST-15a and GEST-17 to GEST-18: past the tab zone the chip stays armed while its outline fills toward the break-away, and past
+    /// the break the drawer follows the finger faded. Releasing in the plateau switches tab and opens nothing.
+    func testTheChipOutlineFillsTowardTheBreakAwayAndTheDrawerFadesIn() throws {
+        let app = try Fixture.launch()
+        let menu = app.buttons["Recover last closed tab"]
+        try holdSwipe(app, points: 55, shot: "plateau-1-outline-third")
+        XCTAssertFalse(menu.exists, "inside the tab plateau no drawer is out")
+        try holdSwipe(app, points: 90, shot: "plateau-2-outline-most")
+        XCTAssertFalse(menu.exists, "just before the break-away no drawer is out")
+        try holdSwipe(app, points: 118, shot: "plateau-3-drawer-fading")
+        XCTAssertTrue(menu.waitForExistence(timeout: 3), "a release past the break-away opens the menu however faint")
+        try shot("plateau-4-opened")
+    }
+
     /// gestures.md GEST-9: a zoomed terminal pans before a swipe pulls anything; only travel past the edge opens the sidebar.
     func testAZoomedTerminalPansBeforeItPullsTheSidebar() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")

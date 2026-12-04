@@ -223,7 +223,7 @@ final class AppModel: ObservableObject {
 
     /// The sidebar is open or being pulled out (the update notice is hidden then, STYLE-158).
     var sidebarVisible: Bool {
-        if case .drawer(.left, _, _) = swipe { return true }
+        if case .drawer(.left, _, _, _) = swipe { return true }
         return sidebarOpen
     }
 
@@ -253,7 +253,7 @@ final class AppModel: ObservableObject {
 
     func pullEdge(_ edge: SwipeZones.Edge, distance: CGFloat, opens: Bool) {
         pulledEdge = edge; edgePullOpens = opens
-        swipe = .drawer(edge, distance: distance, opens: opens)
+        swipe = .drawer(edge, distance: distance, opens: opens, fade: 1)
     }
 
     func endEdgePull() {
@@ -278,8 +278,8 @@ final class AppModel: ObservableObject {
             withAnimation(Motion.settle) {
                 swipe = .idle
                 switch result {
-                case .tab(let direction, _, true): surfaceId = adjacentTab(direction)?.id
-                case .drawer(let edge, _, true): openDrawer(edge)
+                case .tab(let direction, _, true, _): surfaceId = adjacentTab(direction)?.id
+                case .drawer(let edge, _, true, _): openDrawer(edge)
                 default: break
                 }
             }

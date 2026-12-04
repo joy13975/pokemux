@@ -14,27 +14,28 @@ struct RootView: View {
     @GestureState private var edgeTouch = false
     @State private var edgeDone = false
 
-    private func pulled(_ edge: SwipeZones.Edge) -> CGFloat {
-        if case .drawer(edge, let distance, _) = model.swipe { return distance }
-        return 0
+    private func pulled(_ edge: SwipeZones.Edge) -> (distance: CGFloat, fade: CGFloat) {
+        if case .drawer(edge, let distance, _, let fade) = model.swipe { return (distance, fade) }
+        return (0, 1)
     }
 
     /// `--drawer-width` and `.app-drawer`: a drawer follows the finger while pulled and slides in from its edge. The sidebar's scrim is
     /// `#17212c` at 33% and the app drawer's black at 55%, both in proportion to how far the drawer is out (STYLE-62, STYLE-80).
     @ViewBuilder private func drawer(_ edge: SwipeZones.Edge) -> some View {
         let open = edge == .left ? model.sidebarOpen : model.menuOpen
-        let distance = pulled(edge)
+        let (distance, fade) = pulled(edge)
         if open || distance > 0 {
             let progress = open ? 1 - closeTravel / drawerWidth : min(1, distance / drawerWidth)
             let hidden = (1 - progress) * drawerWidth
             // The scrim darkens along p² × (3 − 2p), more gently than the drawer moves at first (GEST-32).
             let smooth = progress * progress * (3 - 2 * progress)
             let scrim = edge == .left ? Color(hex: 0x17212c).opacity(0.33 * smooth) : Color.black.opacity(0.55 * smooth)
-            scrim.ignoresSafeArea().onTapGesture { Motion.settle { closeDrawers() } }
+            scrim.opacity(fade).ignoresSafeArea().onTapGesture { Motion.settle { closeDrawers() } }
             Group {
                 if edge == .left { Sidebar(model: model) { Motion.settle { closeDrawers() } } } else { AppMenu(model: model) { Motion.settle { closeDrawers() } } }
             }
             .frame(width: drawerWidth)
+            .opacity(fade)
             .shadow(color: edge == .left ? Color(hex: 0x17212c).opacity(0.1) : .clear, radius: 20, x: 12)
             .offset(x: edge == .left ? -hidden : hidden)
             .frame(maxWidth: .infinity, alignment: edge == .left ? .leading : .trailing)
@@ -98,8 +99,8 @@ struct RootView: View {
             if model.phase == .connected { edgeStrips }
             drawer(.left)
             drawer(.right)
-            if case .tab(let direction, let progress, let armed) = model.swipe, let tab = model.adjacentTab(direction) {
-                SwipeChip(title: tab.title.isEmpty ? "Terminal" : tab.title, progress: progress, armed: armed, leading: direction < 0)
+            if case .tab(let direction, let progress, let armed, let pull) = model.swipe, let tab = model.adjacentTab(direction) {
+                SwipeChip(title: tab.title.isEmpty ? "Terminal" : tab.title, progress: progress, armed: armed, pull: pull, leading: direction < 0)
                     .frame(maxWidth: .infinity, alignment: direction < 0 ? .leading : .trailing)
             }
             DialogLayer(model: model)
@@ -254,11 +255,29 @@ struct Toast: View {
     }
 }
 
-/// `.swipe-chip`: names the tab a swipe is heading to, on the edge it lies toward; it turns action-blue once releasing will switch to it.
+/// `.swipe-break` (GEST-15a): the chip's outline from its screen edge, along the top, around the rounded end and back along the bottom.
+struct ChipOutline: Shape {
+    let leading: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let radius = rect.height / 2, inset: CGFloat = 1.5
+        let edge = leading ? rect.minX : rect.maxX, turn = leading ? rect.maxX - radius : rect.minX + radius
+        var path = Path()
+        path.move(to: CGPoint(x: edge, y: inset))
+        path.addLine(to: CGPoint(x: turn, y: inset))
+        path.addArc(center: CGPoint(x: turn, y: radius), radius: radius - inset, startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: !leading)
+        path.addLine(to: CGPoint(x: edge, y: rect.height - inset))
+        return path
+    }
+}
+
+/// `.swipe-chip`: names the tab a swipe is heading to, on the edge it lies toward; it turns action-blue once releasing will switch to it,
+/// and its outline then fills (`pull`) as the pull nears the drawer's break-away.
 struct SwipeChip: View {
     let title: String
     let progress: CGFloat
     let armed: Bool
+    let pull: CGFloat
     let leading: Bool
 
     var body: some View {
@@ -273,6 +292,13 @@ struct SwipeChip: View {
         .frame(height: 56)
         .background(armed ? Theme.action : Theme.chrome, in: shape)
         .overlay(shape.stroke(armed ? Theme.blue : Theme.line, lineWidth: 1))
+        .overlay {
+            ZStack {
+                ChipOutline(leading: leading).stroke(Color.white.opacity(0.28), style: StrokeStyle(lineWidth: 3))
+                ChipOutline(leading: leading).trim(from: 0, to: pull).stroke(Color.white, style: StrokeStyle(lineWidth: 3))
+            }
+            .padding(-1).opacity(armed ? 1 : 0).animation(.easeOut(duration: 0.1), value: armed)
+        }
         .shadow(color: armed ? Theme.blue.opacity(0.4) : .black.opacity(0.67), radius: armed ? 2 : 12, y: armed ? 0 : 6)
         .opacity(0.55 + 0.45 * progress)
         .offset(x: (1 - progress) * (leading ? -40 : 40))
