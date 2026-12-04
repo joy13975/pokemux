@@ -4,13 +4,11 @@ import SwiftUI
 struct Sidebar: View {
     @ObservedObject var model: AppModel
     var close: () -> Void
-    /// A workspace or group being dragged, and where it would land (navigation.md NAV-45 to NAV-55).
-    @State private var dragging: (id: String, group: Bool)?
-    @State private var dropTarget: WorkspaceDrop.Target?
-    /// True from the moment a drag lifts until just after its release, so the release does not also select a row (NAV-48).
-    @State private var suppressSelect = false
-    @State private var rowFrames = [String: CGRect]()
-    @State private var groupFrames = [String: CGRect]()
+    /// A workspace or group being dragged with the system's drag and drop (which keeps the list scrolling), and where it would land
+    /// (navigation.md NAV-45 to NAV-55). The finger's position decides the target through the drop delegates below.
+    @State private var dragSource: (id: String, group: Bool)?
+    @State private var hover: WorkspaceDrop.Target?
+    @State private var rowHeights = [String: CGFloat]()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -27,12 +25,11 @@ struct Sidebar: View {
                     }
                     // Blank space below the list is a drop place too: ungroup and move to the end.
                     Color.clear.frame(height: 80)
+                        .onDrop(of: [.plainText], delegate: WorkspaceDropDelegate(model: model, hover: $hover) { _ in .blank })
                 }
                 .padding(.horizontal, 8).padding(.bottom, 12)
-                .coordinateSpace(name: "list")
             }
-            .scrollDisabled(dragging != nil)
-            footer
+                        footer
         }
         .background(Theme.chrome.ignoresSafeArea())
         .overlay(alignment: .trailing) { Theme.line.frame(width: 1).ignoresSafeArea() }
@@ -141,7 +138,7 @@ struct Sidebar: View {
                     Text(expanded ? "⌄" : "›").font(.system(size: 15)).foregroundStyle(Theme.muted).frame(width: 32, height: 44)
                 }
                 .accessibilityLabel(expanded ? "Collapse \(block.group.name)" : "Expand \(block.group.name)")
-                Button { if !suppressSelect, let target = block.selectionTarget { model.select(workspace: target.id); close() } } label: {
+                Button { if let target = block.selectionTarget { model.select(workspace: target.id); close() } } label: {
                     HStack(spacing: 7) {
                         Text(block.group.name).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.ink).lineLimit(1)
                         if let anchor = block.anchor, model.needsAttention(anchor) { Circle().fill(Theme.amber).frame(width: 6, height: 6) }
@@ -158,38 +155,21 @@ struct Sidebar: View {
             }
             .background(anchorSelected ? Theme.paper : .clear, in: shape)
             .overlay(anchorSelected ? shape.stroke(Theme.line, lineWidth: 1) : nil)
-            .opacity(dragging?.id == block.anchor?.id && dragging?.group == true ? 0.5 : 1)
-            .simultaneousGesture(block.anchor.map { drag(id: $0.id, group: true) })
+            .onDrag { beginDrag(block.anchor?.id, group: true) }
             .padding(.top, 8)
             if expanded { ForEach(block.members) { workspaceRow($0) } }
         }
         // A drop on the header or on blank space inside the block joins the group: a wash fill and a 1 pt blue outline inside.
-        .background(dropTarget == .group(block.id) && dragging?.group == false ? Theme.wash : .clear, in: RoundedRectangle(cornerRadius: 7))
-        .overlay(dropTarget == .group(block.id) && dragging?.group == false ? RoundedRectangle(cornerRadius: 7).inset(by: 1).stroke(Theme.blue, lineWidth: 1) : nil)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("list")) } action: { groupFrames[block.id] = $0 }
+        .background(hover == .group(block.id) && dragSource?.group == false ? Theme.wash : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .overlay(hover == .group(block.id) && dragSource?.group == false ? RoundedRectangle(cornerRadius: 7).inset(by: 1).stroke(Theme.blue, lineWidth: 1) : nil)
+        .onDrop(of: [.plainText], delegate: WorkspaceDropDelegate(model: model, hover: $hover) { _ in .group(block.id) })
     }
 
-    /// Hold 400 ms within 8 pt to lift a row or group header, then drag; the drop lands by `WorkspaceDrop` (NAV-46, NAV-50 to NAV-53).
-    private func drag(id: String, group: Bool) -> some Gesture {
-        LongPressGesture(minimumDuration: 0.4, maximumDistance: 8)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("list")))
-            .onChanged { state in
-                guard model.connected, case .second(true, let value?) = state, let window = model.window else { return }
-                dragging = (id, group); suppressSelect = true
-                let target = WorkspaceDrop.target(finger: value.location, layout: .init(rows: rowFrames, groups: groupFrames))
-                // Moving over the source sends nothing, so no target shows.
-                dropTarget = target.flatMap { WorkspaceDrop.plan(source: id, moveGroup: group, target: $0, window: window) == nil ? nil : $0 }
-            }
-            .onEnded { state in
-                defer {
-                    dragging = nil; dropTarget = nil
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { suppressSelect = false }
-                }
-                guard model.connected, case .second(true, let value?) = state, let window = model.window,
-                      let target = WorkspaceDrop.target(finger: value.location, layout: .init(rows: rowFrames, groups: groupFrames)),
-                      let move = WorkspaceDrop.plan(source: id, moveGroup: group, target: target, window: window) else { return }
-                Task { await model.moveWorkspace(move) }
-            }
+    /// What a drag carries: the workspace, or a group's anchor with a group marker. The system holds a row about half a second before it lifts.
+    private func beginDrag(_ id: String?, group: Bool) -> NSItemProvider {
+        guard let id, model.connected else { return NSItemProvider() }
+        dragSource = (id, group)
+        return NSItemProvider(object: "\(group ? "pokemux-group" : "pokemux-workspace"):\(id)" as NSString)
     }
 
     /// `.workspacerow`: name with an unread dot, "Shell · N tabs" under it, and the `···` actions button; matching tabs follow while searching.
@@ -200,7 +180,7 @@ struct Sidebar: View {
         let name = workspace.title.isEmpty ? "Workspace" : workspace.title
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
-                Button { if !suppressSelect { model.select(workspace: workspace.id); close() } } label: {
+                Button { model.select(workspace: workspace.id); close() } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             Text(name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
@@ -224,12 +204,12 @@ struct Sidebar: View {
             }
             .background(selected ? Theme.paper : .clear, in: shape)
             .overlay(selected ? shape.stroke(Theme.line, lineWidth: 1) : nil)
-            .opacity(dragging?.id == workspace.id && dragging?.group == false ? 0.5 : 1)
             // A drop before a row is a 2 pt blue line along its top edge, after it along its bottom edge.
-            .overlay(alignment: .top) { if dropTarget == .row(workspace.id, after: false) && dragging?.group == false { Theme.blue.frame(height: 2) } }
-            .overlay(alignment: .bottom) { if dropTarget == .row(workspace.id, after: true) && dragging?.group == false { Theme.blue.frame(height: 2) } }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("list")) } action: { rowFrames[workspace.id] = $0 }
-            .simultaneousGesture(drag(id: workspace.id, group: false))
+            .overlay(alignment: .top) { if hover == .row(workspace.id, after: false) && dragSource?.group == false { Theme.blue.frame(height: 2) } }
+            .overlay(alignment: .bottom) { if hover == .row(workspace.id, after: true) && dragSource?.group == false { Theme.blue.frame(height: 2) } }
+            .onDrag { beginDrag(workspace.id, group: false) }
+            .onDrop(of: [.plainText], delegate: WorkspaceDropDelegate(model: model, hover: $hover) { location in .row(workspace.id, after: location.y > (rowHeights[workspace.id] ?? 0) / 2) })
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeights[workspace.id] = $0 }
             .padding(.leading, 20).padding(.vertical, 2)
             .overlay(alignment: .leading) { Theme.line.frame(width: 1).padding(.leading, 20) }
             ForEach(row.matchingTabs) { tab in
@@ -241,5 +221,38 @@ struct Sidebar: View {
                 .overlay(alignment: .leading) { Theme.line.frame(width: 1).padding(.leading, 34) }
             }
         }
+    }
+}
+
+/// Receives a dragged workspace or group: the finger's position over this view is the target, and a valid drop sends `move-workspace`
+/// (navigation.md NAV-50 to NAV-55). Moving over the source itself, or dropping with no valid plan, sends nothing (NAV-54).
+private struct WorkspaceDropDelegate: DropDelegate {
+    let model: AppModel
+    @Binding var hover: WorkspaceDrop.Target?
+    let target: (CGPoint) -> WorkspaceDrop.Target
+
+    func validateDrop(info: DropInfo) -> Bool { model.connected && info.hasItemsConforming(to: [.plainText]) }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        hover = target(info.location)
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) { hover = nil }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let landing = target(info.location)
+        hover = nil
+        guard let provider = info.itemProviders(for: [.plainText]).first else { return false }
+        _ = provider.loadObject(ofClass: NSString.self) { object, _ in
+            guard let text = object as? String, let colon = text.firstIndex(of: ":") else { return }
+            let kind = text[..<colon], id = String(text[text.index(after: colon)...])
+            Task { @MainActor in
+                guard kind == "pokemux-workspace" || kind == "pokemux-group", let window = model.window,
+                      let move = WorkspaceDrop.plan(source: id, moveGroup: kind == "pokemux-group", target: landing, window: window) else { return }
+                await model.moveWorkspace(move)
+            }
+        }
+        return true
     }
 }

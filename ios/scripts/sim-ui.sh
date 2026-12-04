@@ -34,3 +34,8 @@ xcodebuild test -project Pokemux.xcodeproj -scheme PokemuxUI -only-testing:Pokem
   -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "error:|XCTAssert|TEST (SUCCEEDED|FAILED)|Test Case.*(passed|failed)" || true
 
 
+
+# A UI test that creates workspaces names them PmxTest…; remove them whatever the result so none is left in the user's cmux.
+cmux workspace list 2>/dev/null | sed -n 's/^[ *]*\(workspace:[0-9]*\)  PmxTest.*/\1/p' | while read -r ref; do
+  cmux workspace close --workspace "$ref" --force >/dev/null 2>&1 || echo "could not close test workspace $ref" >&2
+done

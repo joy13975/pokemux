@@ -74,26 +74,6 @@ final class SidebarLayoutTests: XCTestCase {
     }
 }
 
-/// navigation.md NAV-73, NAV-74: where a dragged tab lands.
-final class TabDropTests: XCTestCase {
-    private let frames = [
-        TabDrop.Slot(id: "a", pane: "p1", minX: 0, maxX: 100), TabDrop.Slot(id: "b", pane: "p1", minX: 101, maxX: 201),
-        TabDrop.Slot(id: "c", pane: "p2", minX: 202, maxX: 302),
-    ]
-
-    func testTheTabGoesAfterATargetWhenTheFingerIsPastItsMidpointOtherwiseBefore() {
-        XCTAssertEqual(TabDrop.target(source: "a", finger: 160, slots: frames), TabDrop.Drop(reference: "b", after: true))
-        XCTAssertEqual(TabDrop.target(source: "a", finger: 120, slots: frames), TabDrop.Drop(reference: "b", after: false))
-        XCTAssertEqual(TabDrop.target(source: "b", finger: 20, slots: frames), TabDrop.Drop(reference: "a", after: false))
-    }
-
-    func testOnlyTabsInTheSamePaneAreTargetsAndTheSourceItselfIsNone() {
-        XCTAssertNil(TabDrop.target(source: "a", finger: 250, slots: frames), "c is in another pane")
-        XCTAssertNil(TabDrop.target(source: "a", finger: 50, slots: frames), "over itself")
-        XCTAssertNil(TabDrop.target(source: "a", finger: 900, slots: frames), "past every tab")
-    }
-}
-
 /// navigation.md NAV-50 to NAV-55: what a dropped workspace or group asks cmux to do.
 final class WorkspaceDropTests: XCTestCase {
     /// a, then group G (anchor g, members m1 m2), then b.
@@ -106,17 +86,6 @@ final class WorkspaceDropTests: XCTestCase {
         return try decoder.decode(TreeWindow.self, from: Data(json.utf8))
     }
 
-    private let layout = WorkspaceDrop.Layout(
-        rows: ["a": CGRect(x: 0, y: 0, width: 300, height: 50), "m1": CGRect(x: 0, y: 100, width: 300, height: 50), "m2": CGRect(x: 0, y: 150, width: 300, height: 50), "b": CGRect(x: 0, y: 300, width: 300, height: 50)],
-        groups: ["G": CGRect(x: 0, y: 50, width: 300, height: 200)])
-
-    func testTheFingerFindsARowAndWhichHalfItIsInAGroupOrBlankSpace() {
-        XCTAssertEqual(WorkspaceDrop.target(finger: CGPoint(x: 10, y: 10), layout: layout), .row("a", after: false))
-        XCTAssertEqual(WorkspaceDrop.target(finger: CGPoint(x: 10, y: 40), layout: layout), .row("a", after: true))
-        XCTAssertEqual(WorkspaceDrop.target(finger: CGPoint(x: 10, y: 60), layout: layout), .group("G"), "the header")
-        XCTAssertEqual(WorkspaceDrop.target(finger: CGPoint(x: 10, y: 225), layout: layout), .group("G"), "blank space inside the block")
-        XCTAssertEqual(WorkspaceDrop.target(finger: CGPoint(x: 10, y: 280), layout: layout), .blank)
-    }
 
     func testAWorkspaceDroppedBeforeARowGoesBeforeItAndJoinsItsGroup() throws {
         let plan = try WorkspaceDrop.plan(source: "b", moveGroup: false, target: .row("m1", after: false), window: window())

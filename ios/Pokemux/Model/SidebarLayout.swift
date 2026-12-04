@@ -81,33 +81,16 @@ enum SidebarLayout {
     }
 }
 
-/// Where a dragged tab lands: on a tab of its own pane, after it past its midpoint and before it otherwise (navigation.md NAV-73).
+/// The `reorder` a dragged tab asks for: beside a tab of its own pane, after it past its midpoint (navigation.md NAV-73).
 enum TabDrop {
-    struct Slot: Equatable { var id: String, pane: String, minX: CGFloat, maxX: CGFloat }
     struct Drop: Equatable { var reference: String, after: Bool }
-
-    static func target(source: String, finger: CGFloat, slots: [Slot]) -> Drop? {
-        guard let from = slots.first(where: { $0.id == source }),
-              let over = slots.first(where: { $0.id != source && $0.pane == from.pane && finger >= $0.minX && finger <= $0.maxX }) else { return nil }
-        return Drop(reference: over.id, after: finger > (over.minX + over.maxX) / 2)
-    }
 }
 
 /// Dropping a dragged workspace or group in the sidebar (navigation.md NAV-50 to NAV-53, NAV-146).
 enum WorkspaceDrop {
-    /// Where the rows, and the blocks of the groups, are in the list.
-    struct Layout { var rows: [String: CGRect]; var groups: [String: CGRect] }
-
     enum Target: Equatable { case row(String, after: Bool), group(String), blank }
 
     struct Move: Equatable { var workspace: String; var group: String?; var before: String?; var moveGroup: Bool }
-
-    /// A row is hit first (the upper half is before it, the lower after), then a group's block (header or blank space inside it), else blank space.
-    static func target(finger: CGPoint, layout: Layout) -> Target? {
-        if let (id, frame) = layout.rows.first(where: { $0.value.contains(finger) }) { return .row(id, after: finger.y > frame.midY) }
-        if let (id, _) = layout.groups.first(where: { $0.value.contains(finger) }) { return .group(id) }
-        return .blank
-    }
 
     /// The `move-workspace` a drop asks for, or nil when it does nothing: over the source itself, or a group onto a group.
     static func plan(source: String, moveGroup: Bool, target: Target, window: TreeWindow) -> Move? {

@@ -94,7 +94,7 @@ final class NavigationTests: XCTestCase {
         let lastFrame = initial[2].frame
         // Past the last tab's midpoint: its right half.
         let target = first.withOffset(CGVector(dx: lastFrame.minX + lastFrame.width * 0.8 - initial[0].frame.midX, dy: 0))
-        first.press(forDuration: 0.6, thenDragTo: target)
+        first.press(forDuration: 1.0, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.6)
         Thread.sleep(forTimeInterval: 1.5)
         try shot("tabdrag-1-after")
         let after = tabs()
@@ -158,6 +158,71 @@ final class NavigationTests: XCTestCase {
         _ = app.buttons["Actions for \(name)"].waitForNonExistence(timeout: 15)
     }
 
+    /// The sidebar list scrolls when it holds more rows than fit, also after a row was held and let go without dragging.
+    func testASidebarListLongerThanTheScreenScrollsAndStillScrollsAfterAHold() throws {
+        let app = try Fixture.launch()
+        addTeardownBlock { /* the caller removes every PmxTest workspace through cmux */ }
+        openSidebar(app)
+        for n in 1...10 {
+            app.buttons["Create workspace or group"].tap()
+            app.buttons["New workspace"].tap()
+            let field = app.textFields["name-field"]
+            XCTAssertTrue(field.waitForExistence(timeout: 3))
+            field.typeText("PmxTestScroll\(n)")
+            app.buttons["Create"].tap()
+            XCTAssertTrue(app.buttons["Create workspace or group"].waitForNonExistence(timeout: 10))
+            openSidebar(app)
+        }
+        let last = app.buttons["Actions for PmxTestScroll1"]
+        XCTAssertTrue(last.waitForExistence(timeout: 5))
+        let before = last.frame.minY
+        try shot("sbscroll-0-top")
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.8)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)))
+        Thread.sleep(forTimeInterval: 1)
+        try shot("sbscroll-1-scrolled")
+        XCTAssertLessThan(last.frame.minY, before - 40, "dragging up scrolls the list")
+        // Hold a row without moving, release, then scroll again.
+        let row = app.buttons["Actions for PmxTestScroll10"]
+        row.coordinate(withNormalizedOffset: CGVector(dx: -4, dy: 0.5)).press(forDuration: 0.8)
+        Thread.sleep(forTimeInterval: 0.5)
+        let mid = last.frame.minY
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.8)))
+        Thread.sleep(forTimeInterval: 1)
+        try shot("sbscroll-2-after-hold")
+        XCTAssertGreaterThan(last.frame.minY, mid + 40, "the list still scrolls after a hold")
+    }
+
+    /// navigation.md NAV-65: a strip with more tabs than fit scrolls sideways under the finger.
+    func testATabStripWiderThanTheScreenScrollsSideways() throws {
+        let app = try Fixture.launch()
+        let window = app.windows.firstMatch
+        for n in 1...5 {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
+            app.buttons["New terminal tab"].tap()
+            let field = app.textFields["name-field"]
+            XCTAssertTrue(field.waitForExistence(timeout: 3))
+            field.typeText("Wide\(n)")
+            app.buttons["Create"].tap()
+            XCTAssertTrue(field.waitForNonExistence(timeout: 10))
+        }
+        func tabs() -> [XCUIElement] {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Wide' OR label == 'Terminal'")).allElementsBoundByIndex
+                .filter { $0.frame.minY < 140 && $0.frame.height > 30 }.sorted { $0.frame.minX < $1.frame.minX }
+        }
+        let first = tabs()[0]
+        let before = first.frame.minX
+        try shot("tabscroll-0")
+        // The strip is already at its right end (the new tab is selected); drag along it to the right to reveal the first tabs.
+        let row = first.frame.midY
+        let height = window.frame.height
+        let strip = window.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: row / height))
+        strip.press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: row / height)))
+        Thread.sleep(forTimeInterval: 1)
+        try shot("tabscroll-1")
+        XCTAssertGreaterThan(tabs()[0].frame.minX, before + 20, "the strip scrolled under the finger (it stops at its first tab)")
+    }
+
     func testHoldingATabOpensItsActionsOnReleaseAndDoubleTapRenames() throws {
         let app = try Fixture.launch()
         let tabs = app.otherElements.matching(NSPredicate(format: "label == 'Terminal'"))
@@ -165,10 +230,11 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(tab.waitForExistence(timeout: 5), "tabs are in the strip")
         try shot("nav-6-tabs")
         tab.press(forDuration: 0.8)
-        XCTAssertTrue(app.buttons["Close tab"].waitForExistence(timeout: 3), "a hold opens the tab's actions")
+        XCTAssertTrue(app.buttons["Close tab"].waitForExistence(timeout: 3), "a hold shows the tab's actions")
         XCTAssertTrue(app.buttons["Rename"].exists && app.buttons["Move left"].exists && app.buttons["Move right"].exists)
         try shot("nav-7-tab-actions")
-        app.buttons["Close"].tap()
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).tap()
+        XCTAssertTrue(app.buttons["Close tab"].waitForNonExistence(timeout: 3))
         tab.doubleTap()
         let field = app.textFields["name-field"]
         XCTAssertTrue(field.waitForExistence(timeout: 3), "a double tap opens Rename tab")
