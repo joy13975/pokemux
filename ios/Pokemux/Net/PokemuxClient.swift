@@ -67,6 +67,15 @@ final class PokemuxClient: @unchecked Sendable {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// A file on the Mac, by full path or `~/` path, through `/api/file`.
+    func file(workspace: String, surface: String, path: String) async throws -> Data {
+        var components = URLComponents(url: origin.appendingPathComponent("api/file"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "workspace", value: workspace), URLQueryItem(name: "surface", value: surface), URLQueryItem(name: "path", value: path)]
+        let (data, response) = try await session.data(from: components.url!)
+        try check(data, response)
+        return data
+    }
+
     @discardableResult
     func post<T: Decodable>(_ path: String, _ json: [String: Any] = [:], as type: T.Type = T.self) async throws -> T {
         let (data, response) = try await session.data(for: request(path, method: "POST", json: json))

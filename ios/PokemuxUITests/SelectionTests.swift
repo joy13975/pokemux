@@ -74,6 +74,73 @@ final class SelectionTests: XCTestCase {
         try shot("nat-2-pasted")
     }
 
+    /// Selection mode is saved on the device, so a test that switched to native selection puts box selection back for the next one.
+    private func restoreBoxSelection(_ app: XCUIApplication) {
+        // The floating controls are hidden while a selection is open; a press outside closes it.
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+        let handle = app.otherElements["Floating functions"].exists ? app.otherElements["Floating functions"] : app.buttons["Floating functions"]
+        handle.tap()
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Switch to box selection'")).firstMatch.tap()
+    }
+
+    /// Selects the whole path on the first text row: the hold selects its last word, "txt" at x 86, and that word's start handle, above its
+    /// left edge, is dragged back to the slash. Returns where to press inside the selected text.
+    private func selectPath(_ app: XCUIApplication) -> XCUICoordinate {
+        let origin = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+        let inside = origin.withOffset(CGVector(dx: 97, dy: 125))
+        inside.press(forDuration: 0.9)
+        Thread.sleep(forTimeInterval: 1)
+        origin.withOffset(CGVector(dx: 86, dy: 113.5)).press(forDuration: 0.3, thenDragTo: origin.withOffset(CGVector(dx: 0, dy: 125)))
+        Thread.sleep(forTimeInterval: 0.5)
+        return inside
+    }
+
+    /// TERM-94, TERM-95, TERM-97: holding selected text that is a Mac file path fetches the file and shows it in Quick Look, and the
+    /// selection stays; a path the Mac does not have shows the server's answer as a toast. The screen is an alternate screen holding
+    /// one path at a time, so each selection is exactly one path.
+    func testHoldingASelectedPathOpensTheMacFileOrShowsTheServersAnswer() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        addTeardownBlock { self.restoreBoxSelection(app) }
+        // The shell tab is shared: interrupt a `cat` an earlier test left running and reset the mouse reporting it enabled.
+        Fixture.showShortcuts(app)
+        app.buttons["key-Ctrl-C"].tap()
+        Fixture.showKeyboard(app)
+        app.typeText("printf '\\033[?1000l\\033[?1006l\\033[?1049l'; printf 'POKEMUX_REFERENCE_FILE_BODY\\n' > /tmp/pmxref.txt; printf '\\033[?1049h\\033[H/tmp/pmxref.txt'; read x; printf '\\033[2J\\033[H/tmp/pmx-no.txt'; cat\n")
+        Thread.sleep(forTimeInterval: 2)
+        Fixture.hideKeyboard(app)
+        let handle = app.otherElements["Floating functions"].exists ? app.otherElements["Floating functions"] : app.buttons["Floating functions"]
+        handle.tap()
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Switch to native selection'")).firstMatch.tap()
+        try shot("ref-0-paths")
+
+        let inside = selectPath(app)
+        try shot("ref-1-selected")
+        // Quick Look titles the preview with the file's name, and shows its text in a text view.
+        let preview = app.navigationBars["pmxref"], body = app.textViews.matching(NSPredicate(format: "label == 'POKEMUX_REFERENCE_FILE_BODY'")).firstMatch
+        // A short touch inside the selection opens nothing; the hold does.
+        inside.tap()
+        XCTAssertFalse(preview.waitForExistence(timeout: 1.5), "a tap on the selection opens nothing")
+        inside.press(forDuration: 0.9)
+        XCTAssertTrue(preview.waitForExistence(timeout: 5), "holding the selected path opens the Mac file in Quick Look")
+        XCTAssertTrue(body.waitForExistence(timeout: 3), "the file's own text is shown")
+        try shot("ref-2-quicklook")
+        app.buttons["close"].tap()
+        XCTAssertTrue(preview.waitForNonExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 1.5)
+        try shot("ref-3-back")
+
+        // The selection survived the viewer; a press outside closes it. Enter makes the program repaint the screen with the missing path.
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+        Fixture.showKeyboard(app)
+        app.typeText("\n")
+        Thread.sleep(forTimeInterval: 1)
+        Fixture.hideKeyboard(app)
+        let missing = selectPath(app)
+        missing.press(forDuration: 0.9)
+        XCTAssertTrue(app.staticTexts["Selected file is unavailable on the Mac"].waitForExistence(timeout: 5), "the server's 404 message is shown")
+        try shot("ref-4-missing")
+    }
+
     /// input.md INPUT-28, INPUT-25: with a selection open, hardware Ctrl+C copies and does not interrupt; typing then ends the selection.
     func testCtrlCCopiesAnOpenSelectionAndTypingClosesIt() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")

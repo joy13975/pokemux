@@ -57,6 +57,23 @@ final class TerminalSession: ObservableObject {
 
     func toast(_ text: String) { onToast?(text) }
 
+    /// Opens a held selection: a web address in the default browser app, a Mac file in Quick Look. A refusal shows as a toast (TERM-97).
+    func open(_ reference: TerminalReference) {
+        switch reference {
+        case .url(let url):
+            UIApplication.shared.open(url)
+        case .path(let path):
+            Task { @MainActor in
+                do {
+                    let data = try await client.file(workspace: workspace, surface: surface, path: path)
+                    try FilePreview.show(data, named: URL(fileURLWithPath: path).lastPathComponent, onPresent: { [weak self] in self?.view?.suspendSelection() }, onDismiss: { [weak self] in self?.view?.resumeSelection() })
+                } catch {
+                    toast(error.localizedDescription)
+                }
+            }
+        }
+    }
+
     /// The lowercase text of the painted screen rows, scrollback excluded, with gaps as spaces, for sidebar search (TERM-27).
     var screenText: String { grid.plainScreenText }
 

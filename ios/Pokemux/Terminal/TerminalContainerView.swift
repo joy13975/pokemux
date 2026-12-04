@@ -89,6 +89,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         addSubview(scrollView)
         addSubview(nativeSelection)
         nativeSelection.onSelection = { [weak self] present in self?.nativeSelectionChanged(present) }
+        nativeSelection.onReference = { [weak self] text in if let reference = TerminalReference.parse(text) { self?.session?.open(reference) } }
         input.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
         input.onMarkedTextChange = { [weak self] in self?.canvas.markedText = $0 }
         input.copySelection = { [weak self] in self?.copySelectionIfAny() ?? false }
@@ -353,6 +354,10 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     }
 
     /// Closes the selection and paints the latest frame (TERM-118, TERM-120).
+    /// Another screen takes the keyboard focus the native selection's handles need; the selection is kept across it (TERM-97).
+    func suspendSelection() { nativeSelection.suspend() }
+    func resumeSelection() { nativeSelection.resume() }
+
     func closeSelection() {
         if nativeSelection.isActive { nativeSelection.end(); return }
         guard let selection = overlay else { return }

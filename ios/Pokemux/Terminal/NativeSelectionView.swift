@@ -3,11 +3,17 @@ import UIKit
 /// The system's own text selection over the terminal: a transparent, read-only text view that holds the painted rows in the same font and line
 /// height, so the system handles, magnifier and Copy callout act on the text the canvas draws (terminal.md TERM-99 to TERM-104). It only
 /// takes touches while a selection exists.
-final class NativeSelectionView: UITextView, UITextViewDelegate {
+final class NativeSelectionView: UITextView, UITextViewDelegate, UIGestureRecognizerDelegate {
     /// Told when a selection appears or goes away; painting stops while it exists (TERM-101).
     var onSelection: (Bool) -> Void = { _ in }
     private var hasSelection = false
+    /// Told when the selected text has been held for 500 ms and released where it stood, with that text (TERM-94).
+    var onReference: (String) -> Void = { _ in }
     private lazy var menu = UIEditMenuInteraction(delegate: nil)
+    private let hold = UILongPressGestureRecognizer()
+    private var heldText: String?
+    /// The selection to bring back once another screen has given the keyboard focus back; until then focus loss does not end it.
+    private var suspended: UITextRange?
 
     init() {
         // TextKit 1: it honors the fixed line height that keeps these lines on the canvas's rows.
@@ -32,7 +38,33 @@ final class NativeSelectionView: UITextView, UITextViewDelegate {
         isHidden = true
         accessibilityElementsHidden = true
         addInteraction(menu)
+        // Holding selected text opens it, so it must not also start the system's drag of the selection.
+        textDragInteraction?.isEnabled = false
+        hold.minimumPressDuration = 0.5
+        hold.allowableMovement = 8
+        hold.delegate = self
+        hold.addTarget(self, action: #selector(held))
+        addGestureRecognizer(hold)
     }
+
+    private var selectedText: String? { selectedTextRange.flatMap { text(in: $0) } }
+
+    @objc private func held(_ press: UILongPressGestureRecognizer) {
+        switch press.state {
+        case .began:
+            let point = press.location(in: self)
+            let inside = selectedTextRange.map { selectionRects(for: $0).contains { $0.rect.contains(point) } } ?? false
+            heldText = inside ? selectedText : nil
+        case .ended:
+            // The selection must be what it was when the hold began.
+            if let heldText, selectedText == heldText { onReference(heldText) }
+            heldText = nil
+        default:
+            heldText = nil
+        }
+    }
+
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
@@ -84,11 +116,22 @@ final class NativeSelectionView: UITextView, UITextViewDelegate {
 
     var isActive: Bool { !isHidden }
 
+    /// Another screen is about to take the keyboard focus, which would clear the selection (terminal.md TERM-97 keeps it).
+    func suspend() { suspended = selectedTextRange }
+
+    func resume() {
+        guard let range = suspended else { return }
+        suspended = nil
+        _ = becomeFirstResponder()
+        selectedTextRange = range
+        textViewDidChangeSelection(self)
+    }
+
     private func report(_ present: Bool) {
         guard present != hasSelection else { return }
         hasSelection = present
         onSelection(present)
     }
 
-    func textViewDidChangeSelection(_ textView: UITextView) { report(selectedRange.length > 0) }
+    func textViewDidChangeSelection(_ textView: UITextView) { if suspended == nil { report(selectedRange.length > 0) } }
 }
