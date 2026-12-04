@@ -14,12 +14,11 @@ final class GestureTests: XCTestCase {
 
     func testScrollbackScrollsOnThePrimaryScreen() throws {
         let app = try Fixture.launch()
-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        Fixture.showKeyboard(app)
         for line in 0..<60 { app.typeText("line\(line)\n") }
         Thread.sleep(forTimeInterval: 1.5)
         try shot("scroll-0-bottom")
-        app.buttons["hide-keyboard"].tap()
+        Fixture.hideKeyboard(app)
         drag(app, from: CGVector(dx: 0.5, dy: 0.3), to: CGVector(dx: 0.5, dy: 0.7))
         try shot("scroll-1-after-swipe-down")
     }
@@ -45,11 +44,10 @@ final class GestureTests: XCTestCase {
 
     func testWheelGoesToAFullScreenApplicationThatTakesTheMouse() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        Fixture.showKeyboard(app)
         app.typeText("printf '\\033[?1049h\\033[?1000h\\033[?1006h'; cat -v\n")
         Thread.sleep(forTimeInterval: 2)
-        app.buttons["hide-keyboard"].tap()
+        Fixture.hideKeyboard(app)
         try shot("wheel-0-before")
         drag(app, from: CGVector(dx: 0.5, dy: 0.3), to: CGVector(dx: 0.5, dy: 0.7))
         Thread.sleep(forTimeInterval: 1)
@@ -58,14 +56,13 @@ final class GestureTests: XCTestCase {
         try shot("wheel-2-after-swipe-up")
     }
 
-    func testPinchChangesTheTextSizeAndPasteSendsTheClipboard() throws {
+    func testPinchChangesTheTextSize() throws {
         let app = try Fixture.launch()
         let terminal = app.windows.firstMatch
-        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        Fixture.showKeyboard(app)
         app.typeText("size\n")
         Thread.sleep(forTimeInterval: 1)
-        app.buttons["hide-keyboard"].tap()
+        Fixture.hideKeyboard(app)
         try shot("pinch-0-before")
         terminal.pinch(withScale: 1.6, velocity: 1)
         Thread.sleep(forTimeInterval: 1.5)
@@ -73,39 +70,33 @@ final class GestureTests: XCTestCase {
         terminal.pinch(withScale: 0.4, velocity: -1)
         Thread.sleep(forTimeInterval: 1.5)
         try shot("pinch-2-zoomed-out")
-
-        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        app.buttons["Paste"].tap()
-        Thread.sleep(forTimeInterval: 1.5)
-        try shot("paste-0-after")
     }
 
     func testATapClicksAFullScreenApplicationThatTakesTheMouse() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         let terminal = app.windows.firstMatch
-        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        Fixture.showKeyboard(app)
         app.typeText("clear; printf '\\033[?1049h\\033[?1000h\\033[?1006h'; cat -v\n")
         Thread.sleep(forTimeInterval: 2)
-        app.buttons["hide-keyboard"].tap()
+        Fixture.hideKeyboard(app)
         Thread.sleep(forTimeInterval: 1)
         terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.4)).tap()
         Thread.sleep(forTimeInterval: 1.5)
         try shot("click-0-after-tap")
-        app.buttons["Ctrl-C"].tap()
+        Fixture.showShortcuts(app)
+        app.buttons["key-Ctrl-C"].tap()
+        Fixture.showKeyboard(app)
         app.typeText("printf '\\033[?1000l\\033[?1006l\\033[?1049l'\n")
     }
 
     func testTappingALinkOpensItOnThePhone() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         let terminal = app.windows.firstMatch
-        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        Fixture.showKeyboard(app)
         // Every line is the link, so the tap lands on one wherever the scroll position leaves the lines.
         app.typeText("clear; for i in $(seq 60); do echo https://example.com/pokemux-link; done\n")
         Thread.sleep(forTimeInterval: 2)
-        app.buttons["hide-keyboard"].tap()
+        Fixture.hideKeyboard(app)
         Thread.sleep(forTimeInterval: 1)
         try shot("link-0-before")
         terminal.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.4)).withOffset(CGVector(dx: 80, dy: 0)).tap()
@@ -117,11 +108,10 @@ final class GestureTests: XCTestCase {
 
     func testSymbolGlyphsDrawAsTextAndOnlyEmojiPresentationAsEmoji() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        Fixture.showKeyboard(app)
         app.typeText("clear; printf '\\ue0a0 \\ue0b0 \\ue0b1 \\ue0b2 \\ue0b3\\n\\u23fa Writing \\u23fa\\ufe0e Text \\u23fa\\ufe0f Emoji\\n\\u273b \\u273d \\u2736 \\u2733 \\u2217 \\u00b7 \\u25cf \\u25d0 \\U0001F600\\n'\n")
         Thread.sleep(forTimeInterval: 2)
-        app.buttons["hide-keyboard"].tap()
+        Fixture.hideKeyboard(app)
         Thread.sleep(forTimeInterval: 1)
         try shot("glyphs")
     }

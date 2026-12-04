@@ -78,7 +78,7 @@ final class TerminalInputView: UIView, UITextInput {
     }
 
     func deleteBackward() {
-        if markedString.isEmpty { session?.send(.key("Backspace")) } else { markedString.removeLast() }
+        if markedString.isEmpty { session?.send(.key(InputRouting.key("Backspace", modifiers: keyboard?.modifiers.consume() ?? []))) } else { markedString.removeLast() }
     }
 
     private func send(_ text: String) {
@@ -86,15 +86,26 @@ final class TerminalInputView: UIView, UITextInput {
         for input in InputRouting.route(text, modifiers: modifiers) { session?.send(input) }
     }
 
+    // MARK: Paste (edit menu and Cmd+V); it never opens the keyboard and clears one-shot modifiers (INPUT-32, INPUT-90)
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        action == #selector(paste(_:)) ? UIPasteboard.general.hasStrings || UIPasteboard.general.hasImages : super.canPerformAction(action, withSender: sender)
+    }
+
+    override func paste(_ sender: Any?) {
+        _ = keyboard?.modifiers.consume()
+        Clipboard.inputs(from: .general).forEach { session?.send($0) }
+    }
+
     // MARK: Hardware keys the text system does not deliver as text
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         var unhandled = Set<UIPress>()
         for press in presses {
-            guard let key = press.key,
+            guard markedString.isEmpty, let key = press.key,
                   let name = InputRouting.hardwareKey(code: key.keyCode, characters: key.charactersIgnoringModifiers, modifiers: key.modifierFlags)
             else { unhandled.insert(press); continue }
-            session?.send(.key(name))
+            session?.send(.key(InputRouting.key(name, modifiers: keyboard?.modifiers.consume() ?? [])))
         }
         if !unhandled.isEmpty { super.pressesBegan(unhandled, with: event) }
     }

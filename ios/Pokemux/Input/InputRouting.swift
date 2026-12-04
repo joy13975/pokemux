@@ -7,23 +7,26 @@ enum Modifier: String, CaseIterable {
 /// Modifiers armed from the shortcut dock: one tap arms the next key, a second tap locks it, a third releases it.
 struct ModifierState: Equatable {
     enum Mode { case once, locked }
-    private var modes = [Modifier: Mode]()
+    /// In the order they were turned on, which is the order a chord names them in.
+    private var armed = [(modifier: Modifier, mode: Mode)]()
 
-    func mode(_ modifier: Modifier) -> Mode? { modes[modifier] }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.armed.elementsEqual(rhs.armed) { $0 == $1 } }
+
+    var isEmpty: Bool { armed.isEmpty }
+    func mode(_ modifier: Modifier) -> Mode? { armed.first { $0.modifier == modifier }?.mode }
 
     mutating func tap(_ modifier: Modifier) {
-        switch modes[modifier] {
-        case nil: modes[modifier] = .once
-        case .once?: modes[modifier] = .locked
-        case .locked?: modes[modifier] = nil
+        switch mode(modifier) {
+        case nil: armed.append((modifier, .once))
+        case .once?: armed[armed.firstIndex { $0.modifier == modifier }!].mode = .locked
+        case .locked?: armed.removeAll { $0.modifier == modifier }
         }
     }
 
-    /// The armed modifiers for the next key, in Ctrl, Alt, Shift, Cmd order; one-shot arms are spent.
+    /// The armed modifiers for the next key; one-shot arms are spent.
     mutating func consume() -> [Modifier] {
-        let active = Modifier.allCases.filter { modes[$0] != nil }
-        for modifier in active where modes[modifier] == .once { modes[modifier] = nil }
-        return active
+        defer { armed.removeAll { $0.mode == .once } }
+        return armed.map(\.modifier)
     }
 }
 
@@ -49,25 +52,35 @@ enum InputRouting {
         return inputs
     }
 
-    /// A named key with the armed modifiers in front, as the server spells it.
-    static func key(_ name: String, modifiers: [Modifier]) -> String { (modifiers.map(\.rawValue) + [name]).joined(separator: "-") }
+    /// Short labels the strip uses for keys the server spells out (`normalizedKey` in index.html).
+    private static let serverNames = ["Esc": "Escape", "Del": "Delete", "PgUp": "PageUp", "PgDn": "PageDown", "Ins": "Insert"]
+
+    /// A key with the armed modifiers in front of its own, each named once, as the server spells it (`Shift-Ctrl-C`).
+    static func key(_ name: String, modifiers: [Modifier]) -> String {
+        var own = name.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+        var chord = modifiers.map(\.rawValue)
+        while own.count > 1, Modifier(rawValue: own[0]) != nil {
+            let modifier = own.removeFirst()
+            if !chord.contains(modifier) { chord.append(modifier) }
+        }
+        let base = own.joined(separator: "-")
+        return (chord + [serverNames[base] ?? base]).joined(separator: "-")
+    }
 
     private static let namedKeys: [UIKeyboardHIDUsage: String] = [
-        .keyboardUpArrow: "Up", .keyboardDownArrow: "Down", .keyboardLeftArrow: "Left", .keyboardRightArrow: "Right",
-        .keyboardEscape: "Escape", .keyboardTab: "Tab", .keyboardHome: "Home", .keyboardEnd: "End",
-        .keyboardPageUp: "PageUp", .keyboardPageDown: "PageDown", .keyboardDeleteForward: "Delete",
+        .keyboardReturnOrEnter: "Enter", .keypadEnter: "Enter", .keyboardUpArrow: "Up", .keyboardDownArrow: "Down",
+        .keyboardLeftArrow: "Left", .keyboardRightArrow: "Right", .keyboardEscape: "Escape", .keyboardTab: "Tab",
+        .keyboardDeleteOrBackspace: "Backspace",
     ]
 
-    /// The server key name for a hardware key press that the text system does not deliver as text, or nil to leave it to the text system.
+    /// The server key name for a hardware key the web client sends as a key, with the hardware Ctrl, Alt and Shift held, or nil to
+    /// leave it to the text system (printable keys, Option characters, forward Delete, Cmd shortcuts, and the keys it ignores).
     static func hardwareKey(code: UIKeyboardHIDUsage, characters: String, modifiers: UIKeyModifierFlags) -> String? {
         guard !modifiers.contains(.command) else { return nil }
-        var prefix = ""
-        if modifiers.contains(.control) { prefix += "Ctrl-" }
-        if modifiers.contains(.alternate) { prefix += "Alt-" }
-        if modifiers.contains(.shift), code == .keyboardTab || namedKeys[code] != nil { prefix += "Shift-" }
-        if let name = namedKeys[code] { return prefix + name }
-        guard !prefix.isEmpty, characters.count == 1, let character = characters.first, character.isLetter || character.isNumber || character.isPunctuation || character.isSymbol else { return nil }
-        return prefix + (modifiers.contains(.shift) && !modifiers.contains(.control) ? character.uppercased() : character.lowercased())
+        let held = [(UIKeyModifierFlags.control, "Ctrl-"), (.alternate, "Alt-"), (.shift, "Shift-")].filter { modifiers.contains($0.0) }.map(\.1).joined()
+        if let name = namedKeys[code] { return held + name }
+        guard modifiers.contains(.control), characters.count == 1 else { return nil }
+        return held + characters.uppercased()
     }
 }
 
@@ -87,7 +100,7 @@ enum InputQueue {
             while case .scroll(let more, let nextCol, let nextRow)? = queue.first, nextCol == col, nextRow == row,
                   more.signum() == lines.signum(), abs(lines + more) <= maxWheelLines { lines += more; queue.removeFirst() }
             return .scroll(lines: lines, col: col, row: row)
-        case .key, .paste, .mouse:
+        case .key, .paste, .image, .mouse:
             return first
         }
     }

@@ -3,21 +3,27 @@ import XCTest
 /// Types into the fixture terminal through the real iOS keyboard. The fixture surface echoes what it receives,
 /// so scripts/sim-keyboard.sh checks delivery by reading that surface afterwards.
 final class KeyboardTests: XCTestCase {
-    func testTapOpensKeyboardTypingIsDeliveredAndHideStaysHidden() throws {
+    func testTheToggleOpensTheKeyboardTypingIsDeliveredAndHideStaysHidden() throws {
         let shotDir = try Fixture.env("PMX_SHOT_DIR")
         let app = try Fixture.launch()
         XCTAssertFalse(app.keyboards.firstMatch.exists, "keyboard must not open by itself")
 
-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "a tap on the terminal must open the keyboard")
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "a tap on the terminal must not open the keyboard")
+        Fixture.showKeyboard(app)
+        Fixture.showShortcuts(app)
 
         app.typeText("fast_0123456789_abcdefghijklmnopqrstuvwxyz_ABCDEFGHIJKLMNOPQRSTUVWXYZ")
         app.typeText("\n")
         app.typeText("tail")
         app.keys["delete"].tap()
         app.typeText("L\n")
-        app.buttons["ctrl"].tap()
+        app.buttons["key-Ctrl"].tap()
         app.typeText("c")
+        app.buttons["key-Del"].tap()
+        app.buttons["key-Shift"].tap()
+        app.buttons["key-Tab"].tap()
         Thread.sleep(forTimeInterval: 1.5)
         try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(shotDir)/keyboard-up.png"))
 
@@ -32,7 +38,7 @@ final class KeyboardTests: XCTestCase {
         app.keyboards.firstMatch.buttons["Return"].tap()
         Thread.sleep(forTimeInterval: 1.5)
 
-        app.buttons["hide-keyboard"].tap()
+        Fixture.hideKeyboard(app)
         Thread.sleep(forTimeInterval: 2)
         XCTAssertFalse(app.keyboards.firstMatch.exists, "Hide must dismiss the keyboard and leave it hidden")
         try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(shotDir)/keyboard-hidden.png"))

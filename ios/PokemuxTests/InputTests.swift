@@ -18,10 +18,18 @@ final class ModifierStateTests: XCTestCase {
         XCTAssertEqual(state.consume(), [])
     }
 
-    func testSeveralModifiersComeOutInCanonicalOrder() {
+    func testSeveralModifiersComeOutInTheOrderTheyWereTurnedOn() {
         var state = ModifierState()
         state.tap(.shift); state.tap(.ctrl); state.tap(.alt)
-        XCTAssertEqual(state.consume(), [.ctrl, .alt, .shift])
+        XCTAssertEqual(state.consume(), [.shift, .ctrl, .alt])
+    }
+
+    func testConsumingKeepsLocksAndReleasingALockForgetsItsPlace() {
+        var state = ModifierState()
+        state.tap(.shift); state.tap(.shift); state.tap(.ctrl)
+        XCTAssertEqual(state.consume(), [.shift, .ctrl])
+        state.tap(.shift); state.tap(.alt); state.tap(.shift)
+        XCTAssertEqual(state.consume(), [.alt, .shift])
     }
 }
 
@@ -47,14 +55,35 @@ final class InputRoutingTests: XCTestCase {
         XCTAssertEqual(InputRouting.key("Escape", modifiers: []), "Escape")
     }
 
+    func testAShortcutKeyPutsTheArmedModifiersBeforeItsOwnAndNamesEachOnce() {
+        XCTAssertEqual(InputRouting.key("Ctrl-C", modifiers: [.shift]), "Shift-Ctrl-C")
+        XCTAssertEqual(InputRouting.key("Ctrl-A", modifiers: [.ctrl]), "Ctrl-A")
+        XCTAssertEqual(InputRouting.key("Ctrl-Shift-Right", modifiers: [.ctrl]), "Ctrl-Shift-Right")
+    }
+
+    func testStripKeyNamesBecomeTheNamesTheServerTakes() {
+        XCTAssertEqual(InputRouting.key("Del", modifiers: []), "Delete")
+        XCTAssertEqual(InputRouting.key("Esc", modifiers: [.alt]), "Alt-Escape")
+        XCTAssertEqual(InputRouting.key("`", modifiers: []), "`")
+    }
+
     func testArrowsAndEscapeAreNamedKeys() {
         XCTAssertEqual(InputRouting.hardwareKey(code: .keyboardUpArrow, characters: "", modifiers: []), "Up")
         XCTAssertEqual(InputRouting.hardwareKey(code: .keyboardEscape, characters: "", modifiers: []), "Escape")
         XCTAssertEqual(InputRouting.hardwareKey(code: .keyboardTab, characters: "\t", modifiers: .shift), "Shift-Tab")
     }
 
-    func testControlLetterIsACtrlKey() {
-        XCTAssertEqual(InputRouting.hardwareKey(code: .keyboardC, characters: "c", modifiers: .control), "Ctrl-c")
+    func testHardwareControlSendsTheCharacterUppercasedWithAltAndShift() {
+        XCTAssertEqual(InputRouting.hardwareKey(code: .keyboardC, characters: "c", modifiers: .control), "Ctrl-C")
+        XCTAssertEqual(InputRouting.hardwareKey(code: .keyboardA, characters: "a", modifiers: [.control, .shift, .alternate]), "Ctrl-Alt-Shift-A")
+    }
+
+    func testHardwareNavigationKeysAndOptionCharactersAreNotNamedKeys() {
+        XCTAssertNil(InputRouting.hardwareKey(code: .keyboardHome, characters: "", modifiers: []))
+        XCTAssertNil(InputRouting.hardwareKey(code: .keyboardPageDown, characters: "", modifiers: []))
+        XCTAssertNil(InputRouting.hardwareKey(code: .keyboardE, characters: "´", modifiers: .alternate), "Option characters arrive as text")
+        XCTAssertEqual(InputRouting.hardwareKey(code: .keyboardDeleteOrBackspace, characters: "", modifiers: .alternate), "Alt-Backspace")
+        XCTAssertEqual(InputRouting.hardwareKey(code: .keyboardReturnOrEnter, characters: "\r", modifiers: .shift), "Shift-Enter")
     }
 
     func testPlainLettersAndCommandShortcutsAreLeftToTheTextSystem() {

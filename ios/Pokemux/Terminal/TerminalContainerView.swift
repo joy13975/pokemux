@@ -139,8 +139,8 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         return true
     }
 
-    /// A tap opens a link under the finger on the phone. Otherwise it brings the keyboard up, and a full-screen application that
-    /// takes the mouse first gets a click at that cell if the tap lasted at most 300 ms.
+    /// A tap opens a link under the finger on the phone; otherwise a full-screen application that takes the mouse gets a click at that
+    /// cell if the tap lasted at most 300 ms. A tap never opens the keyboard (INPUT-3).
     @objc private func tapped() {
         guard let down = touchDown, let session else { return }
         let grid = session.grid
@@ -154,10 +154,9 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         if grid.mouseReporting, ProcessInfo.processInfo.systemUptime - down.time <= 0.3, let cell, let row = cell.screenRow(hit) {
             session.send(.mouse(col: cell.column, row: row))
         }
-        _ = input.becomeFirstResponder()
     }
 
-    /// Follows the shared keyboard wish: tab switches rebuild this view, and Hide in the strip clears the wish.
+    /// Follows typing mode: tab switches rebuild this view, and the keyboard toggle turns it on and off.
     func syncKeyboard(wanted: Bool) {
         if wanted, !input.isFirstResponder, window != nil { _ = input.becomeFirstResponder() }
         if !wanted, input.isFirstResponder { _ = input.resignFirstResponder() }

@@ -8,8 +8,9 @@ final class AppModel: ObservableObject {
 
     @Published private(set) var phase = Phase.starting
     @Published private(set) var tree: Tree?
-    @Published var workspaceId: String?
-    @Published var surfaceId: String?
+    /// Switching workspace or tab releases every modifier (INPUT-35).
+    @Published var workspaceId: String? { didSet { if workspaceId != oldValue { keyboard.modifiers = ModifierState() } } }
+    @Published var surfaceId: String? { didSet { if surfaceId != oldValue { keyboard.modifiers = ModifierState() } } }
     @Published var sidebarOpen = false
     @Published var menuOpen = false
     /// A failed action, shown as a toast; it clears itself.
@@ -18,6 +19,9 @@ final class AppModel: ObservableObject {
     let client: PokemuxClient
     let login: AppLogin
     let keyboard = KeyboardState()
+    let scratchpad = Scratchpad()
+    /// The tab on screen; the dock and the Scratchpad send to it.
+    weak var activeSession: TerminalSession?
     #if DEBUG
     private var pendingStart = PokemuxConfig.debugStart
     #endif

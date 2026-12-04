@@ -1,8 +1,42 @@
 import SwiftUI
 
-/// Whether the user wants the keyboard up, and the Ctrl state of the shortcut strip. Shared across tabs so switching tabs keeps the keyboard.
+/// The terminal's typing mode, the dock's modifiers and strip, and whether the system keyboard is on screen. Shared across tabs, so
+/// switching tabs keeps typing.
 @MainActor
 final class KeyboardState: ObservableObject {
+    /// Typing mode: the terminal holds the keyboard. Only the keyboard toggle turns it on (input.md INPUT-5).
     @Published var wanted = false
     @Published var modifiers = ModifierState()
+    /// The shortcut strip; phones start with it stowed and the choice is not saved (INPUT-51).
+    @Published var stripShown = false
+    /// The system keyboard is on screen, for the terminal or the Scratchpad.
+    @Published private(set) var visible = false
+    private var observers = [NSObjectProtocol]()
+
+    init() {
+        let center = NotificationCenter.default
+        observers = [(UIResponder.keyboardWillShowNotification, true), (UIResponder.keyboardWillHideNotification, false)].map { name, shown in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.visible = shown } }
+        }
+    }
+
+    /// The keyboard toggle shows as pressed.
+    var active: Bool { wanted || visible }
+
+    /// Hiding from the toggle ends typing and releases every modifier, locks included (INPUT-8).
+    func hide() {
+        wanted = false
+        modifiers = ModifierState()
+    }
+
+    /// The dock keyboard toggle (scratchpad.md SCRATCH-38, SCRATCH-39): with the Scratchpad open it acts on its editor.
+    func toggle(scratchpad: Scratchpad) {
+        if !scratchpad.isOpen {
+            if active { hide() } else { wanted = true }
+        } else if wanted {
+            hide()
+        } else {
+            scratchpad.editing = !visible
+        }
+    }
 }

@@ -3,6 +3,7 @@ import SwiftUI
 struct RootView: View {
     @StateObject private var model = AppModel()
     @State private var width: CGFloat = 390
+    @State private var paneHeight: CGFloat = 0
 
     private var drawerWidth: CGFloat { min(310, width * 0.86) }
 
@@ -66,7 +67,11 @@ struct RootView: View {
             VStack(spacing: 0) {
                 TopBar(model: model) { withAnimation(.easeOut(duration: 0.2)) { model.openDrawer(.left) } }
                 if let workspace = model.workspaceId, let surface = model.surfaceId {
-                    TerminalPane(model: model, workspace: workspace, surface: surface).id(surface)
+                    VStack(spacing: 0) {
+                        TerminalPane(model: model, workspace: workspace, surface: surface).id(surface)
+                        InputDock(model: model, keyboard: model.keyboard, scratchpad: model.scratchpad, space: paneHeight)
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { paneHeight = $0 }
                 } else {
                     Spacer(minLength: 0)
                     Text("No terminal in this workspace").foregroundStyle(Theme.muted)
@@ -89,7 +94,7 @@ struct RootView: View {
 struct TerminalPane: View {
     @StateObject private var session: TerminalSession
     @ObservedObject private var keyboard: KeyboardState
-    private weak var model: AppModel?
+    private let model: AppModel
 
     init(model: AppModel, workspace: String, surface: String) {
         keyboard = model.keyboard
@@ -100,19 +105,19 @@ struct TerminalPane: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ZStack(alignment: .bottom) {
-                TerminalScreen(session: session, keyboard: keyboard) { [weak model] event, shortSide in model?.handleSwipe(event, shortSide: shortSide) }
-                if let status = session.status { Toast(text: status) }
-            }
-            if keyboard.wanted { ShortcutDock(keyboard: keyboard, session: session) }
+        ZStack(alignment: .bottom) {
+            TerminalScreen(session: session, keyboard: keyboard) { [weak model] event, shortSide in model?.handleSwipe(event, shortSide: shortSide) }
+            if let status = session.status { Toast(text: status) }
         }
         .background {
             Color(red: Double(session.grid.background.red) / 255, green: Double(session.grid.background.green) / 255, blue: Double(session.grid.background.blue) / 255)
                 .ignoresSafeArea()
         }
-        .onAppear { session.start() }
-        .onDisappear { session.stop() }
+        .onAppear { session.start(); model.activeSession = session }
+        .onDisappear {
+            session.stop()
+            if model.activeSession === session { model.activeSession = nil }
+        }
     }
 }
 

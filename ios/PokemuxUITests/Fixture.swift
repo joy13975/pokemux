@@ -13,4 +13,21 @@ enum Fixture {
         XCTAssertTrue(app.buttons["Workspaces"].waitForExistence(timeout: 30), "the app did not reach the connected screen")
         return app
     }
+
+    /// Only the dock's keyboard toggle opens the keyboard; a tap on the terminal does not (input.md INPUT-3, INPUT-5).
+    static func showKeyboard(_ app: XCUIApplication) {
+        app.buttons["Keyboard"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the Keyboard toggle must open the keyboard")
+    }
+
+    static func hideKeyboard(_ app: XCUIApplication) {
+        app.buttons["Keyboard"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the Keyboard toggle must hide the keyboard")
+    }
+
+    /// The strip starts stowed on a phone; its grip shows it.
+    static func showShortcuts(_ app: XCUIApplication) {
+        app.buttons["Shortcuts"].tap()
+        XCTAssertTrue(app.buttons["key-Esc"].waitForExistence(timeout: 3), "the Shortcuts grip must show the strip")
+    }
 }

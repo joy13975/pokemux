@@ -3,7 +3,7 @@ import SwiftUI
 /// One open tab: its event stream, the grid it draws, the phone-size lease, and ordered input delivery.
 @MainActor
 final class TerminalSession: ObservableObject {
-    enum Input: Equatable { case text(String), key(String), paste(String), scroll(lines: Int, col: Int, row: Int), mouse(col: Int, row: Int) }
+    enum Input: Equatable { case text(String), key(String), paste(String), image(Data, type: String), scroll(lines: Int, col: Int, row: Int), mouse(col: Int, row: Int) }
 
     let grid = GridModel()
     @Published private(set) var revision = 0
@@ -20,6 +20,9 @@ final class TerminalSession: ObservableObject {
     private var generation = 0
     private var queue = [Input]()
     private var draining = false
+    /// Inputs ever queued and ever finished (delivered or dropped), and the last finished input that failed; `deliver` waits on them.
+    private var queued = 0, finished = 0, lastFailure = 0
+    private var waiters = [(after: Int, through: Int, resume: (Bool) -> Void)]()
 
     init(client: PokemuxClient, workspace: String, surface: String, onTree: @escaping (Tree) -> Void, onSignedOut: @escaping () -> Void) {
         self.client = client; self.workspace = workspace; self.surface = surface
@@ -114,29 +117,33 @@ final class TerminalSession: ObservableObject {
 
     func send(_ input: Input) {
         queue.append(input)
+        queued += 1
         guard !draining else { return }
         draining = true
         Task { await drain() }
     }
 
-    /// Pastes the clipboard: an image is uploaded to the Mac and its path typed in; text goes in as a bracketed paste.
-    func pasteFromClipboard() {
-        let board = UIPasteboard.general
-        if let image = board.image, let png = image.pngData() {
-            Task { [client, workspace, surface] in
-                do { try await client.uploadImage(png, contentType: "image/png", workspace: workspace, surface: surface) }
-                catch { self.status = error.localizedDescription }
-            }
-        } else if let text = board.string, !text.isEmpty {
-            send(.paste(text))
-        } else {
-            status = "Clipboard is empty"
-        }
+    /// Queues inputs behind everything already queued and reports whether all of them were delivered.
+    func deliver(_ inputs: [Input]) async -> Bool {
+        let after = queued
+        inputs.forEach(send)
+        let through = queued
+        return await withCheckedContinuation { continuation in waiters.append((after, through, { continuation.resume(returning: $0) })) }
+    }
+
+    private func finish(_ count: Int, failed: Bool) {
+        finished += count
+        if failed { lastFailure = finished }
+        let done = waiters.filter { $0.through <= finished }
+        waiters.removeAll { $0.through <= finished }
+        for waiter in done { waiter.resume(lastFailure <= waiter.after) }
     }
 
     private func drain() async {
         while !queue.isEmpty {
+            let before = queue.count
             let next = InputQueue.takeNext(from: &queue)
+            let taken = before - queue.count
             do {
                 switch next {
                 case .text(let text): try await client.action("input", workspace: workspace, surface: surface, ["text": text], as: PokemuxClient.Empty.self)
@@ -144,11 +151,21 @@ final class TerminalSession: ObservableObject {
                 case .paste(let text): try await client.action("paste", workspace: workspace, surface: surface, ["text": text], as: PokemuxClient.Empty.self)
                 case .scroll(let lines, let col, let row): try await client.action("scroll", workspace: workspace, surface: surface, ["delta_lines": lines, "col": col, "row": row], as: PokemuxClient.Empty.self)
                 case .mouse(let col, let row): try await client.action("mouse", workspace: workspace, surface: surface, ["col": col, "row": row], as: PokemuxClient.Empty.self)
+                case .image(let data, let type): try await client.uploadImage(data, contentType: type, workspace: workspace, surface: surface)
                 }
-            } catch PokemuxError.unauthorized {
-                onSignedOut(); queue.removeAll()
+                finish(taken, failed: false)
             } catch {
-                status = error.localizedDescription
+                if case .image = next, case PokemuxError.server(let code, let message) = error, (400..<500).contains(code) {
+                    // The server refused this image (type or size); nothing reached the terminal, so the rest still goes.
+                    finish(taken, failed: true)
+                    status = message
+                    continue
+                }
+                // A failed action ends this delivery run: what is still waiting was typed against a state that no longer holds.
+                let dropped = queue.count
+                queue.removeAll()
+                finish(taken + dropped, failed: true)
+                if case PokemuxError.unauthorized = error { onSignedOut() } else { status = error.localizedDescription }
             }
         }
         draining = false
