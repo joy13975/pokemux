@@ -98,7 +98,7 @@ final class CursorRevealTests: XCTestCase {
 @MainActor
 final class ScrollPositionTests: XCTestCase {
     private func container() throws -> (TerminalContainerView, TerminalSession) {
-        let session = TerminalSession(client: PokemuxClient(origin: URL(string: "http://localhost:1")!), workspace: "w", surface: "s", onTree: { _ in }, onSignedOut: {})
+        let session = TerminalSession(client: PokemuxClient(origin: URL(string: "http://localhost:1")!), sizing: PhoneSizing(), workspace: "w", surface: "s", onTree: { _ in }, onSignedOut: {})
         let json = """
         {"format":"cmux.render-grid.v1","render_epoch":"E","render_revision":1,"full":true,"rows":3,"columns":10,"active_screen":"primary",
          "cursor":{"row":1,"column":0,"visible":true,"style":"block"},"row_spans":[],"scrollback_rows":100,"scrollback_spans":[]}
@@ -126,11 +126,18 @@ final class ScrollPositionTests: XCTestCase {
         XCTAssertEqual(view.scrollView.contentOffset.y, 500)
     }
 
-    func testInputTurnsFollowingOnAndTheNextRepaintRevealsTheCursorRow() throws {
+    func testFollowingTheCursorRevealsItsRowOnTheNextRepaint() throws {
         let (view, session) = try container()
         view.scrollView.contentOffset.y = 500
-        session.send(.text("x"))
+        session.followsCursor = true
         view.render()
         XCTAssertGreaterThan(view.scrollView.contentOffset.y, 1000, "the cursor row is near the bottom of 103 lines")
+    }
+
+    func testInputIsDroppedAndReportedUndeliveredWhileThereIsNoConnection() async throws {
+        let (_, session) = try container()
+        let delivered = await session.deliver([.text("x"), .key("Enter")])
+        XCTAssertFalse(delivered)
+        XCTAssertFalse(session.followsCursor, "dropped input does not move the view")
     }
 }

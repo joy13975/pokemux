@@ -74,7 +74,7 @@ final class Scratchpad: ObservableObject {
         }
     }
 
-    func canSend(to session: TerminalSession?) -> Bool { !sending && !text.isEmpty && session != nil }
+    func canSend(to session: TerminalSession?) -> Bool { !sending && !text.isEmpty && session?.connected == true }
 
     func save() {
         saveTask?.cancel()

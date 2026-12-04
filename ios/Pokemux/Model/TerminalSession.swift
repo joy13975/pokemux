@@ -1,116 +1,271 @@
 import SwiftUI
 
-/// One open tab: its event stream, the grid it draws, the phone-size lease, and ordered input delivery.
+/// One terminal tab: the grid kept for the life of the app, and, while the tab is on screen, its event stream, its phone-size lease
+/// and ordered input delivery (terminal.md "Event stream", "Connection state", "Phone-size viewport lease").
 @MainActor
 final class TerminalSession: ObservableObject {
     enum Input: Equatable { case text(String), key(String), paste(String), image(Data, type: String), scroll(lines: Int, col: Int, row: Int), mouse(col: Int, row: Int) }
 
-    let grid = GridModel()
+    /// What is painted. It follows `live` except while a fit is active and the frame is not phone sized (TERM-135).
+    private(set) var grid = GridModel()
+    private let live = GridModel()
     @Published private(set) var revision = 0
+    /// The one toast: a new message replaces it and it hides 2500 ms after the latest (TERM-147).
     @Published private(set) var status: String?
+    /// The stream is open and input is accepted.
+    @Published private(set) var connected = false
+    /// The pane shows "Output paused · connection lost" (TERM-32).
+    @Published private(set) var lost = false
+    @Published private(set) var fitActive = false
     let workspace: String
     let surface: String
     private let client: PokemuxClient
+    private let sizing: PhoneSizing
     private let onTree: (Tree) -> Void
     private let onSignedOut: () -> Void
+    /// The shell watches the tab on screen: its connection (modifiers clear when it drops) and the fit toggle.
+    var onConnection: ((Bool) -> Void)?
     private var streamTask: Task<Void, Never>?
     private var leaseTask: Task<Void, Never>?
-    private var size: (columns: Int, rows: Int)?
-    private let clientId = UUID().uuidString
-    private var generation = 0
+    private var toastTask: Task<Void, Never>?
+    private var active = false, foreground = true
+    private var wanted: StreamFit?
+    private var fitted: StreamFit? { didSet { fitActive = fitted != nil } }
+    private var fitPendingOnStream = false
+    private var paused = false
+    private var menuStartedFit = false
     private var queue = [Input]()
     private var draining = false
     /// Inputs ever queued and ever finished (delivered or dropped), and the last finished input that failed; `deliver` waits on them.
     private var queued = 0, finished = 0, lastFailure = 0
     private var waiters = [(after: Int, through: Int, resume: (Bool) -> Void)]()
 
-    init(client: PokemuxClient, workspace: String, surface: String, onTree: @escaping (Tree) -> Void, onSignedOut: @escaping () -> Void) {
-        self.client = client; self.workspace = workspace; self.surface = surface
+    init(client: PokemuxClient, sizing: PhoneSizing, workspace: String, surface: String, onTree: @escaping (Tree) -> Void, onSignedOut: @escaping () -> Void) {
+        self.client = client; self.sizing = sizing; self.workspace = workspace; self.surface = surface
         self.onTree = onTree; self.onSignedOut = onSignedOut
     }
 
-    func start() {
-        guard streamTask == nil else { return }
-        streamTask = Task { [weak self] in await self?.runStream() }
+    var hasWantedSize: Bool { wanted != nil }
+
+    func toast(_ text: String) {
+        status = text
+        toastTask?.cancel()
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(2500))
+            if !Task.isCancelled { self?.status = nil }
+        }
     }
 
-    func stop() {
+    // MARK: Showing and hiding the tab
+
+    /// The tab is on screen: its kept grid is already there, and a stream opens carrying the phone size (TERM-145).
+    func activate() {
+        guard !active else { return }
+        active = true; paused = false
+        if streamTask == nil { openStream() }
+    }
+
+    /// The tab left the screen: its stream closes and its fit is released; the grid stays (TERM-137).
+    func deactivate() {
+        guard active else { return }
+        active = false
         streamTask?.cancel(); streamTask = nil
         leaseTask?.cancel(); leaseTask = nil
-        let (client, workspace, surface, clientId, generation) = (client, workspace, surface, clientId, generation + 1)
-        Task { _ = try? await client.action("viewport", workspace: workspace, surface: surface, ["client_id": clientId, "viewport_generation": generation, "clear": true], as: PokemuxClient.Empty.self) }
+        setConnected(false)
+        dropQueue()
+        Task { await releaseFit() }
+    }
+
+    /// The app came back: reopen a stream that is gone, closed or reconnecting, and claim the phone size again (TERM-36, TERM-140).
+    func foregrounded() {
+        foreground = true
+        guard active else { return }
+        paused = false
+        if streamTask == nil || !connected { openStream() } else { restartLease(claim: true) }
+    }
+
+    func backgrounded() {
+        foreground = false
+        leaseTask?.cancel(); leaseTask = nil
     }
 
     // MARK: Stream
 
-    private func runStream() async {
+    private struct FrameFailure: Error { let message: String }
+    private struct StreamEnded: Error {}
+
+    private func openStream() {
+        streamTask?.cancel()
+        fitted = nil
+        fitPendingOnStream = false
+        var query = [URLQueryItem]()
+        if let known = sizing.known ?? wanted, !paused {
+            query = known.query(clientId: sizing.clientId, generation: sizing.next())
+            fitPendingOnStream = true
+        }
+        streamTask = Task { [weak self] in await self?.runStream(fit: query) }
+    }
+
+    private func runStream(fit: [URLQueryItem]) async {
+        var lastEventId: String?
         var delay = 0.5
         while !Task.isCancelled {
             do {
-                for try await event in client.events(workspace: workspace, surface: surface) {
+                for try await event in client.events(workspace: workspace, surface: surface, fit: fit, lastEventId: lastEventId) {
+                    if let id = event.id { lastEventId = id }
                     delay = 0.5
-                    try handle(event)
+                    do { try handle(event) } catch let ended as StreamEnded { throw ended } catch { throw FrameFailure(message: error.localizedDescription) }
                 }
-                status = "Stream ended"
+                throw StreamEnded()
+            } catch let failure as FrameFailure {
+                // A bad frame closes the stream and is not retried on a timer; the next tab render, foreground or failed input reopens it.
+                guard !Task.isCancelled else { return }
+                setConnected(false, lost: true); dropQueue(); toast(failure.message); streamTask = nil
+                return
             } catch PokemuxError.unauthorized {
                 onSignedOut(); return
-            } catch is CancellationError {
-                return
             } catch {
-                status = error.localizedDescription
+                guard !Task.isCancelled else { return }
+                setConnected(false, lost: true); dropQueue()
+                if foreground { toast("Stream interrupted. Reconnecting…") }
+                do { if try await !client.authenticated() { onSignedOut(); return } } catch { toast(error.localizedDescription) }
             }
-            if Task.isCancelled { return }
+            // The server sets no retry time; native waits 0.5 s, doubling to 5 s (terminal.md TERM-34).
             try? await Task.sleep(for: .seconds(delay))
             delay = min(delay * 2, 5)
         }
     }
 
+    private func setConnected(_ value: Bool, lost isLost: Bool = false) {
+        connected = value
+        lost = value ? false : (isLost || lost)
+        onConnection?(value)
+    }
+
+    private struct PhoneFitEvent: Decodable { var columns: Int?, rows: Int?, error: String? }
+
     private func handle(_ event: SSEEvent) throws {
         switch event.name {
+        case "open":
+            setConnected(true)
+            restartLease(claim: !fitPendingOnStream)
         case "terminal.render_grid":
             let frame = try client.decode(RenderFrame.self, from: event.data)
-            if try grid.apply(frame) { revision += 1; status = nil }
+            if try live.apply(frame) { paintIfPhoneSized() }
+        case "phone.fit":
+            let answer = try client.decode(PhoneFitEvent.self, from: event.data)
+            fitPendingOnStream = false
+            if let message = answer.error { pause(); toast(message); return }
+            if let columns = answer.columns, let rows = answer.rows { fitted = StreamFit(columns: columns, rows: rows) }
+            paintIfPhoneSized()
+            restartLease(claim: false)
         case "workspace.updated":
             onTree(try client.decode(Tree.self, from: event.data))
+        case "disconnected":
+            throw StreamEnded()
         default:
             break
         }
     }
 
+    /// While a fit is active, a frame of another size is not painted: the last phone-sized frame stays until one matches (TERM-135).
+    private func paintIfPhoneSized() {
+        if let fitted, live.columns != fitted.columns || live.rows != fitted.rows { return }
+        grid = live.snapshot()
+        revision += 1
+        if leaseTask == nil { restartLease(claim: fitted == nil) }
+    }
+
     // MARK: Phone-size lease
 
-    private struct ViewportResult: Decodable {
-        var columns: Int?, rows: Int?, viewportGeneration: Int?
-        var pending: Bool?, claimed: Bool?, released: Bool?
-    }
-
-    /// Asks cmux to resize the terminal to the phone, and keeps renewing that request as the server expects.
+    /// The size the layout asks for; a new size asks again (TERM-125).
     func setViewport(columns: Int, rows: Int) {
-        guard columns > 0, rows > 0, size?.columns != columns || size?.rows != rows else { return }
-        size = (columns, rows)
-        leaseTask?.cancel()
-        leaseTask = Task { [weak self] in await self?.runLease(columns: columns, rows: rows) }
+        let fit = StreamFit(columns: columns, rows: rows)
+        sizing.known = fit
+        guard wanted != fit else { return }
+        wanted = fit
+        restartLease(claim: true)
     }
 
-    private func runLease(columns: Int, rows: Int) async {
-        var claim = true
-        while !Task.isCancelled {
-            generation += 1
+    /// Fitting runs only while the tab is on screen, connected and visible, after a row has painted, not paused and not already pending
+    /// on the stream (TERM-124).
+    private func restartLease(claim: Bool) {
+        leaseTask?.cancel(); leaseTask = nil
+        guard active, connected, foreground, !paused, !fitPendingOnStream, live.rows > 0, let wanted else { return }
+        leaseTask = Task { [weak self] in await self?.runLease(fit: wanted, claim: claim) }
+    }
+
+    private func pause() {
+        paused = true; leaseTask?.cancel(); leaseTask = nil
+        fitted = nil; grid = live.snapshot(); revision += 1
+    }
+
+    private func runLease(fit: StreamFit, claim initialClaim: Bool) async {
+        var claim = initialClaim
+        let deadline = Date()
+        var announcedSlow = false, announcedWaiting = false
+        while !Task.isCancelled, connected, foreground {
             do {
-                let result = try await client.action("viewport", workspace: workspace, surface: surface,
-                    ["client_id": clientId, "viewport_generation": generation, "viewport_columns": columns, "viewport_rows": rows, "claim": claim], as: ViewportResult.self)
-                generation = max(generation, result.viewportGeneration ?? 0)
-                if result.claimed == true || result.pending != true { claim = false }
-                if result.released == true { status = "cmux took back terminal sizing"; return }
-                try? await Task.sleep(for: .milliseconds(result.pending == true ? 200 : 2000))
-            } catch PokemuxError.server(let code, let message) where ![502, 503, 504].contains(code) {
-                status = message; return
+                let answer = try await client.action("viewport", workspace: workspace, surface: surface,
+                    ["client_id": sizing.clientId, "viewport_generation": sizing.next(), "viewport_columns": fit.columns, "viewport_rows": fit.rows, "claim": claim], as: ViewportAnswer.self)
+                sizing.raise(to: answer.viewportGeneration ?? 0)
+                announcedWaiting = false
+                switch LeaseStep(answer) {
+                case .released:
+                    pause(); toast("cmux took back terminal sizing"); return
+                case .pending:
+                    let elapsed = Date().timeIntervalSince(deadline)
+                    if elapsed >= 4, !announcedSlow { announcedSlow = true; toast("Still fitting the terminal to your phone…") }
+                    try await Task.sleep(for: LeaseStep.pendingDelay(sinceDeadline: elapsed))
+                case .fitted(let columns, let rows):
+                    claim = false
+                    let first = fitted == nil
+                    fitted = StreamFit(columns: columns ?? fit.columns, rows: rows ?? fit.rows)
+                    if first {
+                        paintIfPhoneSized()
+                        if menuStartedFit { menuStartedFit = false; toast("Phone fit · \(fitted!.columns) × \(fitted!.rows)") }
+                    }
+                    try await Task.sleep(for: .milliseconds(2000))
+                case .waiting, .failed:
+                    break
+                }
             } catch is CancellationError {
                 return
+            } catch PokemuxError.unauthorized {
+                onSignedOut(); return
             } catch {
-                try? await Task.sleep(for: .seconds(2))
+                switch LeaseStep(error: error) {
+                case .failed(let message): pause(); toast(message); return
+                default:
+                    if !announcedWaiting { announcedWaiting = true; toast("Waiting for cmux to refit the phone terminal…") }
+                    try? await Task.sleep(for: .milliseconds(2000))
+                }
             }
         }
+    }
+
+    private func releaseFit() async {
+        let wasFitted = fitted != nil || wanted != nil
+        fitted = nil
+        guard wasFitted else { return }
+        do {
+            try await client.action("viewport", workspace: workspace, surface: surface,
+                ["client_id": sizing.clientId, "viewport_generation": sizing.next(), "clear": true], as: PokemuxClient.Empty.self)
+        } catch { if foreground { toast("Phone sizing will expire. \(error.localizedDescription)") } }
+    }
+
+    /// The menu's "Release phone sizing": stop fitting on this tab and show the latest frame (TERM-138).
+    func releaseSizing() {
+        pause()
+        Task { await releaseFit() }
+    }
+
+    /// The menu's "Fit terminal to phone": start fitting at once, clearing a pause and any local zoom.
+    func fitToPhone() {
+        guard active, connected, wanted != nil else { toast("Wait for the terminal to connect"); return }
+        paused = false; menuStartedFit = true
+        view?.resetZoom()
+        restartLease(claim: true)
     }
 
     // MARK: Input
@@ -123,10 +278,12 @@ final class TerminalSession: ObservableObject {
     /// The view keeps the cursor row in sight after typed input and sends, until the user scrolls (terminal.md TERM-82).
     var followsCursor = false
 
+    /// Input is dropped, not queued, while the connection is down (INPUT-100).
     func send(_ input: Input) {
+        queued += 1
+        guard connected else { finish(1, failed: true); return }
         switch input { case .scroll, .mouse: break; default: followsCursor = true }
         queue.append(input)
-        queued += 1
         guard !draining else { return }
         draining = true
         Task { await drain() }
@@ -137,6 +294,7 @@ final class TerminalSession: ObservableObject {
         let after = queued
         inputs.forEach(send)
         let through = queued
+        if finished >= through { return lastFailure <= after }   // dropped on the spot: nothing is left to wait for
         return await withCheckedContinuation { continuation in waiters.append((after, through, { continuation.resume(returning: $0) })) }
     }
 
@@ -146,6 +304,14 @@ final class TerminalSession: ObservableObject {
         let done = waiters.filter { $0.through <= finished }
         waiters.removeAll { $0.through <= finished }
         for waiter in done { waiter.resume(lastFailure <= waiter.after) }
+    }
+
+    /// Everything waiting is discarded unsent (INPUT-100).
+    private func dropQueue() {
+        guard !queue.isEmpty else { return }
+        let dropped = queue.count
+        queue.removeAll()
+        finish(dropped, failed: true)
     }
 
     private func drain() async {
@@ -166,17 +332,19 @@ final class TerminalSession: ObservableObject {
                 }
                 finish(taken, failed: false)
             } catch {
-                if case .image = next, case PokemuxError.server(let code, let message) = error, (400..<500).contains(code) {
-                    // The server refused this image (type or size); nothing reached the terminal, so the rest still goes.
+                if case .image = next, case PokemuxError.server(let code, let message) = error, (400..<500).contains(code), code != 401 {
+                    // The server refused this image (type or size); nothing reached the terminal, so the rest still goes (INPUT-97).
                     finish(taken, failed: true)
-                    status = message
+                    toast(message)
                     continue
                 }
-                // A failed action ends this delivery run: what is still waiting was typed against a state that no longer holds.
-                let dropped = queue.count
-                queue.removeAll()
-                finish(taken + dropped, failed: true)
-                if case PokemuxError.unauthorized = error { onSignedOut() } else { status = error.localizedDescription }
+                finish(taken, failed: true)
+                dropQueue()
+                if case PokemuxError.unauthorized = error { onSignedOut(); break }
+                // A failed action marks the connection lost and opens a fresh stream; what was waiting is not sent after it (TERM-39).
+                setConnected(false, lost: true)
+                toast(error.localizedDescription)
+                if active { openStream() }
             }
         }
         draining = false

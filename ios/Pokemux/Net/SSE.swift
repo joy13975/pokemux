@@ -3,6 +3,8 @@ import Foundation
 struct SSEEvent: Equatable {
     var name: String
     var data: String
+    /// The last event id the stream has sent, which a reconnect repeats as `Last-Event-ID`.
+    var id: String?
 }
 
 /// Splits a byte stream into lines, keeping empty lines (they end an event; `AsyncBytes.lines` drops them).
@@ -21,11 +23,12 @@ struct SSELineSplitter {
 struct SSEParser {
     private var name = "message"
     private var data = [String]()
+    private var id: String?
 
     mutating func feed(line: String) -> SSEEvent? {
         if line.isEmpty {
             defer { name = "message"; data.removeAll() }
-            return data.isEmpty ? nil : SSEEvent(name: name, data: data.joined(separator: "\n"))
+            return data.isEmpty ? nil : SSEEvent(name: name, data: data.joined(separator: "\n"), id: id)
         }
         if line.hasPrefix(":") { return nil }
         let field: Substring, value: Substring
@@ -39,6 +42,7 @@ struct SSEParser {
         switch field {
         case "event": name = String(value)
         case "data": data.append(String(value))
+        case "id": id = String(value)
         default: break
         }
         return nil

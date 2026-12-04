@@ -4,6 +4,7 @@ struct RootView: View {
     @StateObject private var model = AppModel()
     @State private var width: CGFloat = 390
     @State private var paneHeight: CGFloat = 0
+    @Environment(\.scenePhase) private var scenePhase
 
     private var drawerWidth: CGFloat { min(310, width * 0.86) }
 
@@ -52,6 +53,9 @@ struct RootView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .preferredColorScheme(.dark)
         .task { await model.start() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { model.activeSession?.foregrounded() } else if phase == .background { model.activeSession?.backgrounded() }
+        }
         .onChange(of: model.login.signedInGeneration) { _, _ in Task { await model.start() } }
     }
 
@@ -93,35 +97,41 @@ struct RootView: View {
 }
 
 struct TerminalPane: View {
-    @StateObject private var session: TerminalSession
+    @ObservedObject private var session: TerminalSession
     @ObservedObject private var keyboard: KeyboardState
     private let model: AppModel
 
     init(model: AppModel, workspace: String, surface: String) {
-        keyboard = model.keyboard
         self.model = model
-        _session = StateObject(wrappedValue: TerminalSession(
-            client: model.client, workspace: workspace, surface: surface,
-            onTree: { [weak model] in model?.apply(tree: $0) }, onSignedOut: { [weak model] in model?.signOut() }))
+        keyboard = model.keyboard
+        session = model.session(workspace: workspace, surface: surface)
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            TerminalScreen(session: session, keyboard: keyboard) { [weak model] event, shortSide in model?.handleSwipe(event, shortSide: shortSide) }
-            if let status = session.status { Toast(text: status) }
+        VStack(spacing: 0) {
+            if session.lost { ConnectionNotice() }
+            ZStack(alignment: .bottom) {
+                TerminalScreen(session: session, keyboard: keyboard, holdFit: { [model] in model.scratchpad.isOpen }) { [weak model] event, shortSide in model?.handleSwipe(event, shortSide: shortSide) }
+                if let status = session.status { Toast(text: status) }
+            }
         }
         .background {
             Color(red: Double(session.grid.background.red) / 255, green: Double(session.grid.background.green) / 255, blue: Double(session.grid.background.blue) / 255)
                 .ignoresSafeArea()
         }
-        .onAppear {
-            session.start(); model.activeSession = session
-            session.onKeyDelivered = { [weak model] in model?.floating.delivered(key: $0) }
-        }
-        .onDisappear {
-            session.stop()
-            if model.activeSession === session { model.activeSession = nil }
-        }
+        .onAppear { model.show(session); session.activate() }
+        .onDisappear { session.deactivate(); model.hide(session) }
+    }
+}
+
+/// `.notice`: shown above the terminal while the connection is lost (STYLE-59).
+struct ConnectionNotice: View {
+    var body: some View {
+        Text("Output paused · connection lost. Input disabled.")
+            .font(.system(size: 10)).foregroundStyle(Theme.amber)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 10)
+            .background(Color(hex: 0x2b2318))
+            .overlay(alignment: .bottom) { Theme.line.frame(height: 1) }
     }
 }
 

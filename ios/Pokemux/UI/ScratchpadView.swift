@@ -56,7 +56,7 @@ struct ScratchpadLayer: View {
                 .background(keyboard.active ? Theme.wash : Theme.raised, in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line, lineWidth: 1))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).disabled(!model.connected).opacity(model.connected ? 1 : 0.45)
         .padding(.trailing, DockMetrics.padding)
         .offset(y: -(DockMetrics.gripHeight + DockMetrics.padding))
         .accessibilityLabel("Keyboard")

@@ -1,7 +1,5 @@
 import SwiftUI
 
-private struct AuthState: Decodable { var authenticated: Bool }
-
 @MainActor
 final class AppModel: ObservableObject {
     enum Phase: Equatable { case starting, signedOut, failed(String), connected }
@@ -22,7 +20,12 @@ final class AppModel: ObservableObject {
     let scratchpad = Scratchpad()
     let floating = FloatingState()
     /// The tab on screen; the dock and the Scratchpad send to it.
-    weak var activeSession: TerminalSession?
+    @Published private(set) var activeSession: TerminalSession?
+    /// The tab on screen has a live stream and accepts input.
+    @Published private(set) var connected = false
+    let sizing = PhoneSizing()
+    /// Each terminal tab keeps its grid for the life of the app (terminal.md TERM-29).
+    private var sessions = [String: TerminalSession]()
     #if DEBUG
     private var pendingStart = PokemuxConfig.debugStart
     #endif
@@ -39,8 +42,7 @@ final class AppModel: ObservableObject {
     func start() async {
         phase = .starting
         do {
-            let auth: AuthState = try await client.get("api/auth")
-            guard auth.authenticated else { signOut(); return }
+            guard try await client.authenticated() else { signOut(); return }
             try await client.post("api/connect", as: PokemuxClient.Empty.self)
             apply(tree: try await client.get("api/tree"))
             phase = .connected
@@ -51,7 +53,34 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func session(workspace: String, surface: String) -> TerminalSession {
+        if let existing = sessions[surface] { return existing }
+        let created = TerminalSession(client: client, sizing: sizing, workspace: workspace, surface: surface,
+                                      onTree: { [weak self] in self?.apply(tree: $0) }, onSignedOut: { [weak self] in self?.signOut() })
+        created.onKeyDelivered = { [weak self] in self?.floating.delivered(key: $0) }
+        sessions[surface] = created
+        return created
+    }
+
+    /// The tab on screen: input, the dock and the floating controls act on it, and its connection drives theirs.
+    func show(_ session: TerminalSession) {
+        activeSession = session
+        connected = session.connected
+        session.onConnection = { [weak self, weak session] up in
+            guard let self, activeSession === session else { return }
+            connected = up
+            if !up { keyboard.modifiers = ModifierState() }
+        }
+    }
+
+    func hide(_ session: TerminalSession) {
+        session.onConnection = nil
+        if activeSession === session { activeSession = nil; connected = false }
+    }
+
     func signOut() {
+        sessions.values.forEach { $0.deactivate() }
+        sessions.removeAll()
         phase = .signedOut
         login.start()
     }
@@ -72,6 +101,8 @@ final class AppModel: ObservableObject {
         if workspaceId.flatMap({ id in workspaces.first { $0.id == id } }) == nil {
             workspaceId = tree.windows.first?.selectedWorkspaceId ?? workspaces.first?.id
         }
+        let alive = Set(workspaces.flatMap(\.panes).flatMap(\.surfaces).map(\.id))
+        for (surface, session) in sessions where !alive.contains(surface) { session.deactivate(); sessions[surface] = nil }
         let tabs = self.tabs
         if surfaceId.flatMap({ id in tabs.first { $0.id == id } }) == nil {
             let selected = workspace?.panes.compactMap(\.selectedSurfaceId).first
@@ -155,13 +186,16 @@ final class AppModel: ObservableObject {
     func newTab(name: String) async {
         guard let window, let workspace else { return }
         do {
-            let created: NewTab = try await client.post("api/manage", ["action": "new-tab", "window_id": window.id, "workspace_id": workspace.id, "name": name])
+            var fields: [String: Any] = ["action": "new-tab", "window_id": window.id, "workspace_id": workspace.id, "name": name]
+            if let known = sizing.known { fields["fit"] = ["columns": known.columns, "rows": known.rows, "client_id": sizing.clientId, "generation": sizing.next()] }
+            let created: NewTab = try await client.post("api/manage", fields)
+            sizing.raise(to: created.viewportGeneration ?? 0)
             apply(tree: try await client.get("api/tree"))
             surfaceId = created.surfaceId
         } catch { notice = error.localizedDescription }
     }
 
-    private struct NewTab: Decodable { var surfaceId: String }
+    private struct NewTab: Decodable { var surfaceId: String; var viewportGeneration: Int? }
     private struct RecoveredTab: Decodable { var workspaceId: String, surfaceId: String }
 
     /// Reopens the tab closed last, switching to it.

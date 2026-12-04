@@ -87,14 +87,17 @@ final class PokemuxClient: @unchecked Sendable {
     }
 
     /// The server pushes full terminal frames and tree updates on one stream per tab.
-    func events(workspace: String, surface: String) -> AsyncThrowingStream<SSEEvent, Error> {
+    /// An `open` event is yielded once the server has accepted the stream, before any server event. A reconnect repeats `lastEventId`,
+    /// which tells the server not to claim the phone size again.
+    func events(workspace: String, surface: String, fit: [URLQueryItem] = [], lastEventId: String? = nil) -> AsyncThrowingStream<SSEEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
                     var components = URLComponents(url: origin.appendingPathComponent("api/events"), resolvingAgainstBaseURL: false)!
-                    components.queryItems = [.init(name: "workspace", value: workspace), .init(name: "surface", value: surface), .init(name: "grid", value: "columns-v1")]
+                    components.queryItems = [.init(name: "workspace", value: workspace), .init(name: "surface", value: surface), .init(name: "grid", value: "columns-v1")] + fit
                     var request = URLRequest(url: components.url!)
                     request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                    if let lastEventId { request.setValue(lastEventId, forHTTPHeaderField: "Last-Event-ID") }
                     request.timeoutInterval = 60
                     let (bytes, response) = try await session.bytes(for: request)
                     guard let http = response as? HTTPURLResponse else { throw PokemuxError.badResponse }
@@ -103,6 +106,7 @@ final class PokemuxClient: @unchecked Sendable {
                         for try await byte in bytes { body.append(byte) }
                         try check(body, response)
                     }
+                    continuation.yield(SSEEvent(name: "open", data: ""))
                     var splitter = SSELineSplitter(), parser = SSEParser()
                     for try await byte in bytes {
                         if let line = splitter.feed(byte), let event = parser.feed(line: line) { continuation.yield(event) }
@@ -113,6 +117,10 @@ final class PokemuxClient: @unchecked Sendable {
             continuation.onTermination = { _ in task.cancel() }
         }
     }
+
+    private struct AuthStatus: Decodable { var authenticated: Bool }
+
+    func authenticated() async throws -> Bool { try await get("api/auth", as: AuthStatus.self).authenticated }
 
     func decode<T: Decodable>(_ type: T.Type, from json: String) throws -> T {
         try decoder.decode(T.self, from: Data(json.utf8))

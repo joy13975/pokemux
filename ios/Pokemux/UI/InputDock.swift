@@ -116,7 +116,7 @@ struct ShortcutStrip: View {
                     LazyHGrid(rows: Array(repeating: GridItem(.fixed(keyHeight), spacing: DockMetrics.gap), count: rows), spacing: DockMetrics.gap) {
                         ForEach(Self.keys, id: \.self) { key in
                             Button { press(key) } label: { label(key).frame(width: keyWidth, height: keyHeight).modifier(keyChrome(key)) }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.plain).disabled(!model.connected).opacity(model.connected ? 1 : 0.45)
                                 .accessibilityLabel(key)
                                 .accessibilityIdentifier("key-\(key)")
                         }
@@ -130,7 +130,7 @@ struct ShortcutStrip: View {
                     Text("Enter").font(.system(size: 12, design: .monospaced))
                         .frame(width: DockMetrics.actionWidth, height: proxy.size.height).modifier(keyChrome("Enter"))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).disabled(!model.connected).opacity(model.connected ? 1 : 0.45)
             }
             .coordinateSpace(name: "strip")
         }

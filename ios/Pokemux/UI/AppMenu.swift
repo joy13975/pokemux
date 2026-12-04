@@ -13,6 +13,7 @@ struct AppMenu: View {
                 section("Terminal", last: true) {
                     action("New terminal tab") { tabName = "Terminal"; naming = true }
                     action("Recover last closed tab") { close(); Task { await model.recoverClosedTab() } }
+                    if let session = model.activeSession { FitToggle(session: session, close: close) }
                 }
             }
             .padding(18)
@@ -40,6 +41,24 @@ struct AppMenu: View {
         }
         .padding(.top, 6).padding(.bottom, last ? 0 : 12)
         .overlay(alignment: .bottom) { if !last { Theme.line.frame(height: 1) } }
+    }
+
+    /// `menuPhoneFit`: releases the phone size while it is fitted, and fits the terminal to the phone otherwise (TERM-138).
+    private struct FitToggle: View {
+        @ObservedObject var session: TerminalSession
+        var close: () -> Void
+
+        var body: some View {
+            Button {
+                close()
+                if session.fitActive { session.releaseSizing() } else { session.fitToPhone() }
+            } label: {
+                Text(session.fitActive ? "Release phone sizing" : "Fit terminal to phone").font(.system(size: 12)).foregroundStyle(Theme.ink)
+                    .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .background(Theme.paper, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.line, lineWidth: 1))
+            }
+        }
     }
 
     /// `.menuaction`: 44 pt tall, paper background, hairline border, 7 pt corners, 12 pt text.

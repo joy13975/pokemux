@@ -106,7 +106,7 @@ private struct HandleAndPills: View {
             Pill(title: "Zoom toggle", label: "Zoom toggle", enabled: session != nil) { session?.view?.toggleZoom() },
             Pill(title: last ?? "Last shortcut", label: last.map { "Last-used shortcut: \($0)" } ?? "Last-used shortcut", enabled: session != nil) { repeatLastShortcut() },
             Pill(title: "Paste", label: "Paste", enabled: session != nil) { paste() },
-            Pill(title: keyboard.active ? "Hide keyboard" : "Show keyboard", label: keyboard.active ? "Hide keyboard" : "Show keyboard", enabled: session != nil) { keyboard.toggle(scratchpad: scratchpad) },
+            Pill(title: keyboard.active ? "Hide keyboard" : "Show keyboard", label: keyboard.active ? "Hide keyboard" : "Show keyboard", enabled: model.connected) { keyboard.toggle(scratchpad: scratchpad) },
         ]
     }
 

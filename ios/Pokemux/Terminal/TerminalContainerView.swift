@@ -11,6 +11,9 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     private var fitTimer: Timer?
     private var pinToBottomOnRender = false
     private var keyboardWasWanted = false
+    private var restingSize: (width: CGFloat, height: CGFloat)?
+    /// True while the Scratchpad is open.
+    var holdFit: () -> Bool = { false }
     var onSwipe: ((Swipe, CGFloat) -> Void)?
     private let swipePan = UIPanGestureRecognizer()
     private let wheelPan = UIPanGestureRecognizer()
@@ -42,6 +45,8 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         let content = CGFloat(canvas.lines.count) * base.lineHeight
         return 16 * min(1, bounds.width / (CGFloat(grid.columns) * base.cellWidth), (bounds.height - pad) / max(content, 1))
     }
+
+    func resetZoom() { manualSize = nil }
 
     /// Zoom toggle: the full-grid size, or back to the saved Text size when already there.
     func toggleZoom() {
@@ -210,15 +215,26 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         render()
     }
 
-    /// Cell counts that fit the visible area; the lease follows after the layout settles (the keyboard animates through many sizes).
+    /// Cell counts that fit the visible area, asked of the lease after the layout settles (the keyboard animates through many sizes). The
+    /// first measurement is not delayed, so the stream can carry it.
     private func scheduleViewportReport() {
         fitTimer?.invalidate()
-        fitTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: false) { [weak self] _ in
-            guard let self, bounds.width > 0, bounds.height > 0 else { return }
-            let base = TerminalCanvasView.metrics(forSize: textSize)
-            let columns = Int(floor(bounds.width / base.cellWidth)), rows = Int(floor((bounds.height - 2 * TerminalCanvasView.blockPadding) / base.lineHeight))
-            session?.setViewport(columns: columns, rows: rows)
+        fitTimer = Timer.scheduledTimer(withTimeInterval: session?.hasWantedSize == false ? 0 : 0.15, repeats: false) { [weak self] _ in self?.reportViewport() }
+    }
+
+    /// With the keyboard open the fit keeps the height it had for the same width; otherwise it uses the visible height plus the keyboard's
+    /// (TERM-126). It is not recomputed while the Scratchpad is open, except for the first measurement (TERM-127).
+    private func reportViewport() {
+        guard let session, bounds.width > 0, bounds.height > 0 else { return }
+        if holdFit(), session.hasWantedSize { return }
+        var height = bounds.height
+        if input.keyboard?.visible == true {
+            if let rest = restingSize, rest.width == bounds.width { height = rest.height } else { height += input.keyboard?.keyboardHeight ?? 0 }
+        } else {
+            restingSize = (bounds.width, bounds.height)
         }
+        let base = TerminalCanvasView.metrics(forSize: textSize)
+        session.setViewport(columns: Int(floor(bounds.width / base.cellWidth)), rows: Int(floor((height - 2 * TerminalCanvasView.blockPadding) / base.lineHeight)))
     }
 
     func render() {
@@ -261,6 +277,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
 struct TerminalScreen: UIViewRepresentable {
     @ObservedObject var session: TerminalSession
     @ObservedObject var keyboard: KeyboardState
+    var holdFit: () -> Bool
     var onSwipe: (Swipe, CGFloat) -> Void
 
     func makeUIView(context: Context) -> TerminalContainerView {
@@ -269,6 +286,7 @@ struct TerminalScreen: UIViewRepresentable {
         session.view = view
         view.input.keyboard = keyboard
         view.onSwipe = onSwipe
+        view.holdFit = holdFit
         return view
     }
 
