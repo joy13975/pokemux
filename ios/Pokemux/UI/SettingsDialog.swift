@@ -46,8 +46,9 @@ struct SettingsDialog: View {
                 }
                 ForEach(0..<5, id: \.self) { slot in
                     let current = record.floatingFunctionList[slot]
-                    let known = Self.functions.contains { $0.value == current }
-                    select("Function \(slot + 1)", value: current, options: Self.functions.map { ($0.value, $0.title) } + (known ? [] : [(current, "Removed action")])) { value in
+                    let custom = record.customShortcuts.map { ("key:\($0.key)", "\($0.name) · \($0.key)") } + record.customSnippets.map { ("snippet:\($0.id)", "Snippet · \($0.name)") }
+                    let options = Self.functions.map { ($0.value, $0.title) } + custom
+                    select("Function \(slot + 1)", value: current, options: options + (options.contains { $0.0 == current } ? [] : [(current, "Removed action")])) { value in
                         settings.update {
                             var list = $0.floatingFunctionList
                             list[slot] = value

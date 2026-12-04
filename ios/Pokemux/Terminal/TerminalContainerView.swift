@@ -202,7 +202,11 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
 
     /// The cell is taken where the finger landed, as the web client does, so a layout shift during the tap cannot move the click.
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        if recognizer === tap { touchDown = (touch.location(in: self), touch.timestamp) }
+        if recognizer === tap {
+            touchDown = (touch.location(in: self), touch.timestamp)
+            // A press anywhere on the terminal closes the keys panel (INPUT-59).
+            input.keyboard?.panelOpen = false
+        }
         // A press anywhere outside the handles and Copy closes the selection and is not also a terminal tap (TERM-118).
         if recognizer === tap, isSelecting, !(touch.view?.isDescendant(of: overlay ?? nativeSelection) ?? false) { suppressTap = true; closeSelection() }
         return true

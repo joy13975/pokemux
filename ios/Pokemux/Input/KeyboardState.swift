@@ -9,6 +9,10 @@ final class KeyboardState: ObservableObject {
     @Published var modifiers = ModifierState()
     /// The shortcut strip; phones start with it stowed and the choice is not saved (INPUT-51).
     @Published var stripShown = false
+    /// The keys panel above the strip and the category it shows (input.md INPUT-58 to INPUT-60).
+    enum PanelSection: String, CaseIterable { case keys = "Keys", snippets = "Snippets", customize = "Customize" }
+    @Published var panelOpen = false { didSet { if panelOpen { stripShown = true; if !oldValue { panelSection = .keys } } } }
+    @Published var panelSection = PanelSection.keys
     /// The system keyboard is on screen, for the terminal or the Scratchpad.
     @Published private(set) var visible = false
     private(set) var keyboardHeight: CGFloat = 0

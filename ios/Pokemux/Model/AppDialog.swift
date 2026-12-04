@@ -18,6 +18,8 @@ enum AppDialog: Identifiable {
     case name(NamePrompt)
     case closeWorkspace(id: String, name: String, window: String)
     case tabActions(workspace: String, surface: String)
+    case shortcutForm(id: String?)
+    case snippetForm(id: String?)
     case interrupt(session: TerminalSession, tab: String, workspace: String)
     case inbox, host, updates, review, settings
 
@@ -28,6 +30,8 @@ enum AppDialog: Identifiable {
         case .name(let prompt): "name-\(prompt.id)"
         case .closeWorkspace(let id, _, _): "close-\(id)"
         case .tabActions(_, let surface): "tab-\(surface)"
+        case .shortcutForm(let id): "shortcut-\(id ?? "new")"
+        case .snippetForm(let id): "snippet-\(id ?? "new")"
         case .interrupt: "interrupt"
         case .inbox: "inbox"
         case .host: "host"

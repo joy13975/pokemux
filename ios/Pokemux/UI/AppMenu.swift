@@ -11,6 +11,7 @@ struct AppMenu: View {
                 section("Terminal", last: false) {
                     action("New terminal tab") { model.startNewTab() }
                     action(model.recovering ? "Recovering…" : "Recover last closed tab", enabled: model.connected && !model.recovering) { Task { await model.recoverClosedTab() } }
+                    action("Keyboard shortcuts") { close(); model.keyboard.panelOpen = true }
                     if let session = model.activeSession { FitToggle(session: session, close: close) }
                 }
                 section("App", last: true) {

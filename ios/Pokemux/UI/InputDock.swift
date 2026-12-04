@@ -50,12 +50,18 @@ struct InputDock: View {
     private var shortcutDock: some View {
         let shownHeight = stripPull ?? (keyboard.stripShown ? stripHeight : 0)
         return VStack(spacing: 0) {
-            ShortcutStrip(model: model, keyboard: keyboard, rows: rows, keyHeight: keyHeight, gutter: gutter)
+            if keyboard.panelOpen {
+                KeysPanel(model: model, keyboard: keyboard, settings: settings, gutter: gutter, space: space).padding(.bottom, 4)
+            }
+            ShortcutStrip(model: model, keyboard: keyboard, settings: settings, rows: rows, keyHeight: keyHeight, gutter: gutter)
                 .frame(height: stripHeight, alignment: .top)
                 .frame(height: shownHeight, alignment: .top)
                 .clipped()
             grip(icon: .shortcuts, open: keyboard.stripShown, label: "Shortcuts")
-                .onTapGesture { keyboard.stripShown.toggle() }
+                .onTapGesture {
+                    // Tapping the grip while the panel is open stows the strip and closes the panel (INPUT-52).
+                    if keyboard.panelOpen { keyboard.panelOpen = false; keyboard.stripShown = false } else { keyboard.stripShown.toggle() }
+                }
         }
         .padding([.top, .horizontal], DockMetrics.padding).padding(.bottom, DockMetrics.padding)
         .background(Theme.chrome)
@@ -70,13 +76,17 @@ struct InputDock: View {
             .onChanged { value in
                 let dy = value.translation.height
                 guard abs(dy) >= abs(value.translation.width) || stripPull != nil else { return }
+                // With the panel open the strip stays put while the drag decides whether to close the panel.
                 let start = keyboard.stripShown ? stripHeight : 0
-                stripPull = min(max(0, start - dy), stripHeight)
+                stripPull = keyboard.panelOpen ? stripHeight : min(max(0, start - dy), stripHeight)
             }
             .onEnded { value in
                 defer { withAnimation(Motion.settle) { stripPull = nil } }
                 guard stripPull != nil else { return }
                 let dy = value.translation.height
+                // From the strip, an upward drag of 60 opens the panel; with the panel open a downward one of 60 closes it first (INPUT-54, INPUT-55).
+                if keyboard.panelOpen { if dy >= 60 { keyboard.panelOpen = false }; return }
+                if keyboard.stripShown, -dy >= 60 { keyboard.panelOpen = true; return }
                 if keyboard.stripShown ? dy >= DockMetrics.commitDistance : -dy >= DockMetrics.commitDistance { keyboard.stripShown.toggle() }
             }
     }
@@ -98,17 +108,20 @@ func grip(icon: WebIcon.Name, open: Bool, label: String) -> some View {
     .frame(height: DockMetrics.gripHeight)
 }
 
-/// `.keybar`: the default key groups in a grid that fills columns first and scrolls sideways, and a fixed Enter column (INPUT-39 to INPUT-43).
+/// `.keybar`: the key groups in a grid that fills columns first and scrolls sideways, and a fixed Enter column (INPUT-39 to INPUT-43).
 struct ShortcutStrip: View {
     @ObservedObject var model: AppModel
     @ObservedObject var keyboard: KeyboardState
+    @ObservedObject var settings: Settings
     let rows: Int
     let keyHeight: CGFloat
     let gutter: CGFloat
     @State private var moreKeys = false
 
-    /// `defaultKeyGroups` in index.html.
-    static let keys = ["Esc", "Tab", "Ctrl", "Alt", "Shift", "Del", "Ctrl-C", "Ctrl-A", "Ctrl-E", "Ctrl-W", "Ctrl-U", "Ctrl-K", "Cmd", "`"]
+    /// The saved group order, then the custom shortcuts as a last group.
+    private var keys: [ShortcutKeys.Key] {
+        ShortcutKeys.groups(saved: settings.record.groupOrder, custom: settings.record.customShortcuts).flatMap { $0 }
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -116,55 +129,18 @@ struct ShortcutStrip: View {
             HStack(spacing: DockMetrics.gap) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHGrid(rows: Array(repeating: GridItem(.fixed(keyHeight), spacing: DockMetrics.gap), count: rows), spacing: DockMetrics.gap) {
-                        ForEach(Self.keys, id: \.self) { key in
-                            Button { press(key) } label: { label(key).frame(width: keyWidth, height: keyHeight).modifier(keyChrome(key)) }
-                                .buttonStyle(.plain).disabled(!model.connected).opacity(model.connected ? 1 : 0.45)
-                                .accessibilityLabel(key)
-                                .accessibilityIdentifier("key-\(key)")
-                        }
+                        ForEach(keys) { key in KeyCap(model: model, keyboard: keyboard, key: key, width: keyWidth, height: keyHeight) }
                     }
                     .onGeometryChange(for: Bool.self) { geometry in
                         geometry.frame(in: .named("strip")).maxX > proxy.size.width - DockMetrics.actionWidth - DockMetrics.gap + 3
                     } action: { moreKeys = $0 }
                 }
                 .overlay(alignment: .trailing) { if moreKeys { moreKeysCue } }
-                Button { press("Enter") } label: {
-                    Text("Enter").font(.system(size: 12, design: .monospaced))
-                        .frame(width: DockMetrics.actionWidth, height: proxy.size.height).modifier(keyChrome("Enter"))
-                }
-                .buttonStyle(.plain).disabled(!model.connected).opacity(model.connected ? 1 : 0.45)
+                KeyCap(model: model, keyboard: keyboard, key: ShortcutKeys.Key("Enter"), width: DockMetrics.actionWidth, height: proxy.size.height)
             }
             .coordinateSpace(name: "strip")
         }
         .foregroundStyle(Theme.ink)
-    }
-
-    /// The web client's `sendKey`: a modifier key cycles its modifier; any other key goes out with the armed modifiers in front.
-    private func press(_ key: String) {
-        if let modifier = Modifier(rawValue: key) { keyboard.modifiers.tap(modifier); return }
-        model.activeSession?.send(.key(InputRouting.key(key, modifiers: keyboard.modifiers.consume())))
-    }
-
-    /// Mac key symbols for Tab, the modifiers and Del, names for the rest, and a chord as its modifier symbols then its base key.
-    @ViewBuilder private func label(_ key: String) -> some View {
-        let parts = key.split(separator: "-").map(String.init)
-        if parts.count > 1, parts.dropLast().allSatisfy({ Modifier(rawValue: $0) != nil }) {
-            HStack(spacing: 2) {
-                ForEach(parts.dropLast(), id: \.self) { keyIcon($0) }
-                Text(parts.last!.count == 1 ? parts.last!.uppercased() : parts.last!).font(.system(size: 12, design: .monospaced))
-            }
-        } else if WebIcon.keyPaths[key] != nil || Modifier(rawValue: key) != nil {
-            keyIcon(key)
-        } else {
-            Text(key).font(.system(size: 12, design: .monospaced)).lineLimit(1)
-        }
-    }
-
-    private func keyIcon(_ key: String) -> some View { WebIcon(name: .key(key), size: 18, lineWidth: key == "Shift" ? 2 : 1.8) }
-
-    private func keyChrome(_ key: String) -> KeyChrome {
-        let mode = Modifier(rawValue: key).flatMap { keyboard.modifiers.mode($0) }
-        return KeyChrome(mode: mode, danger: key == "Ctrl-C")
     }
 
     /// `.keybar.more-keys`: a 12 wide fade into the chrome and a small chevron just left of the Enter column.
@@ -176,6 +152,50 @@ struct ShortcutStrip: View {
         }
         .allowsHitTesting(false)
     }
+}
+
+/// One key of the strip or the panel: Mac symbols for Tab, the modifiers and Del, names for the rest, a chord as its modifier symbols then
+/// its base key, and a custom shortcut by its name, cut with an ellipsis (INPUT-43).
+struct KeyCap: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var keyboard: KeyboardState
+    let key: ShortcutKeys.Key
+    let width: CGFloat
+    let height: CGFloat
+
+    var body: some View {
+        let isCustom = key.id.hasPrefix("custom-")
+        let mode = Modifier(rawValue: key.key).flatMap { keyboard.modifiers.mode($0) }
+        Button { press() } label: {
+            label.frame(width: width, height: height).modifier(KeyChrome(mode: mode, danger: key.key == "Ctrl-C"))
+        }
+        .buttonStyle(.plain).disabled(!model.connected).opacity(model.connected ? 1 : 0.45)
+        .accessibilityLabel(key.label)
+        .accessibilityIdentifier(isCustom ? "shortcut-\(key.label)" : "key-\(key.key)")
+    }
+
+    /// The web client's `sendKey`: a modifier key cycles its modifier; any other key goes out with the armed modifiers in front.
+    private func press() {
+        if let modifier = Modifier(rawValue: key.key) { keyboard.modifiers.tap(modifier); return }
+        model.activeSession?.send(.key(InputRouting.key(key.key, modifiers: keyboard.modifiers.consume())))
+    }
+
+    @ViewBuilder private var label: some View {
+        if key.label != key.key {
+            Text(key.label).font(.system(size: 12, design: .monospaced)).lineLimit(1).truncationMode(.tail)
+        } else if case .chord(let modifiers, let base) = ShortcutKeys.parts(of: key.key) {
+            HStack(spacing: 2) {
+                ForEach(modifiers, id: \.self) { icon($0.rawValue) }
+                Text(base).font(.system(size: 12, design: .monospaced))
+            }
+        } else if WebIcon.keyPaths[key.key] != nil || Modifier(rawValue: key.key) != nil {
+            icon(key.key)
+        } else {
+            Text(key.key).font(.system(size: 12, design: .monospaced)).lineLimit(1)
+        }
+    }
+
+    private func icon(_ name: String) -> some View { WebIcon(name: .key(name), size: 18, lineWidth: name == "Shift" ? 2 : 1.8) }
 }
 
 /// `.key`, `.key.active`, `.key.locked` and `.key.danger` (STYLE-110 to STYLE-113).

@@ -116,6 +116,13 @@ private struct HandleAndPills: View {
                 selectionPill(session)
             case let key where key.hasPrefix("key:"):
                 Pill(title: String(key.dropFirst(4)), label: String(key.dropFirst(4)), enabled: model.connected) { sendKey(String(key.dropFirst(4))) }
+            case let slot where slot.hasPrefix("snippet:"):
+                // A snippet slot pastes the snippet's text, clearing one-shot modifiers (FLOAT-64); a removed one says so (FLOAT-65).
+                if let snippet = settings.record.customSnippets.first(where: { $0.id == String(slot.dropFirst(8)) }) {
+                    Pill(title: snippet.name, label: snippet.name, enabled: model.connected) { _ = keyboard.modifiers.consume(); session?.send(.paste(snippet.text)) }
+                } else {
+                    Pill(title: "Removed action", label: "Removed action", enabled: true) { model.toast("This saved action was removed. Choose another in Settings.") }
+                }
             default:
                 Pill(title: "Removed action", label: "Removed action", enabled: true) { model.toast("This saved action was removed. Choose another in Settings.") }
             }

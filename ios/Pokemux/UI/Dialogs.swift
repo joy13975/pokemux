@@ -120,6 +120,10 @@ private struct DialogContent: View {
             CloseWorkspaceDialog(model: model, id: id, name: name, window: window)
         case .tabActions(let workspace, let surface):
             TabActionsDialog(model: model, workspace: workspace, surface: surface)
+        case .shortcutForm(let id):
+            ShortcutFormDialog(model: model, settings: model.settings, id: id, snippet: false)
+        case .snippetForm(let id):
+            ShortcutFormDialog(model: model, settings: model.settings, id: id, snippet: true)
         case .interrupt(let session, let tab, let workspace):
             DialogFrame(title: "Interrupt this terminal?", close: close) {
                 VStack(alignment: .leading, spacing: 0) {
