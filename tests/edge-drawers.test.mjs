@@ -176,17 +176,17 @@ test('releasing a swipe does nothing, then switches tab over a wide zone, then o
  for(const [index,[distance,outcome]] of outcomes.entries())if(index)assert.ok(rank[outcome]>=rank[outcomes[index-1][1]],`${distance} px gives ${outcome} after ${outcomes[index-1][1]}`);
  const tab=outcomes.filter(([,outcome])=>outcome==='tab').map(([distance])=>distance),drawer=outcomes.filter(([,outcome])=>outcome==='drawer').map(([distance])=>distance);
  assert.ok(tab[0]<=.12*short,`A short swipe already switches tab (from ${tab[0]} px)`);
- assert.ok(tab.at(-1)-tab[0]>=.25*short,`The tab zone is at least a quarter of the short side wide (${tab[0]}-${tab.at(-1)} px)`);
- assert.ok(drawer[0]>=.4*short,`The drawer takes a deliberate pull (from ${drawer[0]} px)`);
+ assert.ok(drawer[0]-tab[0]>=.14*short,`The tab zone stays wide, over a seventh of the short side (${tab[0]} to ${drawer[0]} px; the zone that felt too short was ${.12*short} px)`);
+ assert.ok(drawer[0]>=.22*short&&drawer[0]<=.3*short,`The drawer breaks away after about a quarter of the short side, not the 45% it needed before (from ${drawer[0]} px)`);
  assert.ok(drawer.length&&drawer.at(-1)===320,'A long pull ends in the drawer');
 });
 test('the chip fills ahead of the finger and then stays put while the finger keeps going',()=>{
  zones(({w,wrap,guide,active})=>{
   pointer(w,wrap,'pointerdown',300,400);pointer(w,wrap,'pointermove',290,400);
   const early=guideProgress(guide);assert.ok(early>.3&&!guide.hasAttribute('data-armed'),`10 px already fills the chip a good way (${early})`);
-  pointer(w,wrap,'pointermove',262,400);pointer(w,wrap,'pointermove',150,400);
+  pointer(w,wrap,'pointermove',262,400);pointer(w,wrap,'pointermove',230,400);
   assert.equal(guide.hasAttribute('data-armed'),true,'The chip stays armed across the tab zone');assert.equal(guideProgress(guide),1);
-  pointer(w,wrap,'pointerup',150,400);assert.equal(active(),'owned-next');
+  pointer(w,wrap,'pointerup',230,400);assert.equal(active(),'owned-next');
  });
 });
 test('once armed, the chip outline fills in step with the pull toward the drawer and the drawer takes over when it is full',()=>{
@@ -195,24 +195,24 @@ test('once armed, the chip outline fills in step with the pull toward the drawer
   const fill=()=>Number(guide.querySelector('.swipe-break-fill').getAttribute('stroke-dasharray').split(' ')[0]);
   pointer(w,wrap,'pointerdown',380,400);
   const readings=[];
-  for(const distance of [20,34,70,105,140,170]){pointer(w,wrap,'pointermove',380-distance,400);readings.push([distance,fill()])}
+  for(const distance of [20,34,50,70,85,95]){pointer(w,wrap,'pointermove',380-distance,400);readings.push([distance,fill()])}
   assert.deepEqual(readings.slice(0,2).map(([,value])=>value),[0,0],'Nothing fills before the tab change is armed');
   for(let index=2;index<readings.length;index++)assert.ok(readings[index][1]>readings[index-1][1],`The outline keeps filling (${readings[index-1]} then ${readings[index]})`);
-  assert.ok(Math.abs(readings[3][1]-(105-35.1)/(175.5-35.1))<.01,`Halfway through the plateau the outline is half full (${readings[3][1]})`);
+  assert.ok(Math.abs(readings[3][1]-(70-35.1)/(97.5-35.1))<.01,`Halfway through the plateau the outline is half full (${readings[3][1]})`);
   assert.ok(readings.at(-1)[1]>.9&&readings.at(-1)[1]<1,'Just before the break-away it is nearly full');
   assert.match(guide.querySelector('.swipe-break-track').getAttribute('d'),/^M0 1\.5H172A26\.5 26\.5 0 0 1 172 54\.5H0$/,'The outline follows the chip from its screen edge around the rounded end');
-  pointer(w,wrap,'pointermove',380-180,400);
+  pointer(w,wrap,'pointermove',380-112,400);
   assert.equal(guide.hidden,true);assert.equal(dialog.open,true,'A full outline hands over to the drawer');
-  pointer(w,wrap,'pointercancel',200,400);
+  pointer(w,wrap,'pointercancel',268,400);
  });
 });
 test('past the break the drawer follows the finger and fades in while releasing already opens it',()=>{
  zones(({w,d,wrap,active,guide,dialog})=>{
-  pointer(w,wrap,'pointerdown',380,400);pointer(w,wrap,'pointermove',180,400);
+  pointer(w,wrap,'pointerdown',380,400);pointer(w,wrap,'pointermove',250,400);
   assert.equal(dialog.open,true);assert.equal(guide.hidden,true);
-  assert.equal(Number(dialog.style.getPropertyValue('--drawer-progress')),200/300,'The drawer edge sits at the finger');
-  const partial=Number(fades(d).drawer);assert.ok(partial>=.1&&partial<1,`Just past the break the drawer is part-way through its fade (${partial})`);
-  pointer(w,wrap,'pointerup',180,400);
+  assert.equal(Number(dialog.style.getPropertyValue('--drawer-progress')),130/300,'The drawer edge sits at the finger');
+  const partial=Number(fades(d).drawer);assert.ok(Math.abs(partial-(.1+.9*(130-97.5)/58.5))<.01,`Just past the break the drawer is part-way through its fade (${partial})`);
+  pointer(w,wrap,'pointerup',250,400);
   assert.equal(dialog.dataset.modal,'true','Releasing part-way through the fade still opens the drawer');assert.equal(fades(d).drawer,'','An open drawer keeps no swipe fade');assert.equal(active(),'owned-surface');
  });
 });
@@ -252,11 +252,11 @@ test('reversing below the drawer zone withdraws the drawer and re-arms the tab c
 });
 test('the zones scale with the short screen side, so landscape uses the same distances',()=>{
  zones(({w,d,wrap})=>{
-  pointer(w,wrap,'pointerdown',300,300);pointer(w,wrap,'pointermove',150,300);
-  assert.equal(d.querySelector('#dialog').open,false,'150 px is still the tab zone on a 390 px short side, though it is under a fifth of the 844 px width');
-  pointer(w,wrap,'pointermove',60,300);
-  assert.equal(d.querySelector('#dialog').open,true,'240 px passes the break whatever the screen width');
-  pointer(w,wrap,'pointercancel',60,300);
+  pointer(w,wrap,'pointerdown',300,300);pointer(w,wrap,'pointermove',210,300);
+  assert.equal(d.querySelector('#dialog').open,false,'90 px is still the tab zone on a 390 px short side');
+  pointer(w,wrap,'pointermove',180,300);
+  assert.equal(d.querySelector('#dialog').open,true,'120 px passes the break whatever the screen width, though it is only 14% of the 844 px width');
+  pointer(w,wrap,'pointercancel',180,300);
  },{screen:{width:844,height:390}});
 });
 test('a second contact interrupts a tab swipe and clears the indicator',()=>{

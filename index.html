@@ -239,7 +239,7 @@ function bindEdgeDrawers(){
  const sidebar=$('sidebar'),dialog=$('dialog'),layer=$('edgeLayer'),guide=$('swipeGuide'),titleText=guide.querySelector('.swipe-title'),chip=guide.querySelector('.swipe-chip'),breakSvg=guide.querySelector('.swipe-break'),breakPaths=breakSvg.querySelectorAll('path');
  // Fractions of the screen's short side. A tab change arms early and stays armed across a wide plateau, so overshooting
  // does not matter; only a clearly longer pull breaks away into the drawer, which then fades in over the next stretch.
- const swipeZone={tab:.09,drawer:.45,opaque:.6,fadeFloor:.1};
+ const swipeZone={tab:.09,drawer:.25,opaque:.4,fadeFloor:.1};
  const clearContact=()=>{edgeContact=null;guide.hidden=true};
  const abandon=()=>{if(edgeContact?.preview)finishEdgeDrawer(edgeContact,true);clearContact()};
  // The chip's outline, from its screen edge around the rounded end, fills as the pull nears the drawer's break-away.
