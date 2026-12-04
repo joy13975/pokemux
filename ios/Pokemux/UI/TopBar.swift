@@ -24,10 +24,7 @@ struct TopBar: View {
                 .buttonStyle(IconButtonStyle())
                 .accessibilityLabel("Workspaces")
             TabStrip(model: model)
-            Menu {
-                Button("New tab") { Task { await model.newTab() } }
-                Button("Sign out", role: .destructive) { Task { await model.logout() } }
-            } label: { Image(systemName: "ellipsis") }
+            Button { withAnimation(.easeOut(duration: 0.2)) { model.openDrawer(.right) } } label: { Image(systemName: "ellipsis") }
                 .buttonStyle(IconButtonStyle())
                 .accessibilityLabel("Menu")
         }

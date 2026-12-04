@@ -85,21 +85,23 @@ final class SwipeZonesTests: XCTestCase {
     private let side: CGFloat = 400
 
     func testShortSwipeArmsTheAdjacentTabOnlyAtFullDistance() {
-        XCTAssertEqual(SwipeZones.state(dx: -26, shortSide: side, hasPrevious: true, hasNext: true), .tab(direction: 1, progress: 0.5, armed: false))
-        XCTAssertEqual(SwipeZones.state(dx: -52, shortSide: side, hasPrevious: true, hasNext: true), .tab(direction: 1, progress: 1, armed: true))
+        XCTAssertEqual(SwipeZones.state(dx: -13, shortSide: side, hasPrevious: true, hasNext: true), .tab(direction: 1, progress: 0.5, armed: false))
+        XCTAssertEqual(SwipeZones.state(dx: -26, shortSide: side, hasPrevious: true, hasNext: true), .tab(direction: 1, progress: 1, armed: true))
     }
 
-    func testRightSwipePastAQuarterPullsTheSidebarAndOpensPastFortyPercent() {
-        XCTAssertEqual(SwipeZones.state(dx: 120, shortSide: side, hasPrevious: true, hasNext: true), .drawer(distance: 120, opens: false))
-        XCTAssertEqual(SwipeZones.state(dx: 170, shortSide: side, hasPrevious: true, hasNext: true), .drawer(distance: 170, opens: true))
+    func testRightSwipeAtTheDrawerZoneOpensTheSidebarOnReleaseWithNoFurtherTravel() {
+        XCTAssertEqual(SwipeZones.state(dx: 49, shortSide: side, hasPrevious: true, hasNext: true), .tab(direction: -1, progress: 1, armed: true))
+        XCTAssertEqual(SwipeZones.state(dx: 50, shortSide: side, hasPrevious: true, hasNext: true), .drawer(.left, distance: 50, opens: true))
     }
 
-    func testRightSwipeWithNoPreviousTabPullsTheSidebarFromTheFirstPixel() {
-        XCTAssertEqual(SwipeZones.state(dx: 10, shortSide: side, hasPrevious: false, hasNext: true), .drawer(distance: 10, opens: false))
+    func testLeftSwipeAtTheDrawerZoneOpensTheMenuOnReleaseWithNoFurtherTravel() {
+        XCTAssertEqual(SwipeZones.state(dx: -50, shortSide: side, hasPrevious: true, hasNext: true), .drawer(.right, distance: 50, opens: true))
     }
 
-    func testLeftSwipeWithNoNextTabDoesNothing() {
-        XCTAssertEqual(SwipeZones.state(dx: -80, shortSide: side, hasPrevious: true, hasNext: false), .idle)
+    func testWithNoTabToSwitchToTheDrawerFollowsFromTheFirstPointButOpensOnlyPastTheTabDistance() {
+        XCTAssertEqual(SwipeZones.state(dx: 10, shortSide: side, hasPrevious: false, hasNext: true), .drawer(.left, distance: 10, opens: false))
+        XCTAssertEqual(SwipeZones.state(dx: 26, shortSide: side, hasPrevious: false, hasNext: true), .drawer(.left, distance: 26, opens: true))
+        XCTAssertEqual(SwipeZones.state(dx: -26, shortSide: side, hasPrevious: true, hasNext: false), .drawer(.right, distance: 26, opens: true))
     }
 }
 

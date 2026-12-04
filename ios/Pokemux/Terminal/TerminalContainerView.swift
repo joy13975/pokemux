@@ -36,8 +36,9 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         input.onMarkedTextChange = { [weak self] in self?.canvas.markedText = $0 }
         input.caretRect = { [weak self] in self?.canvas.cursorRect() ?? .zero }
         addSubview(input)
-        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
-        for pan in [swipePan, wheelPan] { pan.delegate = self; addGestureRecognizer(pan) }
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        addGestureRecognizer(tap)
+        for pan in [swipePan, wheelPan] { pan.delegate = self; addGestureRecognizer(pan); tap.require(toFail: pan) }
         let saved = UserDefaults.standard.double(forKey: Self.fontSizeKey)
         if saved > 0 { canvas.setFontSize(CGFloat(saved)) }
         pinch.addTarget(self, action: #selector(pinched))

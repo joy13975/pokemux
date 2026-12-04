@@ -10,6 +10,7 @@ enum Fixture {
         app.launchArguments = ["-PokemuxOrigin", try env("PMX_ORIGIN"), "-PokemuxSession", try env("PMX_SESSION"),
                                "-PokemuxStartWorkspace", try env("PMX_WORKSPACE"), "-PokemuxStartSurface", try env(surfaceKey)]
         app.launch()
+        XCTAssertTrue(app.buttons["Workspaces"].waitForExistence(timeout: 30), "the app did not reach the connected screen")
         return app
     }
 }

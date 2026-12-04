@@ -1,0 +1,54 @@
+import SwiftUI
+
+/// The web client's right-hand "Pokemux" drawer (`appMenu`): `.dialog` with `.menusection` groups of `.menuaction` buttons.
+struct AppMenu: View {
+    @ObservedObject var model: AppModel
+    var close: () -> Void
+    @State private var naming = false
+    @State private var tabName = "Terminal"
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                section("Terminal", last: true) {
+                    action("New terminal tab") { tabName = "Terminal"; naming = true }
+                    action("Recover last closed tab") { close(); Task { await model.recoverClosedTab() } }
+                }
+            }
+            .padding(18)
+        }
+        .overlay(alignment: .topTrailing) {
+            Button(action: close) { Image(systemName: "xmark") }
+                .buttonStyle(IconButtonStyle())
+                .accessibilityLabel("Close")
+        }
+        .background(Theme.paper.ignoresSafeArea())
+        .overlay(alignment: .leading) { Theme.line.frame(width: 1).ignoresSafeArea() }
+        .accessibilityIdentifier("app-menu")
+        .alert("New terminal tab", isPresented: $naming) {
+            TextField("Name", text: $tabName)
+            Button("Create") { close(); Task { await model.newTab(name: tabName.trimmingCharacters(in: .whitespaces).isEmpty ? "Terminal" : tabName) } }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    /// `.menusection`: 6 pt above, 12 pt below, hairline between sections; `h3` is 11 pt muted.
+    private func section<Content: View>(_ title: String, last: Bool, @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title).font(.system(size: 11)).foregroundStyle(Theme.muted).padding(.bottom, 8)
+            VStack(spacing: 5, content: content)
+        }
+        .padding(.top, 6).padding(.bottom, last ? 0 : 12)
+        .overlay(alignment: .bottom) { if !last { Theme.line.frame(height: 1) } }
+    }
+
+    /// `.menuaction`: 44 pt tall, paper background, hairline border, 7 pt corners, 12 pt text.
+    private func action(_ title: String, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            Text(title).font(.system(size: 12)).foregroundStyle(Theme.ink)
+                .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .background(Theme.paper, in: RoundedRectangle(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.line, lineWidth: 1))
+        }
+    }
+}

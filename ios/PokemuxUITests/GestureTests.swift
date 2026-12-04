@@ -29,12 +29,18 @@ final class GestureTests: XCTestCase {
         try shot("swipe-0-start")
         let sidebarRow = app.buttons.matching(NSPredicate(format: "label CONTAINS 'live browser test'")).firstMatch
         XCTAssertFalse(sidebarRow.exists)
-        drag(app, from: CGVector(dx: 0.7, dy: 0.5), to: CGVector(dx: 0.5, dy: 0.5))
+        drag(app, from: CGVector(dx: 0.7, dy: 0.5), to: CGVector(dx: 0.6, dy: 0.5))
         try shot("swipe-1-after-short-left")
         drag(app, from: CGVector(dx: 0.1, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5))
         Thread.sleep(forTimeInterval: 0.5)
         try shot("swipe-2-after-long-right")
         XCTAssertTrue(sidebarRow.waitForExistence(timeout: 3), "a long swipe right must open the sidebar")
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons["Recover last closed tab"].waitForNonExistence(timeout: 3))
+        drag(app, from: CGVector(dx: 0.9, dy: 0.5), to: CGVector(dx: 0.3, dy: 0.5))
+        Thread.sleep(forTimeInterval: 0.5)
+        try shot("swipe-3-after-long-left")
+        XCTAssertTrue(app.buttons["Recover last closed tab"].waitForExistence(timeout: 3), "a long swipe left must open the menu")
     }
 
     func testWheelGoesToAFullScreenApplicationThatTakesTheMouse() throws {

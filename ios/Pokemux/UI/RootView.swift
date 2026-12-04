@@ -3,28 +3,49 @@ import SwiftUI
 struct RootView: View {
     @StateObject private var model = AppModel()
     @State private var width: CGFloat = 390
-    private var sidebarWidth: CGFloat { min(310, width * 0.86) }
 
-    private var pulledDistance: CGFloat {
-        if case .drawer(let distance, _) = model.swipe { return distance }
+    private var drawerWidth: CGFloat { min(310, width * 0.86) }
+
+    private func pulled(_ edge: SwipeZones.Edge) -> CGFloat {
+        if case .drawer(edge, let distance, _) = model.swipe { return distance }
         return 0
     }
+
+    /// `--drawer-width` and `.app-drawer`: a drawer follows the finger while pulled and slides in from its edge.
+    @ViewBuilder private func drawer(_ edge: SwipeZones.Edge) -> some View {
+        let open = edge == .left ? model.sidebarOpen : model.menuOpen
+        let distance = pulled(edge)
+        if open || distance > 0 {
+            let progress = open ? 1 : min(1, distance / drawerWidth)
+            let hidden = (1 - progress) * drawerWidth
+            Color.black.opacity(0.55 * progress).ignoresSafeArea().onTapGesture { withAnimation(.easeOut(duration: 0.2)) { closeDrawers() } }
+            Group {
+                if edge == .left { Sidebar(model: model) { withAnimation(.easeOut(duration: 0.2)) { closeDrawers() } } } else { AppMenu(model: model) { withAnimation(.easeOut(duration: 0.2)) { closeDrawers() } } }
+            }
+            .frame(width: drawerWidth)
+            .offset(x: edge == .left ? -hidden : hidden)
+            .frame(maxWidth: .infinity, alignment: edge == .left ? .leading : .trailing)
+            .transition(.move(edge: edge == .left ? .leading : .trailing))
+        }
+    }
+
+    private func closeDrawers() { model.sidebarOpen = false; model.menuOpen = false }
 
     var body: some View {
         ZStack(alignment: .leading) {
             Theme.bg.ignoresSafeArea()
             content
-            if model.sidebarOpen || pulledDistance > 0 {
-                let progress = model.sidebarOpen ? 1 : min(1, pulledDistance / sidebarWidth)
-                Color.black.opacity(0.45 * progress).ignoresSafeArea().onTapGesture { withAnimation(.easeOut(duration: 0.2)) { model.sidebarOpen = false } }
-                Sidebar(model: model) { withAnimation(.easeOut(duration: 0.2)) { model.sidebarOpen = false } }
-                    .frame(width: sidebarWidth)
-                    .offset(x: model.sidebarOpen ? 0 : pulledDistance - sidebarWidth)
-                    .transition(.move(edge: .leading))
-            }
+            drawer(.left)
+            drawer(.right)
             if case .tab(let direction, let progress, let armed) = model.swipe, let tab = model.adjacentTab(direction) {
                 SwipeChip(title: tab.title.isEmpty ? "Terminal" : tab.title, progress: progress, armed: armed, leading: direction < 0)
                     .frame(maxWidth: .infinity, alignment: direction < 0 ? .leading : .trailing)
+            }
+            if let notice = model.notice {
+                Toast(text: notice).frame(maxHeight: .infinity, alignment: .bottom).task(id: notice) {
+                    try? await Task.sleep(for: .seconds(4))
+                    if model.notice == notice { model.notice = nil }
+                }
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -43,7 +64,7 @@ struct RootView: View {
             message("Can't reach Pokemux", detail: reason, action: ("Retry", { Task { await model.start() } }))
         case .connected:
             VStack(spacing: 0) {
-                TopBar(model: model) { withAnimation(.easeOut(duration: 0.2)) { model.sidebarOpen = true } }
+                TopBar(model: model) { withAnimation(.easeOut(duration: 0.2)) { model.openDrawer(.left) } }
                 if let workspace = model.workspaceId, let surface = model.surfaceId {
                     TerminalPane(model: model, workspace: workspace, surface: surface).id(surface)
                 } else {
@@ -82,11 +103,7 @@ struct TerminalPane: View {
         VStack(spacing: 0) {
             ZStack(alignment: .bottom) {
                 TerminalScreen(session: session, keyboard: keyboard) { [weak model] event, shortSide in model?.handleSwipe(event, shortSide: shortSide) }
-                if let status = session.status {
-                    Text(status).font(.system(size: 11)).foregroundStyle(Theme.ink)
-                        .padding(.horizontal, 17).padding(.vertical, 11)
-                        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 9)).padding(.bottom, 24).padding(.horizontal, 12)
-                }
+                if let status = session.status { Toast(text: status) }
             }
             if keyboard.wanted { ShortcutDock(keyboard: keyboard, session: session) }
         }
@@ -96,6 +113,19 @@ struct TerminalPane: View {
         }
         .onAppear { session.start() }
         .onDisappear { session.stop() }
+    }
+}
+
+/// `.toast`: a short message over the bottom of the screen.
+struct Toast: View {
+    let text: String
+
+    var body: some View {
+        Text(text).font(.system(size: 11)).foregroundStyle(Theme.ink)
+            .padding(.horizontal, 17).padding(.vertical, 11)
+            .background(Theme.raised, in: RoundedRectangle(cornerRadius: 9)).padding(.bottom, 24).padding(.horizontal, 12)
+            .frame(maxHeight: .infinity, alignment: .bottom)
+            .allowsHitTesting(false)
     }
 }
 

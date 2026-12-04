@@ -11,6 +11,9 @@ final class AppModel: ObservableObject {
     @Published var workspaceId: String?
     @Published var surfaceId: String?
     @Published var sidebarOpen = false
+    @Published var menuOpen = false
+    /// A failed action, shown as a toast; it clears itself.
+    @Published var notice: String?
     @Published private(set) var swipe = SwipeZones.State.idle
     let client: PokemuxClient
     let login: AppLogin
@@ -82,7 +85,12 @@ final class AppModel: ObservableObject {
         return tabs[index + direction]
     }
 
-    /// A horizontal swipe on the terminal: a short one switches tab on release, a long one to the right opens the sidebar.
+    func openDrawer(_ edge: SwipeZones.Edge) {
+        sidebarOpen = edge == .left
+        menuOpen = edge == .right
+    }
+
+    /// A horizontal swipe on the terminal: a short one switches tab on release, a longer one opens the sidebar (right) or the menu (left).
     func handleSwipe(_ event: Swipe, shortSide: CGFloat) {
         func state(_ dx: CGFloat) -> SwipeZones.State {
             SwipeZones.state(dx: dx, shortSide: shortSide, hasPrevious: adjacentTab(-1) != nil, hasNext: adjacentTab(1) != nil)
@@ -94,7 +102,7 @@ final class AppModel: ObservableObject {
             swipe = .idle
             switch state(dx) {
             case .tab(let direction, _, true): surfaceId = adjacentTab(direction)?.id
-            case .drawer(_, true): withAnimation(.easeOut(duration: 0.2)) { sidebarOpen = true }
+            case .drawer(let edge, _, true): withAnimation(.easeOut(duration: 0.2)) { openDrawer(edge) }
             default: break
             }
         case .cancelled:
@@ -130,7 +138,7 @@ final class AppModel: ObservableObject {
         do {
             try await client.post("api/manage", fields, as: PokemuxClient.Empty.self)
             apply(tree: try await client.get("api/tree"))
-        } catch { phase = .failed(error.localizedDescription) }
+        } catch { notice = error.localizedDescription }
     }
 
     func select(workspace id: String) {
@@ -139,14 +147,26 @@ final class AppModel: ObservableObject {
         if let tree { apply(tree: tree) }
     }
 
-    func newTab() async {
+    func newTab(name: String) async {
         guard let window, let workspace else { return }
         do {
-            let created: NewTab = try await client.post("api/manage", ["action": "new-tab", "window_id": window.id, "workspace_id": workspace.id, "name": "Terminal"])
+            let created: NewTab = try await client.post("api/manage", ["action": "new-tab", "window_id": window.id, "workspace_id": workspace.id, "name": name])
             apply(tree: try await client.get("api/tree"))
             surfaceId = created.surfaceId
-        } catch { phase = .failed(error.localizedDescription) }
+        } catch { notice = error.localizedDescription }
     }
 
     private struct NewTab: Decodable { var surfaceId: String }
+    private struct RecoveredTab: Decodable { var workspaceId: String, surfaceId: String }
+
+    /// Reopens the tab closed last, switching to it.
+    func recoverClosedTab() async {
+        guard let window else { return }
+        do {
+            let restored: RecoveredTab = try await client.post("api/manage", ["action": "recover-tab", "window_id": window.id])
+            apply(tree: try await client.get("api/tree"))
+            workspaceId = restored.workspaceId
+            surfaceId = restored.surfaceId
+        } catch { notice = error.localizedDescription }
+    }
 }
