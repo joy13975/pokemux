@@ -31,7 +31,7 @@ struct MenuAction: View {
             HStack(spacing: 16) {
                 Text(title).font(.system(size: 12)).foregroundStyle(Theme.ink)
                 Spacer(minLength: 0)
-                if let hint { Text(hint).font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.muted) }
+                if let hint { Text(hint).font(.mono(10)).foregroundStyle(Theme.muted) }
             }
             .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .background(Theme.paper, in: RoundedRectangle(cornerRadius: 7))
@@ -353,7 +353,7 @@ private struct UpdatesDialog: View {
                     Text(result.title).font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.ink)
                     Text(result.body).font(.system(size: 12)).foregroundStyle(Theme.muted).lineSpacing(5)
                     if let commands = result.commands {
-                        Text(commands).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.ink).textSelection(.enabled)
+                        Text(commands).font(.mono(12)).foregroundStyle(Theme.ink).textSelection(.enabled)
                         if let after = result.after { Text(after).font(.system(size: 12)).foregroundStyle(Theme.muted).lineSpacing(5) }
                     }
                 }

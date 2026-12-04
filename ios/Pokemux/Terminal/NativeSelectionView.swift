@@ -38,7 +38,7 @@ final class NativeSelectionView: UITextView, UITextViewDelegate {
 
     /// Fills the view with the painted rows at the canvas's font and line height, with the glyphs centered in each line as the canvas centers them.
     func load(rows: [String], fontSize: CGFloat, lineHeight: CGFloat) {
-        let font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        let font = MonoFont.regular(fontSize)
         let style = NSMutableParagraphStyle()
         style.minimumLineHeight = lineHeight
         style.maximumLineHeight = lineHeight

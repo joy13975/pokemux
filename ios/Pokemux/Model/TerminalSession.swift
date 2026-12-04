@@ -148,7 +148,7 @@ final class TerminalSession: ObservableObject {
 
     private struct PhoneFitEvent: Decodable { var columns: Int?, rows: Int?, error: String? }
 
-    private func handle(_ event: SSEEvent) throws {
+    func handle(_ event: SSEEvent) throws {
         switch event.name {
         case "open":
             setConnected(true)
@@ -160,8 +160,7 @@ final class TerminalSession: ObservableObject {
             let answer = try client.decode(PhoneFitEvent.self, from: event.data)
             fitPendingOnStream = false
             if let message = answer.error { pause(); toast(message); return }
-            if let columns = answer.columns, let rows = answer.rows { fitted = StreamFit(columns: columns, rows: rows) }
-            paintIfPhoneSized()
+            if let columns = answer.columns, let rows = answer.rows { adopt(fit: StreamFit(columns: columns, rows: rows)) } else { paintIfPhoneSized() }
             restartLease(claim: false)
         case "workspace.updated":
             onTree(try client.decode(Tree.self, from: event.data))
@@ -173,6 +172,14 @@ final class TerminalSession: ObservableObject {
         default:
             break
         }
+    }
+
+    /// The fit the lease or the stream settled on. A frame held back for not matching the old size is painted now: on an idle terminal no
+    /// other frame comes to do it (TERM-135).
+    func adopt(fit: StreamFit?) {
+        let changed = fitted != fit
+        fitted = fit
+        if changed { paintIfPhoneSized() }
     }
 
     /// While a fit is active, a frame of another size is not painted: the last phone-sized frame stays until one matches (TERM-135).
@@ -229,9 +236,8 @@ final class TerminalSession: ObservableObject {
                 case .fitted(let columns, let rows):
                     claim = false
                     let first = fitted == nil
-                    fitted = StreamFit(columns: columns ?? fit.columns, rows: rows ?? fit.rows)
+                    adopt(fit: StreamFit(columns: columns ?? fit.columns, rows: rows ?? fit.rows))
                     if first {
-                        paintIfPhoneSized()
                         if menuStartedFit { menuStartedFit = false; toast("Phone fit · \(fitted!.columns) × \(fitted!.rows)") }
                     }
                     try await Task.sleep(for: .milliseconds(2000))

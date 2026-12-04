@@ -80,6 +80,25 @@ final class NavigationTests: XCTestCase {
         try shot("edge-1-right")
     }
 
+    /// A drawer cannot sit above the system keyboard, so the keyboard steps aside while a drawer is out and returns after; and a pulled drawer
+    /// carries on from where the finger left it instead of sliding in again from its edge.
+    func testTheKeyboardStepsAsideForADrawerAndTheDrawerCarriesOnFromThePull() throws {
+        let app = try Fixture.launch()
+        let window = app.windows.firstMatch
+        Fixture.showKeyboard(app)
+        let plus = app.buttons["Create workspace or group"]
+        // Pull the sidebar out to 70% of its width and let go: the keyboard goes, and the drawer is already mostly out right after release.
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.45)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.45)))
+        let atRelease = plus.exists ? plus.frame.midX : -1000
+        try shot("drawer-0-just-released")
+        XCTAssertGreaterThan(atRelease, 120, "the plus button is already well inside the screen right after release (it was \(atRelease)), not sliding in from the edge")
+        XCTAssertTrue(plus.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3), "the keyboard steps aside while the sidebar is out")
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.3)).tap()
+        XCTAssertTrue(plus.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "and comes back when the sidebar is gone")
+    }
+
     /// gestures.md GEST-43: dragging an open drawer toward its edge follows the finger; half or more out keeps it, less closes it.
     func testDraggingAnOpenSidebarClosedOnlyPastHalfWayAndTheScrimClosesIt() throws {
         let app = try Fixture.launch()

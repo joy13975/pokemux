@@ -10,10 +10,10 @@ final class TerminalCanvasView: UIView {
     /// Text size runs 10...22 (Settings); a local zoom may go below it to fit the whole grid (gestures.md GEST-64, GEST-65).
     static let fontSizes: ClosedRange<CGFloat> = 3...22
     static let defaultFontSize: CGFloat = 12
-    private var regular = UIFont.monospacedSystemFont(ofSize: defaultFontSize, weight: .regular)
-    private var bold = UIFont.monospacedSystemFont(ofSize: defaultFontSize, weight: .bold)
-    private var symbols = SymbolFonts.font(over: .monospacedSystemFont(ofSize: defaultFontSize, weight: .regular))
-    private var boldSymbols = SymbolFonts.font(over: .monospacedSystemFont(ofSize: defaultFontSize, weight: .bold))
+    private var regular = MonoFont.regular(defaultFontSize)
+    private var bold = MonoFont.bold(defaultFontSize)
+    private var symbols = SymbolFonts.font(over: MonoFont.regular(defaultFontSize))
+    private var boldSymbols = SymbolFonts.font(over: MonoFont.bold(defaultFontSize))
     /// `.compact-layout .terminalwrap`: 12 pt above and below the text, none at the sides.
     static let blockPadding: CGFloat = 12
     /// `--terminal-leading`.
@@ -40,17 +40,21 @@ final class TerminalCanvasView: UIView {
 
     func setFontSize(_ size: CGFloat) {
         fontSize = min(max(size, Self.fontSizes.lowerBound), Self.fontSizes.upperBound)
-        regular = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
-        bold = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .bold)
+        regular = MonoFont.regular(fontSize)
+        bold = MonoFont.bold(fontSize)
         symbols = SymbolFonts.font(over: regular)
         boldSymbols = SymbolFonts.font(over: bold)
         (cellWidth, lineHeight) = Self.metrics(forSize: fontSize)
         setNeedsDisplay()
     }
 
-    /// A cell's width and a line's height at a text size.
+    /// A cell's width and a line's height at a text size (the web draws a 16 px Menlo scaled by size / 16, and Menlo's advance is linear).
     static func metrics(forSize size: CGFloat) -> (cellWidth: CGFloat, lineHeight: CGFloat) {
-        (("M" as NSString).size(withAttributes: [.font: UIFont.monospacedSystemFont(ofSize: size, weight: .regular)]).width, size * leading)
+        (advance(at: size), size * leading)
+    }
+
+    private static func advance(at size: CGFloat) -> CGFloat {
+        ("M" as NSString).size(withAttributes: [.font: MonoFont.regular(size)]).width
     }
 
     /// Half the leading above the glyphs, as CSS centers text in its line box.

@@ -11,8 +11,8 @@ final class AppModel: ObservableObject {
     /// Switching workspace or tab releases every modifier (INPUT-35).
     @Published var workspaceId: String? { didSet { if workspaceId != oldValue { keyboard.modifiers = ModifierState() } } }
     @Published var surfaceId: String? { didSet { if surfaceId != oldValue { keyboard.modifiers = ModifierState() } } }
-    @Published var sidebarOpen = false
-    @Published var menuOpen = false
+    @Published var sidebarOpen = false { didSet { stowKeyboardForDrawers() } }
+    @Published var menuOpen = false { didSet { stowKeyboardForDrawers() } }
     /// The one toast: a new message replaces it and it hides 2500 ms after the latest (NAV-133).
     @Published private(set) var notice: String?
     @Published var dialog: AppDialog?
@@ -26,7 +26,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var blockSelecting = false
     /// The update the Mac offers, until the user taps Later for this kind and revision (NAV-107, NAV-108).
     @Published private(set) var updateOffer: UpdateResult?
-    @Published private(set) var swipe = SwipeZones.State.idle
+    @Published private(set) var swipe = SwipeZones.State.idle { didSet { stowKeyboardForDrawers() } }
     let client: PokemuxClient
     let login: AppLogin
     let keyboard = KeyboardState()
@@ -227,6 +227,26 @@ final class AppModel: ObservableObject {
         return sidebarOpen
     }
 
+    /// What the keyboard was showing for when a drawer took it away: the terminal's typing, and the Scratchpad editor.
+    private var stowedKeyboard: (terminal: Bool, scratchpad: Bool)?
+
+    /// A drawer cannot sit above the system keyboard, so the keyboard steps aside while a drawer is out or being pulled, and comes back when
+    /// it is gone. Modifiers stay as they are (this is not the toggle's hide). Updated whenever a drawer or a pull changes.
+    private func stowKeyboardForDrawers() {
+        var pulling = pulledEdge != nil
+        if case .drawer = swipe { pulling = true }
+        let covering = sidebarOpen || menuOpen || pulling
+        if covering, stowedKeyboard == nil, keyboard.active {
+            stowedKeyboard = (keyboard.wanted, scratchpad.editing)
+            keyboard.wanted = false
+            scratchpad.editing = false
+        } else if !covering, let stowed = stowedKeyboard {
+            stowedKeyboard = nil
+            keyboard.wanted = stowed.terminal
+            scratchpad.editing = stowed.scratchpad
+        }
+    }
+
     /// An edge pull in progress: which drawer, and whether releasing now opens it.
     private(set) var pulledEdge: SwipeZones.Edge?
     private(set) var edgePullOpens = false
@@ -252,11 +272,16 @@ final class AppModel: ObservableObject {
         case .moved(let dx):
             swipe = state(dx)
         case .ended(let dx):
-            swipe = .idle
-            switch state(dx) {
-            case .tab(let direction, _, true): surfaceId = adjacentTab(direction)?.id
-            case .drawer(let edge, _, true): withAnimation(Motion.settle) { openDrawer(edge) }
-            default: break
+            // The pull ends and the drawer opens in one transaction, so the drawer carries on from where the finger left it instead of
+            // leaving and sliding in again from its edge.
+            let result = state(dx)
+            withAnimation(Motion.settle) {
+                swipe = .idle
+                switch result {
+                case .tab(let direction, _, true): surfaceId = adjacentTab(direction)?.id
+                case .drawer(let edge, _, true): openDrawer(edge)
+                default: break
+                }
             }
         case .cancelled:
             swipe = .idle

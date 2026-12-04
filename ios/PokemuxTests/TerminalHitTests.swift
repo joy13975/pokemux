@@ -141,3 +141,27 @@ final class ScrollPositionTests: XCTestCase {
         XCTAssertFalse(session.followsCursor, "dropped input does not move the view")
     }
 }
+
+/// terminal.md TERM-135: a frame of another size waits for the fit, and is painted as soon as the fit says that size.
+@MainActor
+final class FitHoldTests: XCTestCase {
+    private func frame(columns: Int, revision: Int) -> SSEEvent {
+        SSEEvent(name: "terminal.render_grid", data: """
+        {"format":"cmux.render-grid.v1","render_epoch":"E","render_revision":\(revision),"full":true,"rows":3,"columns":\(columns),
+         "active_screen":"primary","row_spans":[],"scrollback_rows":0,"scrollback_spans":[]}
+        """)
+    }
+
+    func testAHeldFrameIsPaintedWhenTheFitCatchesUpWithoutWaitingForAnotherFrame() throws {
+        let session = TerminalSession(client: PokemuxClient(origin: URL(string: "http://localhost:1")!), sizing: PhoneSizing(), workspace: "w", surface: "s", onTree: { _ in }, onSignedOut: {})
+        session.adopt(fit: StreamFit(columns: 10, rows: 3))
+        try session.handle(frame(columns: 10, revision: 1))
+        XCTAssertEqual(session.grid.columns, 10)
+        // The terminal is resized (keyboard, Scratchpad): its frames no longer match the fit, so the last matching frame stays.
+        try session.handle(frame(columns: 12, revision: 2))
+        XCTAssertEqual(session.grid.columns, 10, "held while the fit says 10")
+        // The fit then says 12: nothing else arrives on an idle terminal, so it must paint now.
+        session.adopt(fit: StreamFit(columns: 12, rows: 3))
+        XCTAssertEqual(session.grid.columns, 12, "painted as soon as the fit matches")
+    }
+}

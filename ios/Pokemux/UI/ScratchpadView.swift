@@ -28,7 +28,8 @@ struct ScratchpadLayer: View {
     var body: some View {
         // The open Send options rise above the keyboard toggle (SCRATCH-31).
         ZStack(alignment: .topTrailing) {
-            keyboardToggle.zIndex(0.5)
+            // The toggle is taller than the grip beside it; it takes no layout height, so the dock is only as tall as its grips.
+            keyboardToggle.frame(height: 0, alignment: .top).zIndex(0.5)
             layer.zIndex(menuOpen ? 1 : 0)
         }
     }
@@ -104,7 +105,7 @@ private struct ScratchEditorRow: View {
             ScratchEditor(model: model, keyboard: keyboard, scratchpad: scratchpad, fontSize: fontSize)
                 .overlay(alignment: .topLeading) {
                     if scratchpad.text.isEmpty {
-                        Text("Write here…").font(.system(size: fontSize, design: .monospaced)).foregroundStyle(Theme.muted)
+                        Text("Write here…").font(.mono(fontSize)).foregroundStyle(Theme.muted)
                             .padding(.vertical, 3 + fontSize * (TerminalCanvasView.leading - 1) / 2).padding(.horizontal, 9).allowsHitTesting(false)
                     }
                 }
@@ -285,7 +286,7 @@ private struct ScratchEditor: UIViewRepresentable {
         let style = NSMutableParagraphStyle()
         style.minimumLineHeight = fontSize * TerminalCanvasView.leading
         style.maximumLineHeight = style.minimumLineHeight
-        let attributes: [NSAttributedString.Key: Any] = [.font: UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular), .foregroundColor: UIColor(Theme.ink), .paragraphStyle: style]
+        let attributes: [NSAttributedString.Key: Any] = [.font: MonoFont.regular(fontSize), .foregroundColor: UIColor(Theme.ink), .paragraphStyle: style]
         view.typingAttributes = attributes
         if view.text != scratchpad.text { view.attributedText = NSAttributedString(string: scratchpad.text, attributes: attributes) }
         view.onBackspaceAtStart = { [model, keyboard] in model.activeSession?.send(.key(InputRouting.key("Backspace", modifiers: keyboard.modifiers.consume()))) }

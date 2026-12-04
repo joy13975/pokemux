@@ -83,9 +83,9 @@ struct RootView: View {
                     model.pullEdge(edge, distance: min(inward, drawerWidth), opens: inward / drawerWidth >= 0.5)
                 }
                 .onEnded { _ in
+                    // Ending the pull and opening the drawer in one transaction keeps the drawer moving from where the finger left it.
                     let opens = model.edgePullOpens
-                    model.endEdgePull()
-                    if opens { Motion.settle { model.openDrawer(edge) } }
+                    Motion.settle { model.endEdgePull(); if opens { model.openDrawer(edge) } }
                 }
                 .trackingTouch($edgeTouch, completed: $edgeDone))
             .onTouchCancelled(edgeTouch, completed: $edgeDone) { model.endEdgePull() }
@@ -229,7 +229,7 @@ struct BrowserPlaceholder: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(tab.url ?? tab.title).font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.ink)
+            Text(tab.url ?? tab.title).font(.mono(11)).foregroundStyle(Theme.ink)
                 .padding(10).frame(maxWidth: 380, alignment: .leading)
                 .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.line, lineWidth: 1))
             Text("Browser tab on the Mac. Pokemux currently streams terminal tabs.")

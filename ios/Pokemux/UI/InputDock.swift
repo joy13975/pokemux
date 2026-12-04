@@ -185,16 +185,16 @@ struct KeyCap: View {
 
     @ViewBuilder private var label: some View {
         if key.label != key.key {
-            Text(key.label).font(.system(size: 12, design: .monospaced)).lineLimit(1).truncationMode(.tail)
+            Text(key.label).font(.mono(12)).lineLimit(1).truncationMode(.tail)
         } else if case .chord(let modifiers, let base) = ShortcutKeys.parts(of: key.key) {
             HStack(spacing: 2) {
                 ForEach(modifiers, id: \.self) { icon($0.rawValue) }
-                Text(base).font(.system(size: 12, design: .monospaced))
+                Text(base).font(.mono(12))
             }
         } else if WebIcon.keyPaths[key.key] != nil || Modifier(rawValue: key.key) != nil {
             icon(key.key)
         } else {
-            Text(key.key).font(.system(size: 12, design: .monospaced)).lineLimit(1)
+            Text(key.key).font(.mono(12)).lineLimit(1)
         }
     }
 

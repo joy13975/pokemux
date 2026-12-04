@@ -87,7 +87,7 @@ struct KeysPanel: View {
                     Button { insert(snippet) } label: {
                         VStack(alignment: .leading, spacing: 5) {
                             Text(snippet.name).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.ink)
-                            Text(snippet.text.components(separatedBy: .newlines).first ?? "").font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.muted).lineLimit(1)
+                            Text(snippet.text.components(separatedBy: .newlines).first ?? "").font(.mono(10)).foregroundStyle(Theme.muted).lineLimit(1)
                         }
                         .padding(13).frame(maxWidth: .infinity, alignment: .leading)
                         .background(Theme.paper, in: RoundedRectangle(cornerRadius: 9))
