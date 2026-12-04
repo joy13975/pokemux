@@ -52,8 +52,11 @@ enum InputRouting {
         return inputs
     }
 
+    /// The interrupt: Ctrl-C with no other modifier (input.md INPUT-33), which "Confirm Ctrl-C" asks about first.
+    static func isInterrupt(_ key: String) -> Bool { key.lowercased() == "ctrl-c" }
+
     /// Short labels the strip uses for keys the server spells out (`normalizedKey` in index.html).
-    private static let serverNames = ["Esc": "Escape", "Del": "Delete", "PgUp": "PageUp", "PgDn": "PageDown", "Ins": "Insert"]
+    private static let serverNames = ["Esc": "Escape", "Del": "Delete", "PgUp": "PageUp", "PgDn": "PageDown", "Ins": "Insert", "←": "Left", "→": "Right", "↑": "Up", "↓": "Down"]
 
     /// A key with the armed modifiers in front of its own, each named once, as the server spells it (`Shift-Ctrl-C`).
     static func key(_ name: String, modifiers: [Modifier]) -> String {

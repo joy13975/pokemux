@@ -120,6 +120,19 @@ private struct DialogContent: View {
             CloseWorkspaceDialog(model: model, id: id, name: name, window: window)
         case .tabActions(let workspace, let surface):
             TabActionsDialog(model: model, workspace: workspace, surface: surface)
+        case .interrupt(let session, let tab, let workspace):
+            DialogFrame(title: "Interrupt this terminal?", close: close) {
+                VStack(alignment: .leading, spacing: 0) {
+                    (Text("Send Ctrl-C to ") + Text(tab).bold().foregroundColor(Theme.ink) + Text(" in ") + Text(workspace).bold().foregroundColor(Theme.ink) + Text("."))
+                        .font(.system(size: 12)).foregroundStyle(Theme.muted).lineSpacing(5)
+                    HStack(spacing: 7) {
+                        Spacer()
+                        DialogButton(title: "Cancel", action: close)
+                        DialogButton(title: "Send Ctrl-C", kind: .danger) { model.dialog = nil; session.sendConfirmedInterrupt() }
+                    }
+                    .padding(.top, 20)
+                }
+            }
         case .inbox:
             InboxDialog(model: model)
         case .host:
@@ -130,8 +143,12 @@ private struct DialogContent: View {
                     HStack { Spacer(); DialogButton(title: "Reconnect", kind: .primary) { model.dialog = nil; Task { await model.start() } } }
                 }
             }
-        case .updates, .review, .settings:
-            EmptyView()
+        case .updates:
+            UpdatesDialog(model: model)
+        case .review:
+            ReviewDialog(model: model)
+        case .settings:
+            SettingsDialog(model: model, settings: model.settings)
         }
     }
 }
@@ -317,6 +334,44 @@ private struct InboxDialog: View {
                     }
                 }
             }
+        }
+    }
+}
+
+private struct UpdatesDialog: View {
+    @ObservedObject var model: AppModel
+    @State private var result: UpdateResult?
+
+    var body: some View {
+        DialogFrame(title: "Updates", close: { model.dialog = nil }) {
+            if let result {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(result.title).font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.ink)
+                    Text(result.body).font(.system(size: 12)).foregroundStyle(Theme.muted).lineSpacing(5)
+                    if let commands = result.commands {
+                        Text(commands).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.ink).textSelection(.enabled)
+                        if let after = result.after { Text(after).font(.system(size: 12)).foregroundStyle(Theme.muted).lineSpacing(5) }
+                    }
+                }
+            } else {
+                Text("Checking for updates…").font(.system(size: 12)).foregroundStyle(Theme.muted)
+            }
+        }
+        .task { result = await model.checkForUpdates() }
+    }
+}
+
+private struct ReviewDialog: View {
+    @ObservedObject var model: AppModel
+    @State private var text: String?
+
+    var body: some View {
+        DialogFrame(title: "Review changes", close: { model.dialog = nil }) {
+            Text(text ?? "Loading…").font(.system(size: 12)).foregroundStyle(text == nil ? Theme.muted : Theme.ink).lineSpacing(5)
+                .textSelection(.enabled)
+        }
+        .task {
+            do { text = try await model.client.text("REVIEW.md") } catch { text = error.localizedDescription }
         }
     }
 }

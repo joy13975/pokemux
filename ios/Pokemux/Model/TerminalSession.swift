@@ -44,6 +44,9 @@ final class TerminalSession: ObservableObject {
 
     var hasWantedSize: Bool { wanted != nil }
 
+    /// The Mac's update status, pushed when the stream opens and whenever it changes (NAV-105).
+    var onUpdateStatus: ((UpdateStatus?) -> Void)?
+
     /// Shown in the app's one toast.
     var onToast: ((String) -> Void)?
     /// Called after a frame is painted.
@@ -159,6 +162,9 @@ final class TerminalSession: ObservableObject {
             restartLease(claim: false)
         case "workspace.updated":
             onTree(try client.decode(Tree.self, from: event.data))
+        case "update.status":
+            // A status that fails to read is shown and does not disconnect (TERM-38).
+            do { onUpdateStatus?(try client.decode(UpdateStatus?.self, from: event.data)) } catch { toast(error.localizedDescription) }
         case "disconnected":
             throw StreamEnded()
         default:
@@ -277,15 +283,27 @@ final class TerminalSession: ObservableObject {
     /// The view keeps the cursor row in sight after typed input and sends, until the user scrolls (terminal.md TERM-82).
     var followsCursor = false
 
+    /// Asked before an interrupt is sent: true means it was held back for the user to confirm (INPUT-33).
+    var holdsInterrupt: ((TerminalSession) -> Bool)?
+
     /// Input is dropped, not queued, while the connection is down (INPUT-100).
     func send(_ input: Input) {
         queued += 1
         guard connected else { finish(1, failed: true); return }
+        if case .key(let key) = input, InputRouting.isInterrupt(key), holdsInterrupt?(self) == true { finish(1, failed: true); return }
         switch input { case .scroll, .mouse: break; default: followsCursor = true }
         queue.append(input)
         guard !draining else { return }
         draining = true
         Task { await drain() }
+    }
+
+    /// Sends the interrupt the user confirmed, past the gate.
+    func sendConfirmedInterrupt() {
+        let gate = holdsInterrupt
+        holdsInterrupt = nil
+        send(.key("Ctrl-C"))
+        holdsInterrupt = gate
     }
 
     /// Queues inputs behind everything already queued and reports whether all of them were delivered.

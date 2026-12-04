@@ -34,12 +34,15 @@ struct SwipeZones {
 
 /// Turns finger travel into whole wheel lines, keeping the fraction for the next move.
 struct WheelAccumulator {
-    static let pointsPerLine: CGFloat = 12
+    /// One line is 24 / Sensitivity points of travel: 12 at the default 2× (gestures.md GEST-54).
+    var pointsPerLine: CGFloat
     private var remainder: CGFloat = 0
+
+    init(pointsPerLine: CGFloat = 12) { self.pointsPerLine = pointsPerLine }
 
     /// Finger travel down is positive, and scrolls toward earlier output.
     mutating func lines(forTravel points: CGFloat) -> Int {
-        remainder += points / Self.pointsPerLine
+        remainder += points / pointsPerLine
         let whole = remainder.rounded(.towardZero)
         remainder -= whole
         return Int(whole)
@@ -51,14 +54,17 @@ struct WheelAccumulator {
 /// Coasting after the finger lifts: velocity decays exponentially with time constant `tau`.
 struct Momentum {
     let tau: CGFloat
+    let pointsPerLine: CGFloat
     private(set) var velocity: CGFloat
 
-    init(velocity: CGFloat, inertia: CGFloat = 50) {
+    /// Inertia 0 turns coasting off; the time constant is 6 ms per point of Inertia (GEST-62).
+    init(velocity: CGFloat, inertia: CGFloat = 50, pointsPerLine: CGFloat = 12) {
         self.velocity = velocity
+        self.pointsPerLine = pointsPerLine
         tau = inertia * 6 / 1000
     }
 
-    var isMoving: Bool { abs(velocity) * tau / WheelAccumulator.pointsPerLine >= 0.5 }
+    var isMoving: Bool { tau > 0 && abs(velocity) * tau / pointsPerLine >= 0.5 }
 
     /// Points travelled over `dt` seconds.
     mutating func advance(by dt: CGFloat) -> CGFloat {

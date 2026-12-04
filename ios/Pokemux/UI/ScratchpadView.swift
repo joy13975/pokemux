@@ -4,6 +4,7 @@ import UIKit
 /// `.scratchpad`: the grip row and, when open, the editor with Send (scratchpad.md "Layout").
 struct ScratchpadLayer: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var settings: Settings
     @ObservedObject var keyboard: KeyboardState
     @ObservedObject var scratchpad: Scratchpad
     let space: CGFloat
@@ -12,10 +13,8 @@ struct ScratchpadLayer: View {
     @State private var pull: CGFloat?
     @State private var menuOpen = false
 
-    private var fontSize: CGFloat {
-        let saved = UserDefaults.standard.double(forKey: TerminalContainerView.fontSizeKey)
-        return saved > 0 ? CGFloat(saved) : TerminalCanvasView.defaultFontSize
-    }
+    /// The Scratchpad uses the saved Text size (SCRATCH-26).
+    private var fontSize: CGFloat { CGFloat(model.settings.record.typingSize) }
     private var line: CGFloat { fontSize * TerminalCanvasView.leading }
     /// SCRATCH-24 and SCRATCH-25: three lines, and the most that still leaves the top bar and two terminal lines above.
     private var compact: CGFloat { max(0, min(3 * line + 16, space - dockAbove - DockMetrics.gripHeight)) }

@@ -69,18 +69,19 @@ struct RootView: View {
             message("Can't reach Pokemux", detail: reason, action: ("Retry", { Task { await model.start() } }))
         case .connected:
             VStack(spacing: 0) {
+                if let offer = model.updateOffer, !model.sidebarVisible, !model.keyboard.active { UpdateNotice(model: model, offer: offer) }
                 TopBar(model: model) { withAnimation(.easeOut(duration: 0.2)) { model.openDrawer(.left) } }
                 if let workspace = model.workspaceId, let tab = model.currentTab {
                     VStack(spacing: 0) {
                         if tab.type == "terminal" {
                             TerminalPane(model: model, workspace: workspace, surface: tab.id).id(tab.id)
-                            InputDock(model: model, keyboard: model.keyboard, scratchpad: model.scratchpad, space: paneHeight)
+                            InputDock(model: model, settings: model.settings, keyboard: model.keyboard, scratchpad: model.scratchpad, space: paneHeight)
                         } else {
                             BrowserPlaceholder(tab: tab)
                         }
                     }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { paneHeight = $0 }
-                    .overlay { FloatingLayer(model: model, floating: model.floating, keyboard: model.keyboard, scratchpad: model.scratchpad) }
+                    .overlay { FloatingLayer(model: model, floating: model.floating, keyboard: model.keyboard, scratchpad: model.scratchpad, settings: model.settings) }
                 } else {
                     Spacer(minLength: 0)
                     Text("No terminal in this workspace").foregroundStyle(Theme.muted)
@@ -103,18 +104,20 @@ struct RootView: View {
 struct TerminalPane: View {
     @ObservedObject private var session: TerminalSession
     @ObservedObject private var keyboard: KeyboardState
+    @ObservedObject private var settings: Settings
     private let model: AppModel
 
     init(model: AppModel, workspace: String, surface: String) {
         self.model = model
         keyboard = model.keyboard
+        settings = model.settings
         session = model.session(workspace: workspace, surface: surface)
     }
 
     var body: some View {
         VStack(spacing: 0) {
             if session.lost { ConnectionNotice() }
-            TerminalScreen(session: session, keyboard: keyboard, holdFit: { [model] in model.scratchpad.isOpen }) { [weak model] event, shortSide in model?.handleSwipe(event, shortSide: shortSide) }
+            TerminalScreen(session: session, keyboard: keyboard, settings: model.settings.record, holdFit: { [model] in model.scratchpad.isOpen }) { [weak model] event, shortSide in model?.handleSwipe(event, shortSide: shortSide) }
         }
         .background {
             Color(red: Double(session.grid.background.red) / 255, green: Double(session.grid.background.green) / 255, blue: Double(session.grid.background.blue) / 255)
@@ -133,6 +136,31 @@ struct ConnectionNotice: View {
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 10)
             .background(Color(hex: 0x2b2318))
             .overlay(alignment: .bottom) { Theme.line.frame(height: 1) }
+    }
+}
+
+/// The light strip above the tabs that offers an update from the Mac (STYLE-156, STYLE-157).
+struct UpdateNotice: View {
+    @ObservedObject var model: AppModel
+    let offer: UpdateResult
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(offer.title).font(.system(size: 13, weight: .semibold)).padding(.trailing, 8)
+            Button { model.dialog = .updates } label: {
+                Text("Details").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink)
+                    .padding(.horizontal, 11).frame(minWidth: 44, minHeight: 44).background(Theme.bg, in: RoundedRectangle(cornerRadius: 5))
+            }
+            Button { model.dismissUpdate() } label: {
+                Text("Later").font(.system(size: 13)).padding(.horizontal, 11).frame(minWidth: 44, minHeight: 44)
+            }
+        }
+        .foregroundStyle(Theme.bg)
+        .padding(.leading, 12).padding(.vertical, 4).padding(.trailing, 4)
+        .background(Theme.ink, in: RoundedRectangle(cornerRadius: 7))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 6)
+        .accessibilityElement(children: .contain).accessibilityLabel("Pokemux update")
     }
 }
 

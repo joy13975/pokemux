@@ -26,14 +26,18 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     private let tap = UITapGestureRecognizer()
     private var touchDown: (point: CGPoint, time: TimeInterval)?
     private var pinchStartSize: CGFloat = 0
-    static let fontSizeKey = "terminalFontSize"
-    static let defaultTextSize: CGFloat = 12
-
-    /// The saved Text size; the terminal's size on the phone is requested from it, whatever the local zoom is.
-    private var textSize: CGFloat {
-        let saved = UserDefaults.standard.double(forKey: Self.fontSizeKey)
-        return saved > 0 ? CGFloat(saved) : Self.defaultTextSize
+    /// The device's saved settings; Text size is the size the terminal asks the phone for, whatever the local zoom is.
+    var settings: Customizations = Customizations() {
+        didSet {
+            guard settings.typingSize != oldValue.typingSize else { return }
+            // Moving the Text size slider returns to it at once, clearing a local zoom (GEST-65).
+            manualSize = nil
+            canvas.setFontSize(textSize)
+            scheduleViewportReport(); render()
+        }
     }
+
+    private var textSize: CGFloat { CGFloat(settings.typingSize) }
 
     /// A local zoom (pinch or Zoom toggle) that is never saved; nil shows the saved Text size (GEST-65).
     private(set) var manualSize: CGFloat? { didSet { if manualSize != oldValue { canvas.setFontSize(manualSize ?? textSize); render() } } }
@@ -73,7 +77,6 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         tap.delegate = self
         addGestureRecognizer(tap)
         for pan in [swipePan, wheelPan] { pan.delegate = self; addGestureRecognizer(pan); tap.require(toFail: pan) }
-        canvas.setFontSize(textSize)
         pinch.addTarget(self, action: #selector(pinched))
         addGestureRecognizer(pinch)
         swipePan.addTarget(self, action: #selector(swiped))
@@ -120,7 +123,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     @objc private func wheeled(_ pan: UIPanGestureRecognizer) {
         switch pan.state {
         case .began:
-            stopMomentum(); wheel.reset(); wheelTravel = 0
+            stopMomentum(); wheel = WheelAccumulator(pointsPerLine: 24 / CGFloat(settings.scrollSensitivity)); wheelTravel = 0
         case .changed:
             let travel = pan.translation(in: self).y
             sendWheel(points: travel - wheelTravel, at: pan.location(in: self))
@@ -128,7 +131,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         case .ended:
             momentumPoint = pan.location(in: self)
             let velocity = pan.velocity(in: self).y
-            let coasting = Momentum(velocity: velocity)
+            let coasting = Momentum(velocity: velocity, inertia: CGFloat(settings.scrollInertia), pointsPerLine: wheel.pointsPerLine)
             guard coasting.isMoving else { return }
             momentum = coasting
             let link = CADisplayLink(target: self, selector: #selector(coast))
@@ -193,7 +196,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         if wanted, !input.isFirstResponder, window != nil { _ = input.becomeFirstResponder() }
         if !wanted, input.isFirstResponder { _ = input.resignFirstResponder() }
         // Closing the keyboard returns a local zoom to the saved Text size (GEST-65).
-        if !wanted, keyboardWasWanted { manualSize = nil }
+        if !wanted, keyboardWasWanted, settings.restoreOverview { manualSize = nil }
         keyboardWasWanted = wanted
     }
 
@@ -277,6 +280,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
 struct TerminalScreen: UIViewRepresentable {
     @ObservedObject var session: TerminalSession
     @ObservedObject var keyboard: KeyboardState
+    var settings: Customizations
     var holdFit: () -> Bool
     var onSwipe: (Swipe, CGFloat) -> Void
 
@@ -287,11 +291,13 @@ struct TerminalScreen: UIViewRepresentable {
         view.input.keyboard = keyboard
         view.onSwipe = onSwipe
         view.holdFit = holdFit
+        view.settings = settings
         return view
     }
 
     func updateUIView(_ view: TerminalContainerView, context: Context) {
         _ = session.revision
+        view.settings = settings
         view.render()
         view.syncKeyboard(wanted: keyboard.wanted)
     }

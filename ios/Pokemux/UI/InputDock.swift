@@ -19,6 +19,7 @@ enum DockMetrics {
 /// grips (input.md "Dock layout", scratchpad.md "Layout").
 struct InputDock: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var settings: Settings
     @ObservedObject var keyboard: KeyboardState
     @ObservedObject var scratchpad: Scratchpad
     /// The height of the terminal and the dock together, which bounds the Scratchpad.
@@ -28,7 +29,8 @@ struct InputDock: View {
     @State private var dockHeight: CGFloat = 0
 
     private var landscape: Bool { verticalSizeClass == .compact }
-    private var rows: Int { landscape ? 1 : 2 }
+    /// Settings "Shortcut rows" (1, 2 or 3, default 2); landscape always uses 1 (INPUT-41).
+    private var rows: Int { landscape ? 1 : model.settings.record.shortcutRows }
     private var keyHeight: CGFloat { landscape && keyboard.visible ? DockMetrics.landscapeTypingKeyHeight : DockMetrics.keyHeight }
     private var stripHeight: CGFloat { CGFloat(rows) * keyHeight + CGFloat(rows - 1) * DockMetrics.gap }
     private var gutter: CGFloat { landscape && keyboard.visible ? DockMetrics.railGutter : 0 }
@@ -37,7 +39,7 @@ struct InputDock: View {
         VStack(spacing: 0) {
             shortcutDock
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { dockHeight = $0 }
-            ScratchpadLayer(model: model, keyboard: keyboard, scratchpad: scratchpad, space: space, dockAbove: dockHeight)
+            ScratchpadLayer(model: model, settings: model.settings, keyboard: keyboard, scratchpad: scratchpad, space: space, dockAbove: dockHeight)
         }
         .padding(.horizontal, gutter)
         .background(Theme.chrome.ignoresSafeArea(edges: .bottom))

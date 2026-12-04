@@ -8,10 +8,15 @@ struct AppMenu: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                section("Terminal", last: true) {
+                section("Terminal", last: false) {
                     action("New terminal tab") { model.startNewTab() }
                     action(model.recovering ? "Recovering…" : "Recover last closed tab", enabled: model.connected && !model.recovering) { Task { await model.recoverClosedTab() } }
                     if let session = model.activeSession { FitToggle(session: session, close: close) }
+                }
+                section("App", last: true) {
+                    action("Settings") { close(); model.dialog = .settings }
+                    action("Updates") { close(); model.dialog = .updates }
+                    action("Review changes") { close(); model.dialog = .review }
                 }
             }
             .padding(18)

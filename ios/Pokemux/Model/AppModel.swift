@@ -22,12 +22,15 @@ final class AppModel: ObservableObject {
     /// Counts every painted terminal frame while a search is open, so screen-text matches stay current (NAV-17).
     @Published private(set) var screenRevision = 0
     @Published private(set) var recovering = false
+    /// The update the Mac offers, until the user taps Later for this kind and revision (NAV-107, NAV-108).
+    @Published private(set) var updateOffer: UpdateResult?
     @Published private(set) var swipe = SwipeZones.State.idle
     let client: PokemuxClient
     let login: AppLogin
     let keyboard = KeyboardState()
     let scratchpad = Scratchpad()
-    let floating = FloatingState()
+    let settings: Settings
+    let floating: FloatingState
     /// The tab on screen; the dock and the Scratchpad send to it.
     @Published private(set) var activeSession: TerminalSession?
     /// The tab on screen has a live stream and accepts input.
@@ -46,6 +49,9 @@ final class AppModel: ObservableObject {
         #endif
         client = PokemuxClient(origin: origin)
         login = AppLogin(origin: origin)
+        let settings = Settings()
+        self.settings = settings
+        floating = FloatingState(settings: settings)
         client.onUnauthorized = { [weak self] in Task { @MainActor in self?.signOut() } }
     }
 
@@ -80,9 +86,41 @@ final class AppModel: ObservableObject {
                                       onTree: { [weak self] in self?.apply(tree: $0) }, onSignedOut: { [weak self] in self?.signOut() })
         created.onKeyDelivered = { [weak self] in self?.floating.delivered(key: $0) }
         created.onToast = { [weak self] in self?.toast($0) }
+        created.onUpdateStatus = { [weak self] in self?.applyUpdate($0) }
+        created.holdsInterrupt = { [weak self, weak created] session in
+            guard let self, let created, settings.record.confirmInterrupt else { return false }
+            // Naming the tab and workspace at the moment of the request, so the confirmation lands on the same terminal (INPUT-33).
+            let workspace = tree?.windows.flatMap(\.workspaces).first { $0.id == created.workspace }
+            let tab = workspace?.panes.flatMap(\.surfaces).first { $0.id == created.surface }
+            dialog = .interrupt(session: session, tab: tab?.title ?? "Terminal", workspace: workspace?.title ?? "Workspace")
+            return true
+        }
         created.onPaint = { [weak self] in if self?.search.isEmpty == false { self?.screenRevision += 1 } }
         sessions[surface] = created
         return created
+    }
+
+    func applyUpdate(_ status: UpdateStatus?) {
+        let result = UpdateResult(status)
+        updateOffer = result.kind != nil && result.dismissKey != settings.record.dismissedUpdate ? result : nil
+    }
+
+    func dismissUpdate() {
+        guard let key = updateOffer?.dismissKey else { return }
+        settings.update { $0.dismissedUpdate = key }
+        updateOffer = nil
+    }
+
+    /// The Updates dialog asks the Mac for the status on demand; the result also refreshes the notice (NAV-110).
+    func checkForUpdates() async -> UpdateResult {
+        do {
+            let status: UpdateStatus? = try await client.get("api/update-status")
+            applyUpdate(status)
+            return UpdateResult(status)
+        } catch {
+            updateOffer = nil
+            return UpdateResult(title: "Couldn’t check for updates", body: error.localizedDescription)
+        }
     }
 
     /// The lowercase screen text received for a tab this session, for search (navigation.md NAV-16).
@@ -169,6 +207,12 @@ final class AppModel: ObservableObject {
         sidebarOpen = edge == .left
         menuOpen = edge == .right
         if edge == .right || edge == .left { floating.closeWings() }
+    }
+
+    /// The sidebar is open or being pulled out (the update notice is hidden then, STYLE-158).
+    var sidebarVisible: Bool {
+        if case .drawer(.left, _, _) = swipe { return true }
+        return sidebarOpen
     }
 
     func closeDrawers() { sidebarOpen = false; menuOpen = false }

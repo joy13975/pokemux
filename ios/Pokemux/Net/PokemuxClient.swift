@@ -60,6 +60,13 @@ final class PokemuxClient: @unchecked Sendable {
         return try decoder.decode(T.self, from: data)
     }
 
+    /// A plain-text resource such as `/REVIEW.md`.
+    func text(_ path: String) async throws -> String {
+        let (data, response) = try await session.data(for: request(path))
+        try check(data, response)
+        return String(decoding: data, as: UTF8.self)
+    }
+
     @discardableResult
     func post<T: Decodable>(_ path: String, _ json: [String: Any] = [:], as type: T.Type = T.self) async throws -> T {
         let (data, response) = try await session.data(for: request(path, method: "POST", json: json))

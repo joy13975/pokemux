@@ -16,8 +16,11 @@ final class FloatingState: ObservableObject {
     /// Where each control is on screen, so a touch outside them can be told apart.
     var frames = [String: CGRect]()
 
-    init() {
-        let record = Customizations.load()
+    private let settings: Settings
+
+    init(settings: Settings) {
+        self.settings = settings
+        let record = settings.record
         handleFraction = record.floatingPosition.map { CGPoint(x: $0[0], y: $0[1]) } ?? Self.defaultHandle
         joystickFraction = record.joystickPosition.map { CGPoint(x: $0[0], y: $0[1]) } ?? Self.defaultJoystick
         lastShortcut = record.lastShortcut
@@ -32,17 +35,15 @@ final class FloatingState: ObservableObject {
     func moveJoystick(to fraction: CGPoint) { joystickFraction = fraction }
 
     func savePositions() {
-        var record = Customizations.load()
-        record.floatingPosition = [handleFraction.x, handleFraction.y].map(Double.init)
-        record.joystickPosition = [joystickFraction.x, joystickFraction.y].map(Double.init)
-        record.save()
+        settings.update {
+            $0.floatingPosition = [handleFraction.x, handleFraction.y].map(Double.init)
+            $0.joystickPosition = [joystickFraction.x, joystickFraction.y].map(Double.init)
+        }
     }
 
     func delivered(key: String) {
         guard lastShortcut != key else { return }
         lastShortcut = key
-        var record = Customizations.load()
-        record.lastShortcut = key
-        record.save()
+        settings.update { $0.lastShortcut = key }
     }
 }

@@ -55,6 +55,14 @@ final class InputRoutingTests: XCTestCase {
         XCTAssertEqual(InputRouting.key("Escape", modifiers: []), "Escape")
     }
 
+    func testOnlyACtrlCWithNoOtherModifierIsTheInterrupt() {
+        XCTAssertTrue(InputRouting.isInterrupt("Ctrl-C"))
+        XCTAssertTrue(InputRouting.isInterrupt("ctrl-c"))
+        XCTAssertFalse(InputRouting.isInterrupt("Shift-Ctrl-C"))
+        XCTAssertFalse(InputRouting.isInterrupt("Ctrl-A"))
+        XCTAssertFalse(InputRouting.isInterrupt("c"))
+    }
+
     func testAShortcutKeyPutsTheArmedModifiersBeforeItsOwnAndNamesEachOnce() {
         XCTAssertEqual(InputRouting.key("Ctrl-C", modifiers: [.shift]), "Shift-Ctrl-C")
         XCTAssertEqual(InputRouting.key("Ctrl-A", modifiers: [.ctrl]), "Ctrl-A")
@@ -65,6 +73,8 @@ final class InputRoutingTests: XCTestCase {
         XCTAssertEqual(InputRouting.key("Del", modifiers: []), "Delete")
         XCTAssertEqual(InputRouting.key("Esc", modifiers: [.alt]), "Alt-Escape")
         XCTAssertEqual(InputRouting.key("`", modifiers: []), "`")
+        XCTAssertEqual(InputRouting.key("←", modifiers: [.ctrl]), "Ctrl-Left")
+        XCTAssertEqual(InputRouting.key("PgDn", modifiers: []), "PageDown")
     }
 
     func testArrowsAndEscapeAreNamedKeys() {

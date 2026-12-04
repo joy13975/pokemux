@@ -7,6 +7,7 @@ struct FloatingLayer: View {
     @ObservedObject var floating: FloatingState
     @ObservedObject var keyboard: KeyboardState
     @ObservedObject var scratchpad: Scratchpad
+    @ObservedObject var settings: Settings
 
     private static let space = "floating"
     private static let pill = Color(hex: 0x52617a), handleFill = Color(hex: 0x253449), halo = Color(hex: 0x80aaff).opacity(0.145)
@@ -20,9 +21,9 @@ struct FloatingLayer: View {
                 ? FloatingGeometry.openJoystickCenter(FloatingGeometry.center(fraction: floating.joystickFraction, in: space), wings: wings, in: space)
                 : FloatingGeometry.center(fraction: floating.joystickFraction, in: space)
             ZStack(alignment: .topLeading) {
-                if floating.wingsOpen { WingsView(model: model, floating: floating, keyboard: keyboard, center: joystick, wings: wings).zIndex(1) }
-                Joystick(model: model, floating: floating, space: space, center: joystick).zIndex(2)
-                HandleAndPills(model: model, floating: floating, keyboard: keyboard, scratchpad: scratchpad, space: space, center: handle).zIndex(3)
+                if floating.wingsOpen { WingsView(model: model, floating: floating, keyboard: keyboard, center: joystick, wings: wings).compositingGroup().opacity(settings.record.buttonsOpacity).zIndex(1) }
+                Joystick(model: model, floating: floating, space: space, center: joystick).opacity(settings.record.handleOpacity).zIndex(2)
+                HandleAndPills(model: model, floating: floating, keyboard: keyboard, scratchpad: scratchpad, settings: settings, space: space, center: handle).zIndex(3)
             }
             .coordinateSpace(name: Self.space)
             .background(OutsideTouches(floating: floating))
@@ -86,6 +87,7 @@ private struct HandleAndPills: View {
     @ObservedObject var floating: FloatingState
     @ObservedObject var keyboard: KeyboardState
     @ObservedObject var scratchpad: Scratchpad
+    @ObservedObject var settings: Settings
     let space: FloatingGeometry.Space
     let center: CGPoint
     @State private var press: CGPoint?
@@ -98,16 +100,25 @@ private struct HandleAndPills: View {
 
     private struct Pill { let title: String, label: String, enabled: Bool, run: () -> Void }
 
-    /// Zoom toggle, Last-used shortcut, Paste and Toggle keyboard; the selection toggle comes with native selection.
+    /// One pill per slot of the saved Function 1 to 5 list (FLOAT-49, FLOAT-60 to FLOAT-65). The selection toggle is shown disabled
+    /// until native selection exists.
     private var pills: [Pill] {
         let session = model.activeSession
         let last = floating.lastShortcut
-        return [
-            Pill(title: "Zoom toggle", label: "Zoom toggle", enabled: session != nil) { session?.view?.toggleZoom() },
-            Pill(title: last ?? "Last shortcut", label: last.map { "Last-used shortcut: \($0)" } ?? "Last-used shortcut", enabled: session != nil) { repeatLastShortcut() },
-            Pill(title: "Paste", label: "Paste", enabled: session != nil) { paste() },
-            Pill(title: keyboard.active ? "Hide keyboard" : "Show keyboard", label: keyboard.active ? "Hide keyboard" : "Show keyboard", enabled: model.connected) { keyboard.toggle(scratchpad: scratchpad) },
-        ]
+        return settings.record.floatingFunctionList.map { slot in
+            switch slot {
+            case "zoom": Pill(title: "Zoom toggle", label: "Zoom toggle", enabled: session != nil) { session?.view?.toggleZoom() }
+            case "recent": Pill(title: last ?? "Last shortcut", label: last.map { "Last-used shortcut: \($0)" } ?? "Last-used shortcut", enabled: session != nil) { repeatLastShortcut() }
+            case "paste": Pill(title: "Paste", label: "Paste", enabled: session != nil) { paste() }
+            case "keyboard":
+                Pill(title: keyboard.active ? "Hide keyboard" : "Show keyboard", label: keyboard.active ? "Hide keyboard" : "Show keyboard", enabled: model.connected) { keyboard.toggle(scratchpad: scratchpad) }
+            case "selection": Pill(title: "Box select", label: "Switch to native selection", enabled: false) {}
+            case let key where key.hasPrefix("key:"):
+                Pill(title: String(key.dropFirst(4)), label: String(key.dropFirst(4)), enabled: model.connected) { sendKey(String(key.dropFirst(4))) }
+            default:
+                Pill(title: "Removed action", label: "Removed action", enabled: true) { model.toast("This saved action was removed. Choose another in Settings.") }
+            }
+        }
     }
 
     private var centers: [CGPoint] { FloatingGeometry.pillCenters(handle: center, in: space) }
@@ -115,7 +126,15 @@ private struct HandleAndPills: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             if floating.expanded {
-                ForEach(Array(pills.enumerated()), id: \.offset) { index, pill in
+                pillGroup
+            }
+            handle.position(center).opacity(settings.record.handleOpacity)
+        }
+    }
+
+    private var pillGroup: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(pills.enumerated()), id: \.offset) { index, pill in
                     let armed = chosen == index
                     Text(pill.title).font(.system(size: 12)).lineLimit(1).truncationMode(.tail)
                         .foregroundStyle(armed ? Color.white : Theme.ink)
@@ -130,10 +149,9 @@ private struct HandleAndPills: View {
                         .onTapGesture { run(pill) }
                         .accessibilityElement().accessibilityLabel(pill.label).accessibilityAddTraits(.isButton)
                         .accessibilityAction { run(pill) }
-                }
             }
-            handle.position(center)
         }
+        .compositingGroup().opacity(settings.record.buttonsOpacity)
     }
 
     private var handle: some View {
@@ -199,6 +217,12 @@ private struct HandleAndPills: View {
 
     private func repeatLastShortcut() {
         guard let key = floating.lastShortcut else { model.toast("Use a shortcut first"); return }
+        sendKey(key)
+    }
+
+    /// A key slot sends the key exactly as a strip key does (FLOAT-63).
+    private func sendKey(_ key: String) {
+        if let modifier = Modifier(rawValue: key) { keyboard.modifiers.tap(modifier); return }
         model.activeSession?.send(.key(InputRouting.key(key, modifiers: keyboard.modifiers.consume())))
     }
 

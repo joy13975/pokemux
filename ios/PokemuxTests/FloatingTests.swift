@@ -64,3 +64,75 @@ final class CustomizationsTests: XCTestCase {
         XCTAssertNil(json?["floatingFunctions"], "an absent field means the default")
     }
 }
+
+/// navigation.md NAV-102, NAV-103 and floating.md FLOAT-60 to FLOAT-69: the saved values and their defaults.
+final class SettingValuesTests: XCTestCase {
+    func testAbsentFieldsMeanTheDefaults() {
+        let record = Customizations()
+        XCTAssertEqual(record.shortcutRows, 2)
+        XCTAssertEqual(record.typingSize, 12)
+        XCTAssertTrue(record.restoreOverview)
+        XCTAssertFalse(record.confirmInterrupt)
+        XCTAssertEqual(record.scrollSensitivity, 2)
+        XCTAssertEqual(record.scrollInertia, 50)
+        XCTAssertEqual(record.handleOpacity, 1)
+        XCTAssertEqual(record.buttonsOpacity, 1)
+        XCTAssertEqual(record.floatingFunctionList, ["zoom", "recent", "paste", "keyboard", "selection"])
+    }
+
+    func testSavedValuesAreKeptInsideTheirRanges() {
+        var record = Customizations()
+        record.typingSize = 40; XCTAssertEqual(record.typingSize, 22)
+        record.typingSize = 3; XCTAssertEqual(record.typingSize, 10)
+        record.shortcutRows = 9; XCTAssertEqual(record.shortcutRows, 2, "only 1, 2 or 3 are rows")
+        record.scrollSensitivity = 10; XCTAssertEqual(record.scrollSensitivity, 4)
+        record.scrollInertia = 500; XCTAssertEqual(record.scrollInertia, 100)
+    }
+
+    func testTransparencyIsOneMinusItsPercentAndTheButtonsStartEqualToTheHandles() {
+        var record = Customizations()
+        record.floatingTransparency = 30
+        XCTAssertEqual(record.handleOpacity, 0.7, accuracy: 0.0001)
+        XCTAssertEqual(record.buttonsOpacity, 0.7, accuracy: 0.0001, "only the older shared value is saved")
+        record.floatingButtonsTransparency = 10
+        XCTAssertEqual(record.buttonsOpacity, 0.9, accuracy: 0.0001)
+        XCTAssertEqual(record.handleOpacity, 0.7, accuracy: 0.0001, "moving one slider leaves the other")
+        record.floatingTransparency = 99
+        XCTAssertEqual(record.handleOpacity, 0.3, accuracy: 0.0001, "at most 70%")
+    }
+
+    func testOlderFloatingListsMigrate() {
+        var record = Customizations()
+        record.floatingFunctions = ["overview", "copy", "frequent", "scratchpad", "key:Ctrl-W"]
+        XCTAssertEqual(record.floatingFunctionList, ["zoom", "paste", "recent", "selection", "key:Ctrl-W"])
+        record.floatingFunctions = ["zoom", "recent", "paste"]
+        XCTAssertEqual(record.floatingFunctionList, ["zoom", "recent", "paste", "keyboard", "selection"], "a 3-slot list gains keyboard, then selection")
+        record.floatingFunctions = ["zoom", "recent", "paste", "keyboard"]
+        XCTAssertEqual(record.floatingFunctionList.last, "selection")
+    }
+
+    func testTheRecordKeepsTheWebClientsFieldNames() throws {
+        var record = Customizations()
+        record.shortcutRows = 3; record.confirmInterrupt = true; record.restoreOverview = false; record.scrollInertia = 25
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as? [String: Any]
+        XCTAssertEqual(json?["shortcutRows"] as? Int, 3)
+        XCTAssertEqual(json?["confirmInterrupt"] as? Bool, true)
+        XCTAssertEqual(json?["restoreOverview"] as? Bool, false)
+        XCTAssertEqual(json?["scrollInertia"] as? Int, 25)
+    }
+}
+
+final class ScrollSettingsTests: XCTestCase {
+    func testALineIsTwentyFourOverTheSensitivityPoints() {
+        var wheel = WheelAccumulator(pointsPerLine: 24 / 4)
+        XCTAssertEqual(wheel.lines(forTravel: 12), 2, "at 4× a line is 6 pt")
+        wheel = WheelAccumulator(pointsPerLine: 24 / 0.5)
+        XCTAssertEqual(wheel.lines(forTravel: 47), 0, "at 0.5× a line is 48 pt")
+    }
+
+    func testZeroInertiaTurnsCoastingOffAndTheTimeConstantIsSixMillisecondsPerPoint() {
+        XCTAssertFalse(Momentum(velocity: 5000, inertia: 0).isMoving)
+        XCTAssertEqual(Momentum(velocity: 1, inertia: 50).tau, 0.3, accuracy: 0.0001)
+        XCTAssertEqual(Momentum(velocity: 1, inertia: 100).tau, 0.6, accuracy: 0.0001)
+    }
+}
