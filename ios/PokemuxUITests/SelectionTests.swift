@@ -1,0 +1,42 @@
+import XCTest
+
+/// Holds on terminal text, drags a box, copies it, and closes it with a press outside (terminal.md TERM-105 to TERM-118).
+final class SelectionTests: XCTestCase {
+    private func shot(_ name: String) throws {
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(try Fixture.env("PMX_SHOT_DIR"))/\(name).png"))
+    }
+
+    func testHoldDragCopyAndOutsidePressClosesIt() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        Fixture.showKeyboard(app)
+        app.typeText("clear; for i in 01 02 03 04 05 06 07 08 09 10; do echo \"row$i abcdefghij klmnopqrst\"; done\n")
+        Thread.sleep(forTimeInterval: 1.5)
+        Fixture.hideKeyboard(app)
+        let window = app.windows.firstMatch
+        try shot("sel-0-text")
+
+        // Hold on the third text line, then drag down and right without lifting.
+        let from = window.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.2))
+        from.press(forDuration: 0.8, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.28)))
+        let copy = app.buttons["Copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 3), "a hold then a drag shows Copy")
+        let floating = NSPredicate(format: "label == 'Floating functions'")
+        XCTAssertTrue(app.descendants(matching: .any).matching(floating).firstMatch.waitForNonExistence(timeout: 3), "the floating controls are hidden while selecting")
+        try shot("sel-1-box")
+        copy.tap()
+        Thread.sleep(forTimeInterval: 1)
+        try shot("sel-2-copied")
+
+        // A press outside closes the selection and brings the floating controls back.
+        // What was copied is pasted at the prompt through the Paste pill, so the caller reads it back from the shell.
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 3), "a press outside closes the selection")
+        try shot("sel-3-closed")
+        let handle = app.otherElements["Floating functions"].exists ? app.otherElements["Floating functions"] : app.buttons["Floating functions"]
+        XCTAssertTrue(handle.waitForExistence(timeout: 3), "the floating controls are back")
+        handle.tap()
+        (app.buttons["Paste"].exists ? app.buttons["Paste"] : app.otherElements["Paste"]).tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        try shot("sel-4-pasted")
+    }
+}

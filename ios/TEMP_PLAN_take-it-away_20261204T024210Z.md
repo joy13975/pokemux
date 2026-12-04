@@ -26,4 +26,4 @@ Local only: simulator runs, one fixture (/opt/homebrew/bin/node), ordinary token
 Fixture: /Users/joy/code/pokemux-worktrees/fixture-shell-owned (tests/browser-fixture.mjs, state/browser-fixture-info.json)
 
 ## WORK PROGRESS
-Done and committed: dock + Scratchpad (f591981), scroll jump fix (f0037db), floating controls (7e42306), connection loss + phone-size lease + persistent sessions (44673b7). In flight: navigation gaps, starting with the Close workspace confirmation (NAV-34).
+Navigation + dialogs (72f61ec) and Settings/Confirm Ctrl-C/updates (this commit) done and committed. In flight: block selection + copy, then keys panel and snippets/custom shortcuts, tab/workspace drag reorder, Remote Desktop, pull to refresh. Fixture runs on /opt/homebrew/bin/node; stop it with SIGTERM at the end and delete state/ leftovers.

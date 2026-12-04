@@ -21,6 +21,7 @@ final class TerminalInputView: UIView, UITextInput {
     var onMarkedTextChange: ((String) -> Void)?
     var caretRect: () -> CGRect = { .zero }
 
+    var isComposing: Bool { !markedString.isEmpty }
     private(set) var markedString = "" { didSet { if markedString != oldValue { onMarkedTextChange?(markedString) } } }
     private var leavingWindow = false
 

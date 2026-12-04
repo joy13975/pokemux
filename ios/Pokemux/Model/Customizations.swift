@@ -12,6 +12,7 @@ struct Customizations: Codable, Equatable {
     var floatingTransparency: Int?
     var floatingButtonsTransparency: Int?
     var dismissedUpdate: String?
+    private var _blockSelection: Bool?
     private var _shortcutRows: Int?
     private var _typingSize: Int?
     private var _restoreOverview: Bool?
@@ -20,7 +21,7 @@ struct Customizations: Codable, Equatable {
     private var _scrollInertia: Int?
 
     private enum CodingKeys: String, CodingKey {
-        case floatingPosition, joystickPosition, lastShortcut, floatingFunctions, floatingTransparency, floatingButtonsTransparency, dismissedUpdate
+        case _blockSelection = "blockSelection", floatingPosition, joystickPosition, lastShortcut, floatingFunctions, floatingTransparency, floatingButtonsTransparency, dismissedUpdate
         case _shortcutRows = "shortcutRows", _typingSize = "typingSize", _restoreOverview = "restoreOverview"
         case _confirmInterrupt = "confirmInterrupt", _scrollSensitivity = "scrollSensitivity", _scrollInertia = "scrollInertia"
     }
@@ -48,6 +49,8 @@ struct Customizations: Codable, Equatable {
         get { min(max(_typingSize ?? 12, 10), 22) }
         set { _typingSize = newValue }
     }
+    /// Block text selection, on by default (TERM-99). Native selection is not built yet, so nothing turns this off.
+    var blockSelection: Bool { _blockSelection ?? true }
     var restoreOverview: Bool {
         get { _restoreOverview ?? true }
         set { _restoreOverview = newValue }

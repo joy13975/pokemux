@@ -35,6 +35,9 @@ final class TerminalSession: ObservableObject {
     private var draining = false
     /// Inputs ever queued and ever finished (delivered or dropped), and the last finished input that failed; `deliver` waits on them.
     private var queued = 0, finished = 0, lastFailure = 0
+    private var liveStamp = 0, paintedStamp = 0
+    /// The painted grid is the latest frame (a selection needs the screen as the terminal last drew it, TERM-107).
+    var paintedIsCurrent: Bool { paintedStamp == liveStamp }
     private var waiters = [(after: Int, through: Int, resume: (Bool) -> Void)]()
 
     init(client: PokemuxClient, sizing: PhoneSizing, workspace: String, surface: String, onTree: @escaping (Tree) -> Void, onSignedOut: @escaping () -> Void) {
@@ -152,7 +155,7 @@ final class TerminalSession: ObservableObject {
             restartLease(claim: !fitPendingOnStream)
         case "terminal.render_grid":
             let frame = try client.decode(RenderFrame.self, from: event.data)
-            if try live.apply(frame) { paintIfPhoneSized() }
+            if try live.apply(frame) { liveStamp += 1; paintIfPhoneSized() }
         case "phone.fit":
             let answer = try client.decode(PhoneFitEvent.self, from: event.data)
             fitPendingOnStream = false
@@ -176,6 +179,7 @@ final class TerminalSession: ObservableObject {
     private func paintIfPhoneSized() {
         if let fitted, live.columns != fitted.columns || live.rows != fitted.rows { return }
         grid = live.snapshot()
+        paintedStamp = liveStamp
         revision += 1
         onPaint?()
         if leaseTask == nil { restartLease(claim: fitted == nil) }

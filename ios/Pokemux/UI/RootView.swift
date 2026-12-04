@@ -81,7 +81,7 @@ struct RootView: View {
                         }
                     }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { paneHeight = $0 }
-                    .overlay { FloatingLayer(model: model, floating: model.floating, keyboard: model.keyboard, scratchpad: model.scratchpad, settings: model.settings) }
+                    .overlay { if !model.blockSelecting { FloatingLayer(model: model, floating: model.floating, keyboard: model.keyboard, scratchpad: model.scratchpad, settings: model.settings) } }
                 } else {
                     Spacer(minLength: 0)
                     Text("No terminal in this workspace").foregroundStyle(Theme.muted)
@@ -117,7 +117,7 @@ struct TerminalPane: View {
     var body: some View {
         VStack(spacing: 0) {
             if session.lost { ConnectionNotice() }
-            TerminalScreen(session: session, keyboard: keyboard, settings: model.settings.record, holdFit: { [model] in model.scratchpad.isOpen }) { [weak model] event, shortSide in model?.handleSwipe(event, shortSide: shortSide) }
+            TerminalScreen(session: session, keyboard: keyboard, settings: model.settings.record, holdFit: { [model] in model.scratchpad.isOpen }, onSelection: { [model] in model.selectionChanged($0) }) { [weak model] event, shortSide in model?.handleSwipe(event, shortSide: shortSide) }
         }
         .background {
             Color(red: Double(session.grid.background.red) / 255, green: Double(session.grid.background.green) / 255, blue: Double(session.grid.background.blue) / 255)

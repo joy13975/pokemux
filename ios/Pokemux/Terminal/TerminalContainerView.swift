@@ -24,6 +24,14 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     private var momentumPoint = CGPoint.zero
     private let pinch = UIPinchGestureRecognizer()
     private let tap = UITapGestureRecognizer()
+    private let hold = UILongPressGestureRecognizer()
+    private var overlay: BlockSelectionOverlay?
+    /// The grid taken when the selection began; painting stops on it (TERM-109).
+    private var frozenGrid: GridModel?
+    /// Told when a selection opens or closes, and when it starts, so the shell can close what the selection closes (TERM-107, TERM-110).
+    var onSelection: (Bool) -> Void = { _ in }
+    private var suppressTap = false
+    var isSelecting: Bool { overlay != nil }
     private var touchDown: (point: CGPoint, time: TimeInterval)?
     private var pinchStartSize: CGFloat = 0
     /// The device's saved settings; Text size is the size the terminal asks the phone for, whatever the local zoom is.
@@ -76,6 +84,11 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         tap.addTarget(self, action: #selector(tapped))
         tap.delegate = self
         addGestureRecognizer(tap)
+        hold.minimumPressDuration = 0.5
+        hold.allowableMovement = 8
+        hold.delegate = self
+        hold.addTarget(self, action: #selector(held))
+        addGestureRecognizer(hold)
         for pan in [swipePan, wheelPan] { pan.delegate = self; addGestureRecognizer(pan); tap.require(toFail: pan) }
         pinch.addTarget(self, action: #selector(pinched))
         addGestureRecognizer(pinch)
@@ -87,6 +100,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
 
     /// Scrollback scrolls natively; a full-screen application that takes the wheel gets wheel lines instead. A mostly horizontal drag switches tabs or pulls the sidebar.
     override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        if isSelecting, recognizer === swipePan || recognizer === wheelPan || recognizer === pinch { return false }
         guard let pan = recognizer as? UIPanGestureRecognizer else { return true }
         let velocity = pan.velocity(in: self)
         if pan === swipePan { return abs(velocity.x) > 2 * abs(velocity.y) }
@@ -165,18 +179,21 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
 
     override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
-        if newWindow == nil { stopMomentum() }
+        if newWindow == nil { stopMomentum(); closeSelection() }
     }
 
     /// The cell is taken where the finger landed, as the web client does, so a layout shift during the tap cannot move the click.
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if recognizer === tap { touchDown = (touch.location(in: self), touch.timestamp) }
+        // A press anywhere outside the handles and Copy closes the selection and is not also a terminal tap (TERM-118).
+        if recognizer === tap, isSelecting, !(touch.view?.isDescendant(of: overlay!) ?? false) { suppressTap = true; closeSelection() }
         return true
     }
 
     /// A tap opens a link under the finger on the phone; otherwise a full-screen application that takes the mouse gets a click at that
     /// cell if the tap lasted at most 300 ms. A tap never opens the keyboard (INPUT-3).
     @objc private func tapped() {
+        if suppressTap { suppressTap = false; return }
         guard let down = touchDown, let session else { return }
         let grid = session.grid
         let hit = TerminalHit(cellWidth: canvas.cellWidth, lineHeight: canvas.lineHeight, offset: scrollView.contentOffset, padding: TerminalCanvasView.blockPadding,
@@ -189,6 +206,72 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         if grid.mouseReporting, ProcessInfo.processInfo.systemUptime - down.time <= 0.3, let cell, let row = cell.screenRow(hit) {
             session.send(.mouse(col: cell.column, row: row))
         }
+    }
+
+    // MARK: Block selection (terminal.md TERM-105 to TERM-122)
+
+    private var hit: TerminalHit {
+        let grid = frozenGrid ?? session!.grid
+        return TerminalHit(cellWidth: canvas.cellWidth, lineHeight: canvas.lineHeight, offset: scrollView.contentOffset, padding: TerminalCanvasView.blockPadding,
+                           historyLines: canvas.lines.count - grid.screen.count, columns: grid.columns, rows: grid.rows)
+    }
+
+    /// The cell under a point after the edge easing, so the edge cells can be reached from inside the rim (TERM-113).
+    private func easedCell(at point: CGPoint) -> TerminalHit.Cell? {
+        let rimX = BlockSelection.rim(extent: bounds.width), rimY = BlockSelection.rim(extent: bounds.height)
+        let eased = CGPoint(x: BlockSelection.eased(point.x, min: 0, max: bounds.width, rim: rimX), y: BlockSelection.eased(point.y, min: 0, max: bounds.height, rim: rimY))
+        return hit.cell(at: eased)
+    }
+
+    @objc private func held(_ press: UILongPressGestureRecognizer) {
+        guard let session else { return }
+        switch press.state {
+        case .began:
+            guard overlay == nil, settings.blockSelection, !input.isComposing else { press.state = .cancelled; return }
+            let point = press.location(in: self)
+            let cell = hit.cell(at: point)
+            // A held link opens nothing and starts no selection; a tap opens it (TERM-93).
+            if let cell, TerminalLinks.url(in: canvas.lines, line: cell.line, column: cell.column, columns: session.grid.columns) != nil { press.state = .cancelled; return }
+            guard session.paintedIsCurrent else {
+                session.toast("Wait for the terminal to finish drawing, then try Select block again."); press.state = .cancelled; return
+            }
+            guard let cell else { press.state = .cancelled; return }
+            stopMomentum()
+            scrollView.panGestureRecognizer.isEnabled = false
+            let frozen = session.grid.snapshot()
+            frozenGrid = frozen
+            let lines = (frozen.activeScreen == "alternate" ? [] : frozen.history) + frozen.screen
+            let selection = BlockSelectionOverlay(lines: lines, start: cell, geometry: { [weak self] in
+                guard let self else { return .init(cellWidth: 1, lineHeight: 1, padding: 0, offset: .zero) }
+                return .init(cellWidth: canvas.cellWidth, lineHeight: canvas.lineHeight, padding: TerminalCanvasView.blockPadding, offset: scrollView.contentOffset)
+            })
+            selection.frame = bounds
+            selection.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            selection.cellProvider = { [weak self] in self?.easedCell(at: $0) }
+            selection.onCopy = { [weak session] text in UIPasteboard.general.string = text; session?.toast("Copied") }
+            addSubview(selection)
+            overlay = selection
+            selection.beginDrawing()
+            onSelection(true)
+            render()
+        case .changed:
+            if let cell = easedCell(at: press.location(in: self)) { overlay?.move(end: cell) }
+        case .ended, .cancelled, .failed:
+            scrollView.panGestureRecognizer.isEnabled = true
+            overlay?.finishDrawing()
+        default: break
+        }
+    }
+
+    /// Closes the selection and paints the latest frame (TERM-118, TERM-120).
+    func closeSelection() {
+        guard let selection = overlay else { return }
+        selection.removeFromSuperview()
+        overlay = nil
+        frozenGrid = nil
+        scrollView.panGestureRecognizer.isEnabled = true
+        onSelection(false)
+        render()
     }
 
     /// Follows typing mode: tab switches rebuild this view, and the keyboard toggle turns it on and off.
@@ -213,6 +296,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         super.layoutSubviews()
         canvas.frame = bounds
         scrollView.frame = bounds
+        overlay?.frame = bounds
         if wasAtBottom, scrollView.contentSize.height > bounds.height { pinToBottomOnRender = true }
         scheduleViewportReport()
         render()
@@ -242,20 +326,21 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
 
     func render() {
         guard let session else { return }
-        canvas.grid = session.grid
+        canvas.grid = frozenGrid ?? session.grid
         let lineCount = canvas.lines.count
         let contentHeight = max(bounds.height, CGFloat(lineCount) * canvas.lineHeight + 2 * TerminalCanvasView.blockPadding)
-        let width = max(bounds.width, CGFloat(session.grid.columns) * canvas.cellWidth)
+        let width = max(bounds.width, CGFloat((frozenGrid ?? session.grid).columns) * canvas.cellWidth)
         scrollView.contentSize = CGSize(width: width, height: contentHeight)
         scrollView.isScrollEnabled = !session.grid.wheelMode
         let maxOffset = max(0, contentHeight - bounds.height)
         var y = min(scrollView.contentOffset.y, maxOffset)
         if pinToBottomOnRender { y = maxOffset; pinToBottomOnRender = false }
         // The view follows the cursor only after input, never while a finger is on it or it is coasting (TERM-78, TERM-82).
-        if (session.followsCursor || input.isFirstResponder), !scrollView.isDragging, !scrollView.isDecelerating, let reveal = revealOffset(current: y, contentHeight: contentHeight) { y = reveal }
+        if (session.followsCursor || input.isFirstResponder), !isSelecting, !scrollView.isDragging, !scrollView.isDecelerating, let reveal = revealOffset(current: y, contentHeight: contentHeight) { y = reveal }
         if y != scrollView.contentOffset.y { scrollView.contentOffset.y = y }
         canvas.offset = scrollView.contentOffset
         canvas.setNeedsDisplay()
+        overlay?.layout()
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { session?.followsCursor = false }
@@ -263,6 +348,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         canvas.offset = scrollView.contentOffset
         canvas.setNeedsDisplay()
+        overlay?.layout()
     }
 
     /// Where following the cursor scrolls to, or nil when the cursor row and the footer under it are in view.
@@ -282,6 +368,7 @@ struct TerminalScreen: UIViewRepresentable {
     @ObservedObject var keyboard: KeyboardState
     var settings: Customizations
     var holdFit: () -> Bool
+    var onSelection: (Bool) -> Void
     var onSwipe: (Swipe, CGFloat) -> Void
 
     func makeUIView(context: Context) -> TerminalContainerView {
@@ -291,6 +378,7 @@ struct TerminalScreen: UIViewRepresentable {
         view.input.keyboard = keyboard
         view.onSwipe = onSwipe
         view.holdFit = holdFit
+        view.onSelection = onSelection
         view.settings = settings
         return view
     }

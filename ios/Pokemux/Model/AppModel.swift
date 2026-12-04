@@ -22,6 +22,8 @@ final class AppModel: ObservableObject {
     /// Counts every painted terminal frame while a search is open, so screen-text matches stay current (NAV-17).
     @Published private(set) var screenRevision = 0
     @Published private(set) var recovering = false
+    /// A block selection is open: the floating controls are hidden (TERM-110).
+    @Published private(set) var blockSelecting = false
     /// The update the Mac offers, until the user taps Later for this kind and revision (NAV-107, NAV-108).
     @Published private(set) var updateOffer: UpdateResult?
     @Published private(set) var swipe = SwipeZones.State.idle
@@ -202,7 +204,14 @@ final class AppModel: ObservableObject {
         return tabs[index + direction]
     }
 
+    /// A selection opening closes what it covers: the dialogs, the sidebar, the wings and the pills (TERM-107, FLOAT-95, FLOAT-96).
+    func selectionChanged(_ open: Bool) {
+        blockSelecting = open
+        if open { dialog = nil; sidebarOpen = false; floating.closeWings(); floating.collapse() }
+    }
+
     func openDrawer(_ edge: SwipeZones.Edge) {
+        activeSession?.view?.closeSelection()
         dialog = nil
         sidebarOpen = edge == .left
         menuOpen = edge == .right
