@@ -26,17 +26,19 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     private let tap = UITapGestureRecognizer()
     private let hold = UILongPressGestureRecognizer()
     private var overlay: BlockSelectionOverlay?
+    private let nativeSelection = NativeSelectionView()
     /// The grid taken when the selection began; painting stops on it (TERM-109).
     private var frozenGrid: GridModel?
     /// Told when a selection opens or closes, and when it starts, so the shell can close what the selection closes (TERM-107, TERM-110).
     var onSelection: (Bool) -> Void = { _ in }
     private var suppressTap = false
-    var isSelecting: Bool { overlay != nil }
+    var isSelecting: Bool { overlay != nil || nativeSelection.isActive }
     private var touchDown: (point: CGPoint, time: TimeInterval)?
     private var pinchStartSize: CGFloat = 0
     /// The device's saved settings; Text size is the size the terminal asks the phone for, whatever the local zoom is.
     var settings: Customizations = Customizations() {
         didSet {
+            if settings.blockSelection != oldValue.blockSelection { closeSelection() }
             guard settings.typingSize != oldValue.typingSize else { return }
             // Moving the Text size slider returns to it at once, clearing a local zoom (GEST-65).
             manualSize = nil
@@ -48,7 +50,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     private var textSize: CGFloat { CGFloat(settings.typingSize) }
 
     /// A local zoom (pinch or Zoom toggle) that is never saved; nil shows the saved Text size (GEST-65).
-    private(set) var manualSize: CGFloat? { didSet { if manualSize != oldValue { canvas.setFontSize(manualSize ?? textSize); render() } } }
+    private(set) var manualSize: CGFloat? { didSet { if manualSize != oldValue { closeSelection(); canvas.setFontSize(manualSize ?? textSize); render() } } }
 
     /// The size at which the whole grid fits the view, never above 16 pt (floating.md FLOAT-51 `full`).
     private var fullViewSize: CGFloat {
@@ -77,6 +79,8 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         scrollView.backgroundColor = .clear
         scrollView.showsVerticalScrollIndicator = true
         addSubview(scrollView)
+        addSubview(nativeSelection)
+        nativeSelection.onSelection = { [weak self] present in self?.nativeSelectionChanged(present) }
         input.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
         input.onMarkedTextChange = { [weak self] in self?.canvas.markedText = $0 }
         input.caretRect = { [weak self] in self?.canvas.cursorRect() ?? .zero }
@@ -186,7 +190,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if recognizer === tap { touchDown = (touch.location(in: self), touch.timestamp) }
         // A press anywhere outside the handles and Copy closes the selection and is not also a terminal tap (TERM-118).
-        if recognizer === tap, isSelecting, !(touch.view?.isDescendant(of: overlay!) ?? false) { suppressTap = true; closeSelection() }
+        if recognizer === tap, isSelecting, !(touch.view?.isDescendant(of: overlay ?? nativeSelection) ?? false) { suppressTap = true; closeSelection() }
         return true
     }
 
@@ -227,7 +231,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         guard let session else { return }
         switch press.state {
         case .began:
-            guard overlay == nil, settings.blockSelection, !input.isComposing else { press.state = .cancelled; return }
+            guard overlay == nil, !nativeSelection.isActive, !input.isComposing else { press.state = .cancelled; return }
             let point = press.location(in: self)
             let cell = hit.cell(at: point)
             // A held link opens nothing and starts no selection; a tap opens it (TERM-93).
@@ -237,6 +241,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
             }
             guard let cell else { press.state = .cancelled; return }
             stopMomentum()
+            if !settings.blockSelection { beginNativeSelection(at: point); return }
             scrollView.panGestureRecognizer.isEnabled = false
             let frozen = session.grid.snapshot()
             frozenGrid = frozen
@@ -257,14 +262,44 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         case .changed:
             if let cell = easedCell(at: press.location(in: self)) { overlay?.move(end: cell) }
         case .ended, .cancelled, .failed:
-            scrollView.panGestureRecognizer.isEnabled = true
+            if overlay != nil { scrollView.panGestureRecognizer.isEnabled = true }
             overlay?.finishDrawing()
+            if nativeSelection.isActive, press.state == .ended { nativeSelection.showCallout() }
         default: break
+        }
+    }
+
+    /// Native selection: the text view takes over the painted text, and painting stops while a selection exists (TERM-99, TERM-101).
+    private func beginNativeSelection(at point: CGPoint) {
+        guard let session else { return }
+        let frozen = session.grid.snapshot()
+        let lines = (frozen.activeScreen == "alternate" ? [] : frozen.history) + frozen.screen
+        nativeSelection.load(rows: PlainText.rows(lines), fontSize: canvas.fontSize, lineHeight: canvas.lineHeight)
+        placeNativeSelection()
+        nativeSelection.begin(at: convert(point, to: nativeSelection))
+        if nativeSelection.selectedRange.length == 0 { nativeSelection.end() }
+    }
+
+    /// The text view is as tall as the whole terminal and moves with its scroll, so its lines sit exactly where the canvas draws them.
+    private func placeNativeSelection() {
+        let offset = scrollView.contentOffset, size = scrollView.contentSize
+        nativeSelection.frame = CGRect(x: -offset.x, y: -offset.y, width: max(size.width, bounds.width), height: size.height)
+    }
+
+    private func nativeSelectionChanged(_ present: Bool) {
+        if present, let session {
+            frozenGrid = session.grid.snapshot()
+            onSelection(true)
+        } else if !present, frozenGrid != nil, overlay == nil {
+            frozenGrid = nil
+            onSelection(false)
+            render()
         }
     }
 
     /// Closes the selection and paints the latest frame (TERM-118, TERM-120).
     func closeSelection() {
+        if nativeSelection.isActive { nativeSelection.end(); return }
         guard let selection = overlay else { return }
         selection.removeFromSuperview()
         overlay = nil
@@ -297,6 +332,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         canvas.frame = bounds
         scrollView.frame = bounds
         overlay?.frame = bounds
+        if nativeSelection.isActive { placeNativeSelection() }
         if wasAtBottom, scrollView.contentSize.height > bounds.height { pinToBottomOnRender = true }
         scheduleViewportReport()
         render()
@@ -349,6 +385,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         canvas.offset = scrollView.contentOffset
         canvas.setNeedsDisplay()
         overlay?.layout()
+        if nativeSelection.isActive { placeNativeSelection() }
     }
 
     /// Where following the cursor scrolls to, or nil when the cursor row and the footer under it are in view.

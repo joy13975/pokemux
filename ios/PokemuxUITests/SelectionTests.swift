@@ -39,4 +39,38 @@ final class SelectionTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         try shot("sel-4-pasted")
     }
+
+    func testTheSelectionPillSwitchesToNativeSelectionWhichSelectsAWordAndCopies() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        Fixture.showKeyboard(app)
+        app.typeText("clear; for i in 01 02 03 04 05; do echo \"line$i alpha bravo charlie\"; done\n")
+        Thread.sleep(forTimeInterval: 1.5)
+        Fixture.hideKeyboard(app)
+        let window = app.windows.firstMatch
+        let handle = app.otherElements["Floating functions"].exists ? app.otherElements["Floating functions"] : app.buttons["Floating functions"]
+        handle.tap()
+        let pill = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Switch to native selection'")).firstMatch
+        XCTAssertTrue(pill.waitForExistence(timeout: 3), "the slot offers native selection while box selection is on")
+        try shot("nat-0-pills")
+        pill.tap()
+
+        // A hold now selects the word under the finger with the system's handles and callout.
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.2)).press(forDuration: 0.9)
+        Thread.sleep(forTimeInterval: 1)
+        try shot("nat-1-selected")
+        XCTAssertFalse(app.buttons["Copy"].exists && app.buttons["Selection start"].exists, "no box selection in native mode")
+        let copy = app.menuItems["Copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 3), "the system callout offers Copy")
+        copy.tap()
+        Thread.sleep(forTimeInterval: 1)
+
+        // The copied word is pasted at the prompt through the Paste pill.
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).tap()
+        let handle2 = app.otherElements["Floating functions"].exists ? app.otherElements["Floating functions"] : app.buttons["Floating functions"]
+        XCTAssertTrue(handle2.waitForExistence(timeout: 3))
+        handle2.tap()
+        (app.buttons["Paste"].exists ? app.buttons["Paste"] : app.otherElements["Paste"]).tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        try shot("nat-2-pasted")
+    }
 }

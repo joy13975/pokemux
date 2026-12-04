@@ -129,14 +129,8 @@ final class GridModel {
     /// True when the application inside the terminal asked for mouse reporting (DEC 9, 1000, 1002, 1003).
     var mouseReporting: Bool { modes.contains { !$0.ansi && $0.on && [9, 1000, 1002, 1003].contains($0.code) } }
 
-    /// The screen rows (no scrollback) as lowercase text, each padded to the column count with spaces, joined by newlines (TERM-27).
-    var plainScreenText: String {
-        screen.map { spans in
-            var cells = Array(repeating: " ", count: columns)
-            for span in spans where span.column < columns { cells[span.column] = span.style.invisible ? " " : span.text }
-            return cells.joined()
-        }.joined(separator: "\n").lowercased()
-    }
+    /// The screen rows (no scrollback) as lowercase text, for sidebar search (TERM-27).
+    var plainScreenText: String { PlainText.string(screen).lowercased() }
 
     /// What is painted: a copy the live grid can move on from, so a frame that is not painted (terminal.md TERM-135) leaves the screen as it was.
     func snapshot() -> GridModel {

@@ -24,6 +24,7 @@ struct SettingsDialog: View {
                 slider("Text size", value: Double(record.typingSize), range: 10...22, step: 1, shown: "\(record.typingSize)px") { value in
                     settings.update { $0.typingSize = Int(value) }
                 }
+                toggle("Block text selection", isOn: record.blockSelection) { value in settings.update { $0.blockSelection = value } }
                 toggle("Reset to text size when keyboard closes", isOn: record.restoreOverview) { value in settings.update { $0.restoreOverview = value } }
                 toggle("Confirm Ctrl-C", isOn: record.confirmInterrupt) { value in settings.update { $0.confirmInterrupt = value } }
 

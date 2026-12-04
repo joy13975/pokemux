@@ -100,8 +100,7 @@ private struct HandleAndPills: View {
 
     private struct Pill { let title: String, label: String, enabled: Bool, run: () -> Void }
 
-    /// One pill per slot of the saved Function 1 to 5 list (FLOAT-49, FLOAT-60 to FLOAT-65). The selection toggle is shown disabled
-    /// until native selection exists.
+    /// One pill per slot of the saved Function 1 to 5 list (FLOAT-49, FLOAT-60 to FLOAT-65).
     private var pills: [Pill] {
         let session = model.activeSession
         let last = floating.lastShortcut
@@ -112,12 +111,21 @@ private struct HandleAndPills: View {
             case "paste": Pill(title: "Paste", label: "Paste", enabled: session != nil) { paste() }
             case "keyboard":
                 Pill(title: keyboard.active ? "Hide keyboard" : "Show keyboard", label: keyboard.active ? "Hide keyboard" : "Show keyboard", enabled: model.connected) { keyboard.toggle(scratchpad: scratchpad) }
-            case "selection": Pill(title: "Box select", label: "Switch to native selection", enabled: false) {}
+            case "selection":
+                // Flips the selection mode, saves it as the Block text selection setting, sends nothing and leaves the keyboard alone (FLOAT-57).
+                selectionPill(session)
             case let key where key.hasPrefix("key:"):
                 Pill(title: String(key.dropFirst(4)), label: String(key.dropFirst(4)), enabled: model.connected) { sendKey(String(key.dropFirst(4))) }
             default:
                 Pill(title: "Removed action", label: "Removed action", enabled: true) { model.toast("This saved action was removed. Choose another in Settings.") }
             }
+        }
+    }
+
+    private func selectionPill(_ session: TerminalSession?) -> Pill {
+        let box = settings.record.blockSelection
+        return Pill(title: box ? "Box select" : "Native select", label: box ? "Switch to native selection" : "Switch to box selection", enabled: session != nil) {
+            settings.update { $0.blockSelection = !box }
         }
     }
 

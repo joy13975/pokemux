@@ -48,3 +48,21 @@ final class BlockSelectionTests: XCTestCase {
         XCTAssertEqual(BlockSelection.rim(extent: 400), 24)
     }
 }
+
+/// terminal.md TERM-103 and TERM-27: the painted rows as text.
+final class PlainTextTests: XCTestCase {
+    private func span(_ column: Int, _ text: String, invisible: Bool = false) -> Span {
+        var style = CellStyle(); style.invisible = invisible
+        return Span(row: 0, column: column, text: text, cellWidth: CellWidth.of(text), style: style)
+    }
+
+    func testGapsAreSpacesEachRowIsALineAndConcealedTextIsBlanked() {
+        let lines = [[span(0, "ab"), span(4, "cd")], [], [span(1, "x"), span(2, "hid", invisible: true)]]
+        XCTAssertEqual(PlainText.rows(lines), ["ab  cd", "", " x   "])
+        XCTAssertEqual(PlainText.string(lines), "ab  cd\n\n x   ")
+    }
+
+    func testSpansOutOfColumnOrderAreRead() {
+        XCTAssertEqual(PlainText.rows([[span(3, "b"), span(0, "a")]]), ["a  b"])
+    }
+}

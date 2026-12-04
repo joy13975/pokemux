@@ -49,8 +49,11 @@ struct Customizations: Codable, Equatable {
         get { min(max(_typingSize ?? 12, 10), 22) }
         set { _typingSize = newValue }
     }
-    /// Block text selection, on by default (TERM-99). Native selection is not built yet, so nothing turns this off.
-    var blockSelection: Bool { _blockSelection ?? true }
+    /// Block text selection, on by default; off gives the system's own text selection (TERM-99).
+    var blockSelection: Bool {
+        get { _blockSelection ?? true }
+        set { _blockSelection = newValue }
+    }
     var restoreOverview: Bool {
         get { _restoreOverview ?? true }
         set { _restoreOverview = newValue }
