@@ -238,7 +238,7 @@ final class AppModel: ObservableObject {
             swipe = .idle
             switch state(dx) {
             case .tab(let direction, _, true): surfaceId = adjacentTab(direction)?.id
-            case .drawer(let edge, _, true): withAnimation(.easeOut(duration: 0.2)) { openDrawer(edge) }
+            case .drawer(let edge, _, true): withAnimation(Motion.settle) { openDrawer(edge) }
             default: break
             }
         case .cancelled:

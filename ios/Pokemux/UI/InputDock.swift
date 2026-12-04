@@ -74,7 +74,7 @@ struct InputDock: View {
                 stripPull = min(max(0, start - dy), stripHeight)
             }
             .onEnded { value in
-                defer { withAnimation(.easeOut(duration: 0.17)) { stripPull = nil } }
+                defer { withAnimation(Motion.settle) { stripPull = nil } }
                 guard stripPull != nil else { return }
                 let dy = value.translation.height
                 if keyboard.stripShown ? dy >= DockMetrics.commitDistance : -dy >= DockMetrics.commitDistance { keyboard.stripShown.toggle() }

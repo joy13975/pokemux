@@ -32,7 +32,7 @@ struct TopBar: View {
             }
             TabStrip(model: model)
             if showsButtons {
-                Button { withAnimation(.easeOut(duration: 0.2)) { model.openDrawer(.right) } } label: { Image(systemName: "ellipsis") }
+                Button { withAnimation(Motion.settle) { model.openDrawer(.right) } } label: { Image(systemName: "ellipsis") }
                     .buttonStyle(IconButtonStyle())
                     .accessibilityLabel("App menu")
             }

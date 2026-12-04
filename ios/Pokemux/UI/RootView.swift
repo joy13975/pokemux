@@ -6,29 +6,53 @@ struct RootView: View {
     @State private var paneHeight: CGFloat = 0
     @Environment(\.scenePhase) private var scenePhase
 
-    private var drawerWidth: CGFloat { min(310, width * 0.86) }
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    /// `--drawer-width`: min(310, 86% of the width) in portrait and min(380, 48%) in landscape (STYLE-61).
+    private var drawerWidth: CGFloat { verticalSizeClass == .compact ? min(380, width * 0.48) : min(310, width * 0.86) }
+    /// How far a finger has dragged an open drawer toward its own edge (GEST-43).
+    @State private var closeTravel: CGFloat = 0
 
     private func pulled(_ edge: SwipeZones.Edge) -> CGFloat {
         if case .drawer(edge, let distance, _) = model.swipe { return distance }
         return 0
     }
 
-    /// `--drawer-width` and `.app-drawer`: a drawer follows the finger while pulled and slides in from its edge.
+    /// `--drawer-width` and `.app-drawer`: a drawer follows the finger while pulled and slides in from its edge. The sidebar's scrim is
+    /// `#17212c` at 33% and the app drawer's black at 55%, both in proportion to how far the drawer is out (STYLE-62, STYLE-80).
     @ViewBuilder private func drawer(_ edge: SwipeZones.Edge) -> some View {
         let open = edge == .left ? model.sidebarOpen : model.menuOpen
         let distance = pulled(edge)
         if open || distance > 0 {
-            let progress = open ? 1 : min(1, distance / drawerWidth)
+            let progress = open ? 1 - closeTravel / drawerWidth : min(1, distance / drawerWidth)
             let hidden = (1 - progress) * drawerWidth
-            Color.black.opacity(0.55 * progress).ignoresSafeArea().onTapGesture { withAnimation(.easeOut(duration: 0.2)) { closeDrawers() } }
+            let scrim = edge == .left ? Color(hex: 0x17212c).opacity(0.33 * progress) : Color.black.opacity(0.55 * progress)
+            scrim.ignoresSafeArea().onTapGesture { Motion.settle { closeDrawers() } }
             Group {
-                if edge == .left { Sidebar(model: model) { withAnimation(.easeOut(duration: 0.2)) { closeDrawers() } } } else { AppMenu(model: model) { withAnimation(.easeOut(duration: 0.2)) { closeDrawers() } } }
+                if edge == .left { Sidebar(model: model) { Motion.settle { closeDrawers() } } } else { AppMenu(model: model) { Motion.settle { closeDrawers() } } }
             }
             .frame(width: drawerWidth)
+            .shadow(color: edge == .left ? Color(hex: 0x17212c).opacity(0.1) : .clear, radius: 20, x: 12)
             .offset(x: edge == .left ? -hidden : hidden)
             .frame(maxWidth: .infinity, alignment: edge == .left ? .leading : .trailing)
+            .simultaneousGesture(closeDrag(edge), including: open ? .all : .none)
+            .accessibilityAddTraits(open ? .isModal : [])
             .transition(.move(edge: edge == .left ? .leading : .trailing))
         }
+    }
+
+    /// A horizontal drag inside an open drawer moves it with the finger; letting go at half or more keeps it open, less closes it. A vertical
+    /// drag is left to the list (GEST-43).
+    private func closeDrag(_ edge: SwipeZones.Edge) -> some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { value in
+                guard abs(value.translation.width) >= abs(value.translation.height) || closeTravel > 0 else { return }
+                let toward = edge == .left ? -value.translation.width : value.translation.width
+                closeTravel = min(max(0, toward), drawerWidth)
+            }
+            .onEnded { _ in
+                let progress = 1 - closeTravel / drawerWidth
+                Motion.settle { closeTravel = 0; if progress < 0.5 { closeDrawers() } }
+            }
     }
 
     private func closeDrawers() { model.closeDrawers() }
@@ -70,7 +94,7 @@ struct RootView: View {
         case .connected:
             VStack(spacing: 0) {
                 if let offer = model.updateOffer, !model.sidebarVisible, !model.keyboard.active { UpdateNotice(model: model, offer: offer) }
-                TopBar(model: model) { withAnimation(.easeOut(duration: 0.2)) { model.openDrawer(.left) } }
+                TopBar(model: model) { withAnimation(Motion.settle) { model.openDrawer(.left) } }
                 if let workspace = model.workspaceId, let tab = model.currentTab {
                     VStack(spacing: 0) {
                         if tab.type == "terminal" {

@@ -75,7 +75,7 @@ struct ScratchpadLayer: View {
             .onEnded { value in
                 let up = -value.translation.height
                 if pull != nil, abs(up) >= DockMetrics.commitDistance { scratchpad.step(up: up > 0, keyboard: keyboard) }
-                withAnimation(.easeOut(duration: 0.17)) { pull = nil }
+                withAnimation(Motion.settle) { pull = nil }
             }
     }
 }

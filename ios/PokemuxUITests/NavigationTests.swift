@@ -57,6 +57,26 @@ final class NavigationTests: XCTestCase {
         app.buttons["Close"].tap()
     }
 
+    /// gestures.md GEST-43: dragging an open drawer toward its edge follows the finger; half or more out keeps it, less closes it.
+    func testDraggingAnOpenSidebarClosedOnlyPastHalfWayAndTheScrimClosesIt() throws {
+        let app = try Fixture.launch()
+        let window = app.windows.firstMatch
+        let close = app.buttons["Create workspace or group"]
+        openSidebar(app)
+        // A short drag toward the edge (under half the drawer width) springs back open.
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.3)))
+        Thread.sleep(forTimeInterval: 0.6)
+        XCTAssertTrue(close.exists, "a short drag leaves the sidebar open")
+        try shot("nav-9-sidebar-kept")
+        // A drag past half closes it.
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.3)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.3)))
+        XCTAssertTrue(close.waitForNonExistence(timeout: 3), "a long drag toward the edge closes the sidebar")
+        openSidebar(app)
+        // Tapping the scrim, beside the sidebar, closes it too.
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 3), "the scrim closes the sidebar")
+    }
+
     func testHoldingATabOpensItsActionsOnReleaseAndDoubleTapRenames() throws {
         let app = try Fixture.launch()
         let tabs = app.otherElements.matching(NSPredicate(format: "label == 'Terminal'"))
