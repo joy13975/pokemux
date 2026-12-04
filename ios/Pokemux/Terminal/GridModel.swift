@@ -5,7 +5,7 @@ struct RGB: Equatable {
 
     /// Accepts only `#rrggbb`, as the web client does; anything else means "default color".
     init?(hex: String?) {
-        guard let hex, hex.count == 7, hex.hasPrefix("#"), let value = UInt32(hex.dropFirst(), radix: 16) else { return nil }
+        guard let hex, hex.count == 7, hex.hasPrefix("#"), hex.dropFirst().allSatisfy(\.isHexDigit), let value = UInt32(hex.dropFirst(), radix: 16) else { return nil }
         red = UInt8(value >> 16 & 0xFF); green = UInt8(value >> 8 & 0xFF); blue = UInt8(value & 0xFF)
     }
 }
@@ -94,8 +94,6 @@ struct RenderFrame: Decodable {
     var scrolledRows: Int?
     var clearedRows: [Int]?
     var deltaBaseRenderRevision: Int?
-    var terminalBackground: String?
-    var terminalForeground: String?
 }
 
 enum GridError: LocalizedError {
@@ -118,8 +116,9 @@ final class GridModel {
     private(set) var cursor: Cursor?
     private(set) var modes = [TerminalMode]()
     private(set) var activeScreen = "primary"
-    private(set) var foreground = RGB(hex: "#e0e6ef")!
-    private(set) var background = RGB(hex: "#11151c")!
+    /// `--ink` and `--paper`: the frame's own default colors are not used (terminal.md TERM-63).
+    let foreground = RGB(hex: "#e0e6ef")!
+    let background = RGB(hex: "#11151c")!
     private var epoch: String?
     private var revision = -1
 
@@ -136,7 +135,7 @@ final class GridModel {
     func snapshot() -> GridModel {
         let copy = GridModel()
         copy.rows = rows; copy.columns = columns; copy.screen = screen; copy.history = history; copy.cursor = cursor
-        copy.modes = modes; copy.activeScreen = activeScreen; copy.foreground = foreground; copy.background = background
+        copy.modes = modes; copy.activeScreen = activeScreen;
         return copy
     }
 
@@ -188,8 +187,6 @@ final class GridModel {
         rows = frame.rows; columns = frame.columns; cursor = frame.cursor
         activeScreen = frame.activeScreen ?? activeScreen
         if let modes = frame.modes { self.modes = modes }
-        if let color = RGB(hex: frame.terminalForeground) { foreground = color }
-        if let color = RGB(hex: frame.terminalBackground) { background = color }
         return true
     }
 

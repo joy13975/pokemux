@@ -104,12 +104,14 @@ final class TerminalCanvasView: UIView {
         var background = style.background
         if style.inverse { (foreground, background) = (background ?? grid.background, foreground) }
         let x = CGFloat(span.column) * cellWidth - offset.x
+        // A faint span is drawn at half opacity as a whole, fill included; an invisible one keeps its cells but paints nothing (TERM-66, TERM-67).
+        let opacity: CGFloat = style.faint ? 0.5 : 1
+        guard !style.invisible else { return }
         if let background, background != grid.background {
-            context.setFillColor(background.color.cgColor)
+            context.setFillColor(background.color.withAlphaComponent(opacity).cgColor)
             context.fill(CGRect(x: x, y: y, width: CGFloat(span.cellWidth) * cellWidth, height: lineHeight))
         }
-        guard !style.invisible else { return }
-        let color = foreground.color.withAlphaComponent(style.faint ? 0.5 : 1)
+        let color = foreground.color.withAlphaComponent(opacity)
         let attributes: [NSAttributedString.Key: Any] = [.font: style.bold ? bold : regular, .foregroundColor: color, .obliqueness: style.italic ? 0.2 : 0]
         let baseline = y + textInset + regular.ascender
 
@@ -139,21 +141,29 @@ final class TerminalCanvasView: UIView {
         // Decorations span every cell of the span, whatever face drew each glyph.
         let width = CGFloat(span.cellWidth) * cellWidth
         context.setFillColor(color.cgColor)
-        if style.underline { context.fill(CGRect(x: x, y: baseline + 1, width: width, height: 1)) }
+        // Strikethrough replaces underline when both are set (TERM-65).
         if style.strikethrough { context.fill(CGRect(x: x, y: baseline - regular.xHeight / 2, width: width, height: 1)) }
+        else if style.underline { context.fill(CGRect(x: x, y: baseline + 1, width: width, height: 1)) }
     }
 
     private func drawCursor(grid: GridModel, historyRows: Int, context: CGContext) {
         guard let cursor = grid.cursor, cursor.visible else { return }
         let x = CGFloat(cursor.column) * cellWidth - offset.x
         let y = rowTop(historyRows + cursor.row)
-        context.setFillColor(cursorColor.withAlphaComponent(0.5).cgColor)
+        // Block is a half-opaque cell; bar and underline are solid 2 pt edges; hollow is a 1 pt outline; an unknown style draws nothing (TERM-72 to TERM-75).
         context.setStrokeColor(cursorColor.cgColor)
         switch cursor.style {
-        case "bar": context.fill(CGRect(x: x, y: y, width: 2, height: lineHeight))
-        case "underline": context.fill(CGRect(x: x, y: y + lineHeight - 2, width: cellWidth, height: 2))
+        case "block":
+            context.setFillColor(cursorColor.withAlphaComponent(0.5).cgColor)
+            context.fill(CGRect(x: x, y: y, width: cellWidth, height: lineHeight))
+        case "bar":
+            context.setFillColor(cursorColor.cgColor)
+            context.fill(CGRect(x: x, y: y, width: 2, height: lineHeight))
+        case "underline":
+            context.setFillColor(cursorColor.cgColor)
+            context.fill(CGRect(x: x, y: y + lineHeight - 2, width: cellWidth, height: 2))
         case "block_hollow": context.stroke(CGRect(x: x + 0.5, y: y + 0.5, width: cellWidth - 1, height: lineHeight - 1))
-        default: context.fill(CGRect(x: x, y: y, width: cellWidth, height: lineHeight))
+        default: break
         }
     }
 }

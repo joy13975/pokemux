@@ -56,7 +56,16 @@ final class GridModelTests: XCTestCase {
         XCTAssertEqual(grid.screen[1][1].style.foreground, RGB(hex: "#ff0000"))
         XCTAssertTrue(grid.screen[1][1].style.bold)
         XCTAssertEqual(grid.cursor?.column, 2)
-        XCTAssertEqual(grid.background, RGB(hex: "#1E1E1E"))
+        XCTAssertEqual(grid.background, RGB(hex: "#11151c"), "the frame's terminal_background is ignored: the terminal is --paper")
+        XCTAssertEqual(grid.foreground, RGB(hex: "#e0e6ef"), "and default text is --ink")
+    }
+
+    func testAColorIsExactlyHashAndSixHexDigits() {
+        XCTAssertNotNil(RGB(hex: "#80AAff"))
+        XCTAssertNil(RGB(hex: "#+fffff"), "a sign is not a hex digit")
+        XCTAssertNil(RGB(hex: "#12345g"))
+        XCTAssertNil(RGB(hex: "#fff"))
+        XCTAssertNil(RGB(hex: "123456"))
     }
 
     func testColumnFormatDecodesToTheSameSpans() throws {
