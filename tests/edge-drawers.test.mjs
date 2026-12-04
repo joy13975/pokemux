@@ -169,31 +169,46 @@ const outcomeAfter=(distance,tabCount)=>{
  },{tabCount});
  return result;
 };
-test('releasing a swipe does nothing, then switches tab, then opens the drawer, with no dead zone between the last two',()=>{
- // The 390 px test screen puts the tab zone at 50.7 px and the drawer zone at 97.5 px.
- const expected=new Map([[10,'none'],[40,'none'],[52,'tab'],[70,'tab'],[95,'tab'],[98,'drawer'],[100,'drawer'],[120,'drawer'],[150,'drawer'],[200,'drawer']]);
- for(const [distance,outcome] of expected)assert.equal(outcomeAfter(distance,2),outcome,`${distance} px with a tab to switch to`);
+const rank={none:0,tab:1,drawer:2};
+const sweep=(tabCount,from,to,step)=>{const outcomes=[];for(let distance=from;distance<=to;distance+=step)outcomes.push([distance,outcomeAfter(distance,tabCount)]);return outcomes};
+test('releasing a swipe does nothing, then switches tab over a wide zone, then opens the drawer, with no gap or going back between them',()=>{
+ const short=390,outcomes=sweep(2,10,320,10);
+ for(const [index,[distance,outcome]] of outcomes.entries())if(index)assert.ok(rank[outcome]>=rank[outcomes[index-1][1]],`${distance} px gives ${outcome} after ${outcomes[index-1][1]}`);
+ const tab=outcomes.filter(([,outcome])=>outcome==='tab').map(([distance])=>distance),drawer=outcomes.filter(([,outcome])=>outcome==='drawer').map(([distance])=>distance);
+ assert.ok(tab[0]<=.12*short,`A short swipe already switches tab (from ${tab[0]} px)`);
+ assert.ok(tab.at(-1)-tab[0]>=.25*short,`The tab zone is at least a quarter of the short side wide (${tab[0]}-${tab.at(-1)} px)`);
+ assert.ok(drawer[0]>=.4*short,`The drawer takes a deliberate pull (from ${drawer[0]} px)`);
+ assert.ok(drawer.length&&drawer.at(-1)===320,'A long pull ends in the drawer');
 });
-test('past the tab zone the drawer follows the finger and fades in while releasing already opens it',()=>{
+test('the chip fills ahead of the finger and then stays put while the finger keeps going',()=>{
+ zones(({w,wrap,guide,active})=>{
+  pointer(w,wrap,'pointerdown',300,400);pointer(w,wrap,'pointermove',290,400);
+  const early=guideProgress(guide);assert.ok(early>.3&&!guide.hasAttribute('data-armed'),`10 px already fills the chip a good way (${early})`);
+  pointer(w,wrap,'pointermove',262,400);pointer(w,wrap,'pointermove',150,400);
+  assert.equal(guide.hasAttribute('data-armed'),true,'The chip stays armed across the tab zone');assert.equal(guideProgress(guide),1);
+  pointer(w,wrap,'pointerup',150,400);assert.equal(active(),'owned-next');
+ });
+});
+test('past the break the drawer follows the finger and fades in while releasing already opens it',()=>{
  zones(({w,d,wrap,active,guide,dialog})=>{
-  pointer(w,wrap,'pointerdown',380,400);pointer(w,wrap,'pointermove',260,400);
+  pointer(w,wrap,'pointerdown',380,400);pointer(w,wrap,'pointermove',180,400);
   assert.equal(dialog.open,true);assert.equal(guide.hidden,true);
-  assert.equal(Number(dialog.style.getPropertyValue('--drawer-progress')),120/300,'The drawer edge sits at the finger');
-  const partial=Number(fades(d).drawer);assert.ok(Math.abs(partial-(.1+.9*(120-97.5)/58.5))<.01,`120 px is part-way through the fade (${partial})`);
-  pointer(w,wrap,'pointerup',260,400);
+  assert.equal(Number(dialog.style.getPropertyValue('--drawer-progress')),200/300,'The drawer edge sits at the finger');
+  const partial=Number(fades(d).drawer);assert.ok(partial>=.1&&partial<1,`Just past the break the drawer is part-way through its fade (${partial})`);
+  pointer(w,wrap,'pointerup',180,400);
   assert.equal(dialog.dataset.modal,'true','Releasing part-way through the fade still opens the drawer');assert.equal(fades(d).drawer,'','An open drawer keeps no swipe fade');assert.equal(active(),'owned-surface');
  });
 });
 test('with no tab in the swipe direction the drawer comes out at once and fades in over the same distance',()=>{
- for(const [distance,outcome] of new Map([[10,'none'],[40,'none'],[52,'drawer'],[70,'drawer'],[200,'drawer']]))assert.equal(outcomeAfter(distance,1),outcome,`${distance} px with no tab to switch to`);
+ {const outcomes=sweep(1,10,200,10);assert.deepEqual(outcomes.map(([,outcome])=>outcome).filter((outcome,index,all)=>!index||outcome!==all[index-1]),['none','drawer'],'With no tab to switch to a swipe either does nothing or opens the drawer');assert.ok(outcomes.find(([,outcome])=>outcome==='drawer')[0]<=70,'The drawer opens after a short deliberate swipe')}
  for(const tabCount of [1,2])zones(({w,d,wrap,fresh,active,guide,sidebar,dialog})=>{
   // With two tabs the first tab has nothing to its left and, once selected, the second has nothing to its right.
   pointer(w,wrap,'pointerdown',100,400);pointer(w,wrap,'pointermove',120,400);
   assert.equal(sidebar().contains('sidebar-preview'),true,'20 px is already a drawer pull');assert.equal(guide.hidden,true);
   assert.equal(sidebarProgress(d),20/300);
-  assert.ok(Math.abs(Number(fades(d).sidebar)-(.1+.9*20/58.5))<.01,'The fade starts with the pull');
-  pointer(w,wrap,'pointermove',130,400);
-  pointer(w,wrap,'pointerup',130,400);
+  assert.ok(Number(fades(d).sidebar)>.1&&Number(fades(d).sidebar)<1,'The fade starts with the pull');
+  pointer(w,wrap,'pointermove',115,400);
+  pointer(w,wrap,'pointerup',115,400);
   assert.equal(sidebar().contains('sidebar-open'),false,'A pull shorter than the tab-switch distance cancels');
   pointer(w,wrap,'pointerdown',100,400);pointer(w,wrap,'pointermove',170,400);
   assert.equal(Number(fades(d).sidebar),1,'A tenth and a half of the short side makes it opaque');
@@ -210,7 +225,7 @@ test('with no tab in the swipe direction the drawer comes out at once and fades 
 });
 test('reversing below the drawer zone withdraws the drawer and re-arms the tab change',()=>{
  zones(({w,wrap,active,guide,dialog})=>{
-  pointer(w,wrap,'pointerdown',300,400);pointer(w,wrap,'pointermove',130,400);
+  pointer(w,wrap,'pointerdown',300,400);pointer(w,wrap,'pointermove',70,400);
   assert.equal(dialog.open,true);
   pointer(w,wrap,'pointermove',230,400);
   assert.equal(dialog.open,false);assert.equal(guide.hidden,false);assert.equal(guide.dataset.side,'right');
@@ -220,9 +235,11 @@ test('reversing below the drawer zone withdraws the drawer and re-arms the tab c
 });
 test('the zones scale with the short screen side, so landscape uses the same distances',()=>{
  zones(({w,d,wrap})=>{
-  pointer(w,wrap,'pointerdown',300,300);pointer(w,wrap,'pointermove',180,300);
-  assert.equal(d.querySelector('#dialog').open,true,'120 px toward an existing tab passes a quarter of the 390 px short side even on an 844 px wide screen');
-  pointer(w,wrap,'pointercancel',180,300);
+  pointer(w,wrap,'pointerdown',300,300);pointer(w,wrap,'pointermove',150,300);
+  assert.equal(d.querySelector('#dialog').open,false,'150 px is still the tab zone on a 390 px short side, though it is under a fifth of the 844 px width');
+  pointer(w,wrap,'pointermove',60,300);
+  assert.equal(d.querySelector('#dialog').open,true,'240 px passes the break whatever the screen width');
+  pointer(w,wrap,'pointercancel',60,300);
  },{screen:{width:844,height:390}});
 });
 test('a second contact interrupts a tab swipe and clears the indicator',()=>{

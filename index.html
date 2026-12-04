@@ -236,8 +236,9 @@ function finishEdgeDrawer(contact,cancel){document.body.classList.remove('edge-d
 function edgeDrawerWidth(side){return viewportRect($(side==='left'?'sidebar':'dialog')).width*window.visualViewport.scale}
 function bindEdgeDrawers(){
  const sidebar=$('sidebar'),dialog=$('dialog'),layer=$('edgeLayer'),guide=$('swipeGuide'),titleText=guide.querySelector('.swipe-title');
- // Fractions of the screen's short side: arm a tab change, start a drawer pull, finish its fade-in.
- const swipeZone={tab:.13,drawer:.25,opaque:.4,fadeFloor:.1};
+ // Fractions of the screen's short side. A tab change arms early and stays armed across a wide plateau, so overshooting
+ // does not matter; only a clearly longer pull breaks away into the drawer, which then fades in over the next stretch.
+ const swipeZone={tab:.09,drawer:.45,opaque:.6,fadeFloor:.1};
  const clearContact=()=>{edgeContact=null;guide.hidden=true};
  const abandon=()=>{if(edgeContact?.preview)finishEdgeDrawer(edgeContact,true);clearContact()};
  const showGuide=(side,progress,title)=>{
@@ -302,9 +303,10 @@ function bindEdgeDrawers(){
    }
    if(contact.preview){finishEdgeDrawer(contact,true);contact.side=null;contact.preview=false;contact.progress=0}
    if(!adjacent||distance<8){contact.nextTab=null;guide.hidden=true;return}
-   const progress=Math.min(1,distance/(swipeZone.tab*unit));
-   contact.nextTab=progress===1?adjacent:null;
-   showGuide(side,progress,adjacent.surface.name);
+   const filled=Math.min(1,distance/(swipeZone.tab*unit));
+   contact.nextTab=filled===1?adjacent:null;
+   // Ease out so the chip snaps in ahead of the finger.
+   showGuide(side,1-(1-filled)**2,adjacent.surface.name);
    return;
   }
   if(!contact.preview)previewEdgeDrawer(contact);
