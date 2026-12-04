@@ -1,0 +1,78 @@
+import XCTest
+
+/// Drives the sidebar, its dialogs, the inbox, the host dialog and the tab actions against the fixture's workspace.
+final class NavigationTests: XCTestCase {
+    private func shot(_ name: String) throws {
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(try Fixture.env("PMX_SHOT_DIR"))/\(name).png"))
+    }
+
+    private func openSidebar(_ app: XCUIApplication) {
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        XCTAssertTrue(app.buttons["Create workspace or group"].waitForExistence(timeout: 5), "a long swipe right opens the sidebar")
+    }
+
+    func testSidebarWorkspaceMenuCreateCloseConfirmInboxAndHost() throws {
+        let app = try Fixture.launch()
+        XCTAssertFalse(app.buttons["Open sidebar"].exists || app.buttons["App menu"].exists, "the header buttons are hidden in portrait on a phone")
+        openSidebar(app)
+        try shot("nav-0-sidebar")
+        XCTAssertTrue(app.staticTexts["Tailscale"].exists, "the status line is fixed text")
+        XCTAssertTrue(app.buttons["Inbox"].exists && app.buttons["Host"].exists && app.buttons["Lock"].exists, "the footer buttons")
+
+        // The row's ··· button opens the workspace menu.
+        let actions = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Actions for '")).firstMatch
+        XCTAssertTrue(actions.exists)
+        actions.tap()
+        XCTAssertTrue(app.buttons["Rename workspace"].waitForExistence(timeout: 3), "the workspace menu offers Rename workspace")
+        XCTAssertTrue(app.buttons["Close workspace"].exists && app.buttons["New workspace"].exists)
+        try shot("nav-1-workspace-menu")
+
+        // Close asks first; Cancel closes nothing.
+        app.buttons["Close workspace"].tap()
+        XCTAssertTrue(app.staticTexts["Close workspace?"].waitForExistence(timeout: 3), "closing asks for confirmation")
+        try shot("nav-2-close-confirm")
+        app.buttons["Cancel"].tap()
+        XCTAssertFalse(app.staticTexts["Close workspace?"].exists)
+
+        // The plus asks what to create, then opens a prefilled name prompt; Cancel creates nothing.
+        app.buttons["Create workspace or group"].tap()
+        XCTAssertTrue(app.buttons["New workspace group"].waitForExistence(timeout: 3), "the plus asks what to create")
+        try shot("nav-3-create")
+        app.buttons["New workspace"].tap()
+        let field = app.textFields["name-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        XCTAssertEqual(field.value as? String, "New workspace", "the prompt is prefilled")
+        try shot("nav-4-name-prompt")
+        app.buttons["Cancel"].tap()
+
+        // Inbox and Host.
+        app.buttons["Inbox"].tap()
+        XCTAssertTrue(app.staticTexts["You’re caught up."].waitForExistence(timeout: 3), "an empty inbox says so")
+        app.buttons["Close"].tap()
+        app.buttons["Host"].tap()
+        XCTAssertTrue(app.staticTexts["Live terminal stream connected."].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Reconnect"].exists)
+        try shot("nav-5-host")
+        app.buttons["Close"].tap()
+    }
+
+    func testHoldingATabOpensItsActionsOnReleaseAndDoubleTapRenames() throws {
+        let app = try Fixture.launch()
+        let tabs = app.otherElements.matching(NSPredicate(format: "label == 'Terminal'"))
+        let tab = tabs.firstMatch.exists ? tabs.firstMatch : app.buttons.matching(NSPredicate(format: "label == 'Terminal'")).firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 5), "tabs are in the strip")
+        try shot("nav-6-tabs")
+        tab.press(forDuration: 0.8)
+        XCTAssertTrue(app.buttons["Close tab"].waitForExistence(timeout: 3), "a hold opens the tab's actions")
+        XCTAssertTrue(app.buttons["Rename"].exists && app.buttons["Move left"].exists && app.buttons["Move right"].exists)
+        try shot("nav-7-tab-actions")
+        app.buttons["Close"].tap()
+        tab.doubleTap()
+        let field = app.textFields["name-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3), "a double tap opens Rename tab")
+        XCTAssertTrue(app.staticTexts["Rename tab"].exists)
+        try shot("nav-8-rename-tab")
+        app.buttons["Cancel"].tap()
+    }
+}

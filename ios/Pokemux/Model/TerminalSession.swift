@@ -10,8 +10,6 @@ final class TerminalSession: ObservableObject {
     private(set) var grid = GridModel()
     private let live = GridModel()
     @Published private(set) var revision = 0
-    /// The one toast: a new message replaces it and it hides 2500 ms after the latest (TERM-147).
-    @Published private(set) var status: String?
     /// The stream is open and input is accepted.
     @Published private(set) var connected = false
     /// The pane shows "Output paused · connection lost" (TERM-32).
@@ -27,7 +25,6 @@ final class TerminalSession: ObservableObject {
     var onConnection: ((Bool) -> Void)?
     private var streamTask: Task<Void, Never>?
     private var leaseTask: Task<Void, Never>?
-    private var toastTask: Task<Void, Never>?
     private var active = false, foreground = true
     private var wanted: StreamFit?
     private var fitted: StreamFit? { didSet { fitActive = fitted != nil } }
@@ -47,14 +44,15 @@ final class TerminalSession: ObservableObject {
 
     var hasWantedSize: Bool { wanted != nil }
 
-    func toast(_ text: String) {
-        status = text
-        toastTask?.cancel()
-        toastTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(2500))
-            if !Task.isCancelled { self?.status = nil }
-        }
-    }
+    /// Shown in the app's one toast.
+    var onToast: ((String) -> Void)?
+    /// Called after a frame is painted.
+    var onPaint: (() -> Void)?
+
+    func toast(_ text: String) { onToast?(text) }
+
+    /// The lowercase text of the painted screen rows, scrollback excluded, with gaps as spaces, for sidebar search (TERM-27).
+    var screenText: String { grid.plainScreenText }
 
     // MARK: Showing and hiding the tab
 
@@ -173,6 +171,7 @@ final class TerminalSession: ObservableObject {
         if let fitted, live.columns != fitted.columns || live.rows != fitted.rows { return }
         grid = live.snapshot()
         revision += 1
+        onPaint?()
         if leaseTask == nil { restartLease(claim: fitted == nil) }
     }
 
@@ -244,7 +243,7 @@ final class TerminalSession: ObservableObject {
         }
     }
 
-    private func releaseFit() async {
+    func releaseFit() async {
         let wasFitted = fitted != nil || wanted != nil
         fitted = nil
         guard wasFitted else { return }

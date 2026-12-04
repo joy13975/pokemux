@@ -31,7 +31,7 @@ struct RootView: View {
         }
     }
 
-    private func closeDrawers() { model.sidebarOpen = false; model.menuOpen = false }
+    private func closeDrawers() { model.closeDrawers() }
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -43,11 +43,11 @@ struct RootView: View {
                 SwipeChip(title: tab.title.isEmpty ? "Terminal" : tab.title, progress: progress, armed: armed, leading: direction < 0)
                     .frame(maxWidth: .infinity, alignment: direction < 0 ? .leading : .trailing)
             }
+            DialogLayer(model: model)
             if let notice = model.notice {
-                Toast(text: notice).frame(maxHeight: .infinity, alignment: .bottom).task(id: notice) {
-                    try? await Task.sleep(for: .seconds(4))
-                    if model.notice == notice { model.notice = nil }
-                }
+                Toast(text: notice).frame(maxHeight: .infinity, alignment: .bottom)
+                    .onAppear { UIAccessibility.post(notification: .announcement, argument: notice) }
+                    .id(notice)
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -70,10 +70,14 @@ struct RootView: View {
         case .connected:
             VStack(spacing: 0) {
                 TopBar(model: model) { withAnimation(.easeOut(duration: 0.2)) { model.openDrawer(.left) } }
-                if let workspace = model.workspaceId, let surface = model.surfaceId {
+                if let workspace = model.workspaceId, let tab = model.currentTab {
                     VStack(spacing: 0) {
-                        TerminalPane(model: model, workspace: workspace, surface: surface).id(surface)
-                        InputDock(model: model, keyboard: model.keyboard, scratchpad: model.scratchpad, space: paneHeight)
+                        if tab.type == "terminal" {
+                            TerminalPane(model: model, workspace: workspace, surface: tab.id).id(tab.id)
+                            InputDock(model: model, keyboard: model.keyboard, scratchpad: model.scratchpad, space: paneHeight)
+                        } else {
+                            BrowserPlaceholder(tab: tab)
+                        }
                     }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { paneHeight = $0 }
                     .overlay { FloatingLayer(model: model, floating: model.floating, keyboard: model.keyboard, scratchpad: model.scratchpad) }
@@ -110,10 +114,7 @@ struct TerminalPane: View {
     var body: some View {
         VStack(spacing: 0) {
             if session.lost { ConnectionNotice() }
-            ZStack(alignment: .bottom) {
-                TerminalScreen(session: session, keyboard: keyboard, holdFit: { [model] in model.scratchpad.isOpen }) { [weak model] event, shortSide in model?.handleSwipe(event, shortSide: shortSide) }
-                if let status = session.status { Toast(text: status) }
-            }
+            TerminalScreen(session: session, keyboard: keyboard, holdFit: { [model] in model.scratchpad.isOpen }) { [weak model] event, shortSide in model?.handleSwipe(event, shortSide: shortSide) }
         }
         .background {
             Color(red: Double(session.grid.background.red) / 255, green: Double(session.grid.background.green) / 255, blue: Double(session.grid.background.blue) / 255)
@@ -135,6 +136,24 @@ struct ConnectionNotice: View {
     }
 }
 
+/// A tab that is not a terminal: its address and a note that Pokemux streams terminals only, with no input dock (NAV-66, STYLE-60).
+struct BrowserPlaceholder: View {
+    let tab: TreeSurface
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(tab.url ?? tab.title).font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.ink)
+                .padding(10).frame(maxWidth: 380, alignment: .leading)
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.line, lineWidth: 1))
+            Text("Browser tab on the Mac. Pokemux currently streams terminal tabs.")
+                .font(.system(size: 13)).foregroundStyle(Theme.muted).lineSpacing(6).frame(maxWidth: 380, alignment: .leading)
+            Spacer(minLength: 0)
+        }
+        .padding(22).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.paper.ignoresSafeArea())
+    }
+}
+
 /// `.toast`: a short message over the bottom of the screen.
 struct Toast: View {
     let text: String
@@ -142,7 +161,7 @@ struct Toast: View {
     var body: some View {
         Text(text).font(.system(size: 11)).foregroundStyle(Theme.ink)
             .padding(.horizontal, 17).padding(.vertical, 11)
-            .background(Theme.raised, in: RoundedRectangle(cornerRadius: 9)).padding(.bottom, 24).padding(.horizontal, 12)
+            .background(Theme.raised, in: RoundedRectangle(cornerRadius: 9)).padding(.bottom, 180).padding(.horizontal, 12)
             .frame(maxHeight: .infinity, alignment: .bottom)
             .allowsHitTesting(false)
     }

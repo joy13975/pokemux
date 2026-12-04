@@ -4,15 +4,13 @@ import SwiftUI
 struct AppMenu: View {
     @ObservedObject var model: AppModel
     var close: () -> Void
-    @State private var naming = false
-    @State private var tabName = "Terminal"
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 section("Terminal", last: true) {
-                    action("New terminal tab") { tabName = "Terminal"; naming = true }
-                    action("Recover last closed tab") { close(); Task { await model.recoverClosedTab() } }
+                    action("New terminal tab") { model.startNewTab() }
+                    action(model.recovering ? "Recovering…" : "Recover last closed tab", enabled: model.connected && !model.recovering) { Task { await model.recoverClosedTab() } }
                     if let session = model.activeSession { FitToggle(session: session, close: close) }
                 }
             }
@@ -26,11 +24,6 @@ struct AppMenu: View {
         .background(Theme.paper.ignoresSafeArea())
         .overlay(alignment: .leading) { Theme.line.frame(width: 1).ignoresSafeArea() }
         .accessibilityIdentifier("app-menu")
-        .alert("New terminal tab", isPresented: $naming) {
-            TextField("Name", text: $tabName)
-            Button("Create") { close(); Task { await model.newTab(name: tabName.trimmingCharacters(in: .whitespaces).isEmpty ? "Terminal" : tabName) } }
-            Button("Cancel", role: .cancel) {}
-        }
     }
 
     /// `.menusection`: 6 pt above, 12 pt below, hairline between sections; `h3` is 11 pt muted.
@@ -62,12 +55,13 @@ struct AppMenu: View {
     }
 
     /// `.menuaction`: 44 pt tall, paper background, hairline border, 7 pt corners, 12 pt text.
-    private func action(_ title: String, perform: @escaping () -> Void) -> some View {
+    private func action(_ title: String, enabled: Bool = true, perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
             Text(title).font(.system(size: 12)).foregroundStyle(Theme.ink)
                 .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .background(Theme.paper, in: RoundedRectangle(cornerRadius: 7))
                 .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.line, lineWidth: 1))
         }
+        .disabled(!enabled).opacity(enabled ? 1 : 0.45)
     }
 }

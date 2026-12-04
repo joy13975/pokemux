@@ -198,7 +198,7 @@ private struct HandleAndPills: View {
     }
 
     private func repeatLastShortcut() {
-        guard let key = floating.lastShortcut else { model.notice = "Use a shortcut first"; return }
+        guard let key = floating.lastShortcut else { model.toast("Use a shortcut first"); return }
         model.activeSession?.send(.key(InputRouting.key(key, modifiers: keyboard.modifiers.consume())))
     }
 

@@ -7,7 +7,7 @@ enum PokemuxError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .unauthorized: "Signed out"
+        case .unauthorized: "Session expired"
         case .server(_, let message): message
         case .badResponse: "Pokemux sent an unreadable response"
         }
@@ -17,6 +17,8 @@ enum PokemuxError: LocalizedError {
 /// HTTP and event-stream access to a Pokemux server. Sessions live in the shared cookie store.
 final class PokemuxClient: @unchecked Sendable {
     let origin: URL
+    /// Any 401 sends the app to sign-in, whichever request met it (navigation.md NAV-122).
+    var onUnauthorized: (@Sendable () -> Void)?
     private let session: URLSession
     private let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
@@ -46,9 +48,9 @@ final class PokemuxClient: @unchecked Sendable {
     private func check(_ data: Data, _ response: URLResponse) throws {
         guard let http = response as? HTTPURLResponse else { throw PokemuxError.badResponse }
         guard http.statusCode == 200 else {
-            if http.statusCode == 401 { throw PokemuxError.unauthorized }
+            if http.statusCode == 401 { onUnauthorized?(); throw PokemuxError.unauthorized }
             let message = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
-            throw PokemuxError.server(status: http.statusCode, message: message ?? "HTTP \(http.statusCode)")
+            throw PokemuxError.server(status: http.statusCode, message: message ?? "Pokemux request failed (HTTP \(http.statusCode))")
         }
     }
 
@@ -121,6 +123,11 @@ final class PokemuxClient: @unchecked Sendable {
     private struct AuthStatus: Decodable { var authenticated: Bool }
 
     func authenticated() async throws -> Bool { try await get("api/auth", as: AuthStatus.self).authenticated }
+
+    private struct ConnectionStatus: Decodable { var connected: Bool }
+
+    /// Whether the Mac's cmux is connected; a session that is not asks for sign-in, which connects it (NAV-114).
+    func connected() async throws -> Bool { try await get("api/status", as: ConnectionStatus.self).connected }
 
     func decode<T: Decodable>(_ type: T.Type, from json: String) throws -> T {
         try decoder.decode(T.self, from: Data(json.utf8))
