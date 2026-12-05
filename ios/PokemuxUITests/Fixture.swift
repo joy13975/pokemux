@@ -8,7 +8,9 @@ enum Fixture {
     static func launch(surfaceKey: String = "PMX_SURFACE") throws -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-PokemuxOrigin", try env("PMX_ORIGIN"), "-PokemuxSession", try env("PMX_SESSION"),
-                               "-PokemuxStartWorkspace", try env("PMX_WORKSPACE"), "-PokemuxStartSurface", try env(surfaceKey)]
+                               "-PokemuxStartWorkspace", try env("PMX_WORKSPACE"), "-PokemuxStartSurface", try env(surfaceKey),
+                               // Drafts persist on the device between launches; an empty saved set (the bytes of "{}") starts each test without another's.
+                               "-pokemux-scratchpad-tabs", "<7b7d>"]
         app.launch()
         XCTAssertTrue(app.buttons["Keyboard"].waitForExistence(timeout: 30), "the app did not reach the connected screen")
         return app
