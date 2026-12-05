@@ -119,4 +119,43 @@ final class WorkspaceDropTests: XCTestCase {
     func testMovingOverTheSourceItselfSendsNothing() throws {
         XCTAssertNil(try WorkspaceDrop.plan(source: "a", moveGroup: false, target: .row("a", after: true), window: window()))
     }
+
+    /// Pinned: a, p; then group G (unpinned; anchor g, pinned member m1, unpinned member m2); then unpinned b, c. cmux keeps pinned entries first at every level.
+    private func pinnedWindow() throws -> TreeWindow {
+        let json = """
+        {"id":"w","workspaces":[{"id":"a","title":"A","pinned":true,"panes":[]},{"id":"p","title":"P","pinned":true,"panes":[]},{"id":"g","title":"G","pinned":false,"panes":[]},{"id":"m1","title":"M1","pinned":true,"panes":[]},{"id":"m2","title":"M2","pinned":false,"panes":[]},{"id":"b","title":"B","pinned":false,"panes":[]},{"id":"c","title":"C","pinned":false,"panes":[]}],
+         "groups":[{"id":"G","name":"Group","is_pinned":false,"anchor_workspace_id":"g","member_workspace_ids":["g","m1","m2"]}]}
+        """
+        let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(TreeWindow.self, from: Data(json.utf8))
+    }
+
+    func testADropAcrossThePinnedLineAsksForThePinOfTheRowItLandsBeside() throws {
+        let window = try pinnedWindow()
+        func pinned(_ source: String, _ target: WorkspaceDrop.Target, group: Bool = false) -> Bool?? {
+            WorkspaceDrop.plan(source: source, moveGroup: group, target: target, window: window).map { $0.pinned }
+        }
+        XCTAssertEqual(pinned("b", .row("p", after: true)), .some(true), "an unpinned workspace dropped after the last pinned one is pinned")
+        XCTAssertEqual(pinned("a", .row("b", after: false)), .some(false), "a pinned workspace dropped before an unpinned one is unpinned")
+        XCTAssertEqual(pinned("a", .row("p", after: true)), .some(nil), "within its own section nothing changes")
+        XCTAssertEqual(pinned("b", .row("c", after: true)), .some(nil))
+        XCTAssertEqual(pinned("b", .row("m1", after: false)), .some(true), "inside a group the member's own pin decides")
+        XCTAssertEqual(pinned("m1", .row("m2", after: false)), .some(false))
+        XCTAssertEqual(pinned("a", .blank), .some(false), "blank space is the end of the unpinned section")
+        XCTAssertEqual(pinned("b", .blank), .some(nil))
+        XCTAssertEqual(pinned("a", .group("G")), .some(nil), "joining a group keeps the pin")
+    }
+
+    func testADraggedGroupCrossesThePinnedLineByPinningTheGroup() throws {
+        let window = try pinnedWindow()
+        XCTAssertEqual(try WorkspaceDrop.plan(source: "g", moveGroup: true, target: .row("a", after: false), window: window),
+                       WorkspaceDrop.Move(workspace: "g", group: nil, before: "a", moveGroup: true, pinned: true), "the group's pin, not the anchor's")
+        XCTAssertEqual(try WorkspaceDrop.plan(source: "g", moveGroup: true, target: .row("c", after: true), window: window)?.pinned, nil)
+    }
+
+    func testTheTreeReadsWhatIsPinned() throws {
+        let window = try pinnedWindow()
+        XCTAssertEqual(window.workspaces.filter(\.pinned).map(\.id), ["a", "p", "m1"])
+        XCTAssertEqual(window.groups.map(\.isPinned), [false])
+    }
 }

@@ -108,6 +108,7 @@ private struct DialogContent: View {
                 DialogFrame(title: workspace.title.isEmpty ? "Workspace" : workspace.title, close: close) {
                     VStack(spacing: 5) {
                         MenuAction(title: "New workspace") { model.startNewWorkspace(window: window.id, group: group?.id) }
+                        MenuAction(title: workspace.pinned ? "Unpin workspace" : "Pin workspace") { model.dialog = nil; Task { await model.setPinned(workspace: workspace, !workspace.pinned) } }
                         MenuAction(title: "Rename workspace") { model.startRename(workspace: workspace, window: window.id) }
                         if let group { MenuAction(title: "Rename group") { model.startRename(group: group, window: window.id) } }
                         MenuAction(title: "Close workspace") { model.dialog = .closeWorkspace(id: id, name: workspace.title, window: window.id) }

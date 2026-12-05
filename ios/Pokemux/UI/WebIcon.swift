@@ -4,7 +4,7 @@ import SwiftUI
 /// grid, so the two clients show identical icons. `.icon` strokes at 1.7, keys at 1.8 and Shift at 2, with round caps and joins.
 struct WebIcon: View {
     enum Name {
-        case shortcuts, scratchpad, keyboard, command, shift, capsLock, branch, search, lock, inbox, host
+        case shortcuts, scratchpad, keyboard, command, shift, capsLock, branch, search, lock, inbox, host, pin, pinOff
         case key(String)
     }
 
@@ -40,6 +40,8 @@ struct WebIcon: View {
         case .lock: rects([(5, 10, 14, 11, 2)]) + SVGPath.parse("M8 10V7a4 4 0 0 1 8 0v3M12 14v3")
         case .inbox: SVGPath.parse("M4 4h16l2 11v5H2v-5L4 4ZM2 15h6l2 3h4l2-3h6")
         case .host: rects([(3, 3, 18, 13, 2)]) + SVGPath.parse("M8 21h8M12 16v5")
+        case .pin: SVGPath.parse("M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z")
+        case .pinOff: SVGPath.parse("M12 17v5M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89m-5.89 0 20 20M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11")
         case .key(let key):
             switch key {
             case "Shift": path(.shift)

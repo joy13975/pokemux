@@ -377,9 +377,17 @@ final class AppModel: ObservableObject {
     func moveWorkspace(_ move: WorkspaceDrop.Move) async {
         guard connected, let window else { return }
         do {
-            try await manage(["action": "move-workspace", "window_id": window.id, "workspace_id": move.workspace,
-                              "group_id": move.group as Any? ?? NSNull(), "before_workspace_id": move.before as Any? ?? NSNull(), "move_group": move.moveGroup])
+            var body: [String: Any] = ["action": "move-workspace", "window_id": window.id, "workspace_id": move.workspace,
+                                       "group_id": move.group as Any? ?? NSNull(), "before_workspace_id": move.before as Any? ?? NSNull(), "move_group": move.moveGroup]
+            if let pinned = move.pinned { body["pinned"] = pinned }
+            try await manage(body)
         } catch { toast(error.localizedDescription) }
+    }
+
+    func setPinned(workspace: TreeWorkspace, _ pinned: Bool) async {
+        guard connected, let window else { return }
+        do { try await manage(["action": "set-pinned", "window_id": window.id, "workspace_id": workspace.id, "pinned": pinned]) }
+        catch { toast(error.localizedDescription) }
     }
 
     func showCreateChooser() {

@@ -90,10 +90,27 @@ enum TabDrop {
 enum WorkspaceDrop {
     enum Target: Equatable { case row(String, after: Bool), group(String), blank }
 
-    struct Move: Equatable { var workspace: String; var group: String?; var before: String?; var moveGroup: Bool }
+    /// `pinned` is the pin the entry takes when the drop crosses the line between pinned and unpinned entries, else nil.
+    struct Move: Equatable { var workspace: String; var group: String?; var before: String?; var moveGroup: Bool; var pinned: Bool? = nil }
 
     /// The `move-workspace` a drop asks for, or nil when it does nothing: over the source itself, or a group onto a group.
+    /// cmux keeps pinned entries ahead of unpinned ones at every level, so a drop beside an entry of the other kind also changes the pin.
     static func plan(source: String, moveGroup: Bool, target: Target, window: TreeWindow) -> Move? {
+        guard var move = placement(source: source, moveGroup: moveGroup, target: target, window: window) else { return nil }
+        let current = moveGroup ? window.groups.first { $0.anchor == source }?.isPinned : window.workspaces.first { $0.id == source }?.pinned
+        let landing: Bool?
+        switch target {
+        case .row(let id, _):
+            if moveGroup, let group = window.groups.first(where: { $0.contains(id) }) { landing = group.isPinned }
+            else { landing = window.workspaces.first { $0.id == id }?.pinned }
+        case .blank: landing = false
+        case .group: landing = nil
+        }
+        if let current, let landing, current != landing { move.pinned = landing }
+        return move
+    }
+
+    private static func placement(source: String, moveGroup: Bool, target: Target, window: TreeWindow) -> Move? {
         func group(of id: String) -> TreeGroup? { window.groups.first { $0.contains(id) } }
         /// The top-level blocks in order: an ungrouped workspace, or a group's first workspace.
         func blockHeads() -> [(head: String, group: String?)] {

@@ -36,9 +36,10 @@ struct TreeWorkspace: Decodable, Equatable, Identifiable {
     var title: String
     var description: String?
     var selected: Bool = false
+    var pinned: Bool = false
     var panes: [TreePane]
 
-    private enum Keys: String, CodingKey { case id, title, description, selected, panes }
+    private enum Keys: String, CodingKey { case id, title, description, selected, pinned, panes }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: Keys.self)
@@ -46,6 +47,7 @@ struct TreeWorkspace: Decodable, Equatable, Identifiable {
         title = try container.decode(String.self, forKey: .title)
         description = try container.decodeIfPresent(String.self, forKey: .description)
         selected = try container.decodeIfPresent(Bool.self, forKey: .selected) ?? false
+        pinned = try container.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
         panes = try container.decode([TreePane].self, forKey: .panes)
     }
 }
@@ -69,8 +71,9 @@ struct TreeGroup: Decodable, Equatable, Identifiable {
     var anchorWorkspaceId: String?
     var memberWorkspaceIds: [String] = []
     var isEmpty: Bool = false
+    var isPinned: Bool = false
 
-    private enum Keys: String, CodingKey { case id, name, anchorWorkspaceId, memberWorkspaceIds, isEmpty }
+    private enum Keys: String, CodingKey { case id, name, anchorWorkspaceId, memberWorkspaceIds, isEmpty, isPinned }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: Keys.self)
@@ -79,6 +82,7 @@ struct TreeGroup: Decodable, Equatable, Identifiable {
         anchorWorkspaceId = try container.decodeIfPresent(String.self, forKey: .anchorWorkspaceId)
         memberWorkspaceIds = try container.decodeIfPresent([String].self, forKey: .memberWorkspaceIds) ?? []
         isEmpty = try container.decodeIfPresent(Bool.self, forKey: .isEmpty) ?? false
+        isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
     }
 
     /// The workspace the group header stands for; none when the group reports empty (navigation.md NAV-24).

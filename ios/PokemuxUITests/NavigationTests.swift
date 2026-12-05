@@ -178,29 +178,10 @@ final class NavigationTests: XCTestCase {
     func testDraggingAWorkspaceAboveAnotherReordersThem() throws {
         let app = try Fixture.launch()
         // Whatever fails, the two workspaces this test made are closed again through the app.
-        addTeardownBlock { if app.state == .runningForeground { for name in ["PmxTestOne", "PmxTestTwo"] { Self.closeIfListed(app, name) } } }
-        func create(_ name: String) throws {
-            app.buttons["Create workspace or group"].tap()
-            app.buttons["New workspace"].tap()
-            let field = app.textFields["name-field"]
-            XCTAssertTrue(field.waitForExistence(timeout: 3))
-            field.typeText(name)
-            app.buttons["Create"].tap()
-            // Creating selects the new workspace, which closes the sidebar (NAV-29, NAV-37); open it again to see the list.
-            XCTAssertTrue(app.buttons["Create workspace or group"].waitForNonExistence(timeout: 10))
-            openSidebar(app)
-            XCTAssertTrue(app.buttons["Actions for \(name)"].waitForExistence(timeout: 10), "\(name) is listed")
-        }
-        func close(_ name: String) {
-            app.buttons["Actions for \(name)"].tap()
-            app.buttons["Close workspace"].tap()
-            XCTAssertTrue(app.staticTexts["Close workspace?"].waitForExistence(timeout: 3))
-            app.buttons["Close workspace"].tap()   // the confirmation's red button
-            XCTAssertTrue(app.buttons["Actions for \(name)"].waitForNonExistence(timeout: 15), "\(name) is closed")
-        }
+        addTeardownBlock { if app.state == .runningForeground { for name in ["PmxTestOne", "PmxTestTwo", "PmxTestThree"] { Self.closeIfListed(app, name) } } }
         openSidebar(app)
-        try create("PmxTestOne")
-        try create("PmxTestTwo")
+        try create(app, "PmxTestOne")
+        try create(app, "PmxTestTwo")
         let one = app.buttons["Actions for PmxTestOne"], two = app.buttons["Actions for PmxTestTwo"]
         XCTAssertLessThan(two.frame.minY, one.frame.minY, "a new workspace is listed above the one before it")
         try shot("wsdrag-0-before")
@@ -212,8 +193,87 @@ final class NavigationTests: XCTestCase {
         try shot("wsdrag-1-after")
         XCTAssertTrue(app.buttons["Create workspace or group"].exists, "a drop does not select a workspace, so the sidebar stays open")
         XCTAssertLessThan(one.frame.minY, two.frame.minY, "DragOne now sits above DragTwo")
-        close("PmxTestOne")
-        close("PmxTestTwo")
+        close(app, "PmxTestOne")
+        close(app, "PmxTestTwo")
+    }
+
+    /// Makes a workspace through the sidebar and leaves the sidebar open on it.
+    private func create(_ app: XCUIApplication, _ name: String) throws {
+        app.buttons["Create workspace or group"].tap()
+        app.buttons["New workspace"].tap()
+        let field = app.textFields["name-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        field.typeText(name)
+        app.buttons["Create"].tap()
+        // Creating selects the new workspace, which closes the sidebar (NAV-29, NAV-37); open it again to see the list.
+        XCTAssertTrue(app.buttons["Create workspace or group"].waitForNonExistence(timeout: 10))
+        openSidebar(app)
+        XCTAssertTrue(app.buttons["Actions for \(name)"].waitForExistence(timeout: 10), "\(name) is listed")
+    }
+
+    private func close(_ app: XCUIApplication, _ name: String) {
+        app.buttons["Actions for \(name)"].tap()
+        app.buttons["Close workspace"].tap()
+        XCTAssertTrue(app.staticTexts["Close workspace?"].waitForExistence(timeout: 3))
+        app.buttons["Close workspace"].tap()   // the confirmation's red button
+        XCTAssertTrue(app.buttons["Actions for \(name)"].waitForNonExistence(timeout: 15), "\(name) is closed")
+    }
+
+    private func isPinned(_ app: XCUIApplication, _ name: String) -> Bool {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS 'Pinned'", name)).firstMatch.exists
+    }
+
+    /// Pinning from the menu, and a drop across the line between pinned and unpinned workspaces pins or unpins what it moves.
+    func testPinFromTheMenuAndDropsAcrossThePinnedLineChangeThePin() throws {
+        let app = try Fixture.launch()
+        addTeardownBlock { if app.state == .runningForeground { for name in ["PmxTestOne", "PmxTestTwo", "PmxTestThree"] { Self.closeIfListed(app, name) } } }
+        openSidebar(app)
+        try create(app, "PmxTestOne")
+        try create(app, "PmxTestTwo")
+        let one = app.buttons["Actions for PmxTestOne"], two = app.buttons["Actions for PmxTestTwo"]
+        XCTAssertFalse(isPinned(app, "PmxTestOne") || isPinned(app, "PmxTestTwo"), "a new workspace is not pinned")
+
+        one.tap()
+        XCTAssertTrue(app.buttons["Pin workspace"].waitForExistence(timeout: 3), "the workspace menu offers Pin workspace")
+        app.buttons["Pin workspace"].tap()
+        XCTAssertTrue(app.buttons["Create workspace or group"].waitForExistence(timeout: 3))
+        let pinnedOne = NSPredicate { _, _ in self.isPinned(app, "PmxTestOne") }
+        wait(for: [expectation(for: pinnedOne, evaluatedWith: nil)], timeout: 10)
+        XCTAssertLessThan(one.frame.minY, two.frame.minY, "a pinned workspace is listed above an unpinned one")
+        one.tap()
+        XCTAssertTrue(app.buttons["Unpin workspace"].waitForExistence(timeout: 3), "a pinned workspace's menu offers Unpin workspace")
+        app.buttons["Unpin workspace"].tap()
+        let unpinnedOne = NSPredicate { _, _ in !self.isPinned(app, "PmxTestOne") }
+        wait(for: [expectation(for: unpinnedOne, evaluatedWith: nil)], timeout: 10)
+        one.tap()
+        app.buttons["Pin workspace"].tap()
+        wait(for: [expectation(for: pinnedOne, evaluatedWith: nil)], timeout: 10)
+        try shot("pin-0-one-pinned")
+
+        // Dropping the unpinned Two on the lower half of the pinned One pins it; the line is amber while the finger is over it.
+        let capture = DispatchQueue.global()
+        capture.asyncAfter(deadline: .now() + 2.2) { try? self.shot("pin-1-crossing-pins") }
+        two.coordinate(withNormalizedOffset: CGVector(dx: -4, dy: 0.5)).press(forDuration: 0.7, thenDragTo: one.coordinate(withNormalizedOffset: CGVector(dx: -4, dy: 0.9)), withVelocity: .slow, thenHoldForDuration: 2.5)
+        wait(for: [expectation(for: NSPredicate { _, _ in self.isPinned(app, "PmxTestTwo") }, evaluatedWith: nil)], timeout: 10)
+        try shot("pin-2-two-pinned")
+        XCTAssertLessThan(one.frame.minY, two.frame.minY, "Two landed after One")
+
+        // Dropping the pinned One on the upper half of the unpinned Three unpins it.
+        try create(app, "PmxTestThree")
+        let three = app.buttons["Actions for PmxTestThree"]
+        capture.asyncAfter(deadline: .now() + 2.2) { try? self.shot("pin-3-crossing-unpins") }
+        one.coordinate(withNormalizedOffset: CGVector(dx: -4, dy: 0.5)).press(forDuration: 0.7, thenDragTo: three.coordinate(withNormalizedOffset: CGVector(dx: -4, dy: 0.1)), withVelocity: .slow, thenHoldForDuration: 2.5)
+        wait(for: [expectation(for: NSPredicate { _, _ in !self.isPinned(app, "PmxTestOne") }, evaluatedWith: nil)], timeout: 10)
+        try shot("pin-4-one-unpinned")
+        XCTAssertLessThan(one.frame.minY, three.frame.minY, "One landed before Three")
+        XCTAssertTrue(isPinned(app, "PmxTestTwo"), "Two stays pinned")
+        // cmux refuses to close a pinned workspace.
+        two.tap()
+        app.buttons["Unpin workspace"].tap()
+        wait(for: [expectation(for: NSPredicate { _, _ in !self.isPinned(app, "PmxTestTwo") }, evaluatedWith: nil)], timeout: 10)
+        close(app, "PmxTestThree")
+        close(app, "PmxTestOne")
+        close(app, "PmxTestTwo")
     }
 
     private static func closeIfListed(_ app: XCUIApplication, _ name: String) {

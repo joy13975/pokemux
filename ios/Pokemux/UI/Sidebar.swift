@@ -25,6 +25,7 @@ struct Sidebar: View {
                     }
                     // Blank space below the list is a drop place too: ungroup and move to the end.
                     Color.clear.frame(height: 80)
+                        .overlay(alignment: .top) { if hover == .blank, droppedPin != nil { dropLine(.top) } }
                         .onDrop(of: [.plainText], delegate: WorkspaceDropDelegate(model: model, hover: $hover) { _ in .blank })
                 }
                 .padding(.horizontal, 8).padding(.bottom, 12)
@@ -34,6 +35,26 @@ struct Sidebar: View {
         .background(Theme.chrome.ignoresSafeArea())
         .overlay(alignment: .trailing) { Theme.line.frame(width: 1).ignoresSafeArea() }
         .accessibilityIdentifier("sidebar")
+    }
+
+    /// The pin a drop on the hovered spot would apply: set only where the drop crosses the line between pinned and unpinned entries.
+    private var droppedPin: Bool? {
+        guard let hover, let source = dragSource, let window = model.window else { return nil }
+        return WorkspaceDrop.plan(source: source.id, moveGroup: source.group, target: hover, window: window)?.pinned
+    }
+
+    /// The insertion line, blue; a drop that also pins or unpins draws it amber with the pin or unpin icon at its end.
+    private func dropLine(_ edge: VerticalEdge) -> some View {
+        let pin = droppedPin
+        return (pin == nil ? Theme.blue : Theme.amber).frame(height: 2)
+            .overlay(alignment: .trailing) {
+                if let pin {
+                    WebIcon(name: pin ? .pin : .pinOff, size: 14, lineWidth: 1.9).foregroundStyle(Theme.amber)
+                        .padding(3).background(Theme.chrome, in: Circle())
+                        .offset(y: edge == .top ? -9 : 9).padding(.trailing, 6)
+                        .accessibilityIdentifier(pin ? "drop-pins" : "drop-unpins")
+                }
+            }
     }
 
     private var entries: [SidebarLayout.Entry] {
@@ -186,6 +207,7 @@ struct Sidebar: View {
                         HStack(spacing: 6) {
                             Text(name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                             Spacer(minLength: 0)
+                            if workspace.pinned { WebIcon(name: .pin, size: 11, lineWidth: 1.7).foregroundStyle(Theme.muted).accessibilityElement(children: .ignore).accessibilityLabel("Pinned") }
                             if model.needsAttention(workspace) { Circle().fill(Theme.amber).frame(width: 6, height: 6) }
                         }
                         HStack(spacing: 5) {
@@ -206,8 +228,8 @@ struct Sidebar: View {
             .background(selected ? Theme.paper : .clear, in: shape)
             .overlay(selected ? shape.stroke(Theme.line, lineWidth: 1) : nil)
             // A drop before a row is a 2 pt blue line along its top edge, after it along its bottom edge.
-            .overlay(alignment: .top) { if hover == .row(workspace.id, after: false) && dragSource?.group == false { Theme.blue.frame(height: 2) } }
-            .overlay(alignment: .bottom) { if hover == .row(workspace.id, after: true) && dragSource?.group == false { Theme.blue.frame(height: 2) } }
+            .overlay(alignment: .top) { if hover == .row(workspace.id, after: false) && dragSource?.group == false { dropLine(.top) } }
+            .overlay(alignment: .bottom) { if hover == .row(workspace.id, after: true) && dragSource?.group == false { dropLine(.bottom) } }
             .onDrag { beginDrag(workspace.id, group: false) }
             .onDrop(of: [.plainText], delegate: WorkspaceDropDelegate(model: model, hover: $hover) { location in .row(workspace.id, after: location.y > (rowHeights[workspace.id] ?? 0) / 2) })
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeights[workspace.id] = $0 }
@@ -222,6 +244,8 @@ struct Sidebar: View {
                 .overlay(alignment: .leading) { Theme.line.frame(width: 1).padding(.leading, 34) }
             }
         }
+        // The pin icon on the drop line reaches into the next row, so the row that holds the line draws above its neighbors.
+        .zIndex(hover.map { if case .row(workspace.id, _) = $0 { 1 } else { 0 } } ?? 0)
     }
 }
 
