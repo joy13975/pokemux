@@ -40,7 +40,7 @@ trap 'kill $sink 2>/dev/null' EXIT
 # ONLY holds one or more space-separated Class or Class/test names, run in one xcodebuild so the app builds once. NO_BUILD=1 runs
 # what scripts/regress.sh built already.
 action=test; [ -z "${NO_BUILD:-}" ] || action=test-without-building
-only=(); for name in ${ONLY:-KeyboardTests}; do only+=(-only-testing:PokemuxUITests/$name); done
+only=(); for name in ${ONLY:?name the test classes to run, e.g. ONLY=KeyboardTests}; do only+=(-only-testing:PokemuxUITests/$name); done
 TEST_RUNNER_PMX_LINK_LOG="$link_log" TEST_RUNNER_PMX_LINK_PORT=4599 \
 TEST_RUNNER_PMX_ORIGIN="$origin" TEST_RUNNER_PMX_SESSION="$cookie" TEST_RUNNER_PMX_WORKSPACE="$workspace" TEST_RUNNER_PMX_SURFACE="$surface" \
 TEST_RUNNER_PMX_SHELL_SURFACE="$shell" TEST_RUNNER_PMX_DESKTOP_LOG="${PMX_FAKE_ENGINE_LOG:-}" \

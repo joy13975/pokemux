@@ -54,7 +54,7 @@ xcodebuild test -project Pokemux.xcodeproj -scheme Pokemux -only-testing:Pokemux
 xcodebuild build-for-testing -project Pokemux.xcodeproj -scheme PokemuxUI -destination "platform=iOS Simulator,id=$device" \
   -derivedDataPath build CODE_SIGNING_ALLOWED=NO > "$work/build.log" 2>&1 || { record failed 0 "the UI tests did not build; see $work/build.log"; finished=1; exit 1; }
 for class in $classes; do
-  NO_BUILD=1 bash scripts/sim-ui.sh "$work/ui/$class" "$device" >> "$work/results.log" || true
+  NO_BUILD=1 ONLY="$class" bash scripts/sim-ui.sh "$work/ui/$class" "$device" >> "$work/results.log" || true
 done
 
 # ConnectionTests waits for the server to go away and tells us so by writing this file; it runs last because it ends the fixture.
@@ -67,7 +67,8 @@ wait "$connection" || true
 # A run that reports nothing must not look green.
 total="$(grep -c "^Test Case.*\(passed\|failed\)" "$work/results.log" || true)"
 [ "$total" -gt 0 ] || { record failed 0 "no test reported a result; see $work/results.log"; finished=1; exit 1; }
-failed=(); while IFS= read -r name; do failed+=("$name"); done < <(sed -n "s/^Test Case '-\[\(.*\) \(.*\)\]' failed.*/\1.\2/p" "$work/results.log" | sed 's/^[A-Za-z]*\.//')
+missing=(); for class in $classes ConnectionTests; do grep -q "^Test Case '-\[PokemuxUITests\.$class " "$work/results.log" || missing+=("$class reported no result"); done
+failed=(${missing[@]+"${missing[@]}"}); while IFS= read -r name; do failed+=("$name"); done < <(sed -n "s/^Test Case '-\[\(.*\) \(.*\)\]' failed.*/\1.\2/p" "$work/results.log" | sed 's/^[A-Za-z]*\.//')
 grep -q "error:" "$work/results.log" && [ "${#failed[@]}" = 0 ] && failed=("an error with no failing case; see $work/results.log")
 if [ "${#failed[@]}" = 0 ]; then record passed "$total"; else record failed "$total" "${failed[@]}"; fi
 finished=1
