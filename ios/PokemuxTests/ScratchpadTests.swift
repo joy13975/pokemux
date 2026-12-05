@@ -1,3 +1,5 @@
+import ImageIO
+import UniformTypeIdentifiers
 import XCTest
 @testable import Pokemux
 
@@ -34,5 +36,107 @@ final class ScratchpadHistoryTests: XCTestCase {
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(history)) as? [String: Any]
         XCTAssertEqual(json?["entries"] as? [String], ["x", ""])
         XCTAssertEqual(json?["index"] as? Int, 1)
+    }
+}
+
+/// The Scratchpad's attachments: images held as thumbnails until Send (scratchpad.md SCRATCH-77a to SCRATCH-77f).
+@MainActor
+final class ScratchpadAttachmentTests: XCTestCase {
+    private final class Target: InputTarget {
+        var connected = true
+        var onKeyDelivered: ((String) -> Void)?
+        var delivered = [[TerminalSession.Input]]()
+        var succeeds = true
+        func send(_ input: TerminalSession.Input) {}
+        func deliver(_ inputs: [TerminalSession.Input]) async -> Bool { delivered.append(inputs); return succeeds }
+        func toggleZoom() {}
+    }
+
+    private func png(_ shade: CGFloat) -> Data {
+        UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData { context in
+            UIColor(white: shade, alpha: 1).setFill(); context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+    }
+
+    private func scratchpad(attaching shades: [CGFloat] = []) -> (Scratchpad, [UUID]) {
+        UserDefaults.standard.removeObject(forKey: Scratchpad.defaultsKey)
+        let scratchpad = Scratchpad()
+        for shade in shades { XCTAssertTrue(scratchpad.attach(png(shade), type: "image/png")) }
+        return (scratchpad, scratchpad.attachments.map(\.id))
+    }
+
+    func testAttachmentsKeepTheOrderTheyWereAddedInAndRemoveByIdentity() {
+        let (pad, ids) = scratchpad(attaching: [0.1, 0.5, 0.9])
+        XCTAssertEqual(ids.count, 3)
+        pad.remove(ids[1])
+        XCTAssertEqual(pad.attachments.map(\.id), [ids[0], ids[2]])
+    }
+
+    func testMovingAnAttachmentPutsItBeforeAnotherOrAtTheEnd() {
+        let (pad, ids) = scratchpad(attaching: [0.1, 0.5, 0.9])
+        pad.move(ids[2], before: ids[0])
+        XCTAssertEqual(pad.attachments.map(\.id), [ids[2], ids[0], ids[1]])
+        pad.move(ids[2], before: nil)
+        XCTAssertEqual(pad.attachments.map(\.id), [ids[0], ids[1], ids[2]])
+        pad.move(ids[1], before: ids[1])
+        XCTAssertEqual(pad.attachments.map(\.id), [ids[0], ids[1], ids[2]], "dropping on itself changes nothing")
+    }
+
+    func testBytesThatAreNotAnImageAreRefused() {
+        let (pad, _) = scratchpad()
+        XCTAssertFalse(pad.attach(Data("not an image".utf8), type: "image/png"))
+        XCTAssertTrue(pad.attachments.isEmpty)
+    }
+
+    func testAnImageOfATypeTheServerRefusesIsHeldAsPNG() throws {
+        let image = try XCTUnwrap(UIImage(data: png(0.4))?.cgImage)
+        let tiff = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(tiff, UTType.tiff.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        let (pad, _) = scratchpad()
+        XCTAssertTrue(pad.attach(tiff as Data, type: "image/tiff"))
+        XCTAssertEqual(pad.attachments.first?.type, "image/png")
+        XCTAssertEqual(pad.attachments.first?.data.prefix(4), Data([0x89, 0x50, 0x4E, 0x47]))
+    }
+
+    func testAnAttachmentAloneCanBeSentButNothingAtAllCannot() {
+        let target = Target()
+        let (empty, _) = scratchpad()
+        XCTAssertFalse(empty.canSend(to: target))
+        let (pad, _) = scratchpad(attaching: [0.3])
+        XCTAssertTrue(pad.canSend(to: target))
+        target.connected = false
+        XCTAssertFalse(pad.canSend(to: target))
+    }
+
+    func testSendDeliversTheImagesInStripOrderThenTheDraftThenEnterAndClearsThem() async {
+        let target = Target()
+        let (pad, ids) = scratchpad(attaching: [0.1, 0.9])
+        pad.move(ids[1], before: ids[0])
+        pad.text = "look at these"
+        await pad.send(to: target, pressEnter: true, keyboard: KeyboardState())
+        XCTAssertEqual(target.delivered, [[.image(png(0.9), type: "image/png"), .image(png(0.1), type: "image/png"), .paste("look at these"), .key("Enter")]])
+        XCTAssertTrue(pad.attachments.isEmpty)
+        XCTAssertEqual(pad.text, "")
+    }
+
+    func testSendingAnAttachmentWithNoTextPastesNothingAndLeavesTheHistoryAlone() async {
+        let target = Target()
+        let (pad, _) = scratchpad(attaching: [0.3])
+        let before = pad.history
+        await pad.send(to: target, pressEnter: false, keyboard: KeyboardState())
+        XCTAssertEqual(target.delivered, [[.image(png(0.3), type: "image/png")]])
+        XCTAssertEqual(pad.history, before)
+    }
+
+    func testAFailedSendKeepsTheAttachmentsAndTheDraft() async {
+        let target = Target()
+        target.succeeds = false
+        let (pad, ids) = scratchpad(attaching: [0.3])
+        pad.text = "keep me"
+        await pad.send(to: target, pressEnter: true, keyboard: KeyboardState())
+        XCTAssertEqual(pad.attachments.map(\.id), ids)
+        XCTAssertEqual(pad.text, "keep me")
     }
 }

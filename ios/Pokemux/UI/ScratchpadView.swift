@@ -1,5 +1,7 @@
+import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// `.scratchpad`: the grip row and, when open, the editor with Send (scratchpad.md "Layout").
 struct ScratchpadLayer: View {
@@ -19,7 +21,7 @@ struct ScratchpadLayer: View {
     private var fontSize: CGFloat { CGFloat(model.settings.record.typingSize) }
     private var line: CGFloat { fontSize * TerminalCanvasView.leading }
     /// SCRATCH-24 and SCRATCH-25: three lines, and the most that still leaves the top bar and two terminal lines above.
-    private var compact: CGFloat { max(0, min(3 * line + 16, space - dockAbove - DockMetrics.gripHeight)) }
+    private var compact: CGFloat { max(0, min(3 * line + 16 + (scratchpad.attachments.isEmpty ? 0 : AttachmentStrip.height), space - dockAbove - DockMetrics.gripHeight)) }
     private var maximized: CGFloat { max(compact, space - dockAbove - DockMetrics.gripHeight - 2 * (TerminalCanvasView.blockPadding + line)) }
     private var restingHeight: CGFloat {
         switch scratchpad.size { case .stowed: 0; case .compact: compact; case .maximized: maximized }
@@ -100,21 +102,124 @@ private struct ScratchEditorRow: View {
     let menuItemHeight: CGFloat
     @Binding var menuOpen: Bool
 
+    @State private var choosingPhotos = false
+    @State private var choosingFiles = false
+    @State private var photos = [PhotosPickerItem]()
+
     var body: some View {
-        HStack(spacing: DockMetrics.gap) {
-            ScratchEditor(model: model, keyboard: keyboard, scratchpad: scratchpad, fontSize: fontSize)
-                .overlay(alignment: .topLeading) {
-                    if scratchpad.text.isEmpty {
-                        Text("Write here…").font(.mono(fontSize)).foregroundStyle(Theme.muted)
-                            .padding(.vertical, 3 + fontSize * (TerminalCanvasView.leading - 1) / 2).padding(.horizontal, 9).allowsHitTesting(false)
+        VStack(spacing: 0) {
+            if !scratchpad.attachments.isEmpty { AttachmentStrip(scratchpad: scratchpad) }
+            HStack(spacing: DockMetrics.gap) {
+                ScratchEditor(model: model, keyboard: keyboard, scratchpad: scratchpad, fontSize: fontSize)
+                    .overlay(alignment: .topLeading) {
+                        if scratchpad.text.isEmpty {
+                            Text("Write here…").font(.mono(fontSize)).foregroundStyle(Theme.muted)
+                                .padding(.vertical, 3 + fontSize * (TerminalCanvasView.leading - 1) / 2).padding(.horizontal, 9).allowsHitTesting(false)
+                        }
                     }
-                }
-            SendButton(model: model, keyboard: keyboard, scratchpad: scratchpad, itemHeight: menuItemHeight, menuOpen: $menuOpen)
+                    .overlay(alignment: .bottomTrailing) { attachMenu }
+                SendButton(model: model, keyboard: keyboard, scratchpad: scratchpad, itemHeight: menuItemHeight, menuOpen: $menuOpen)
+            }
+            .padding(.vertical, DockMetrics.padding)
         }
-        .padding(.vertical, DockMetrics.padding)
         .background(Theme.paper)
         .overlay(alignment: .top) { (scratchpad.editing ? Theme.blue : Theme.line).frame(height: 1) }
+        .photosPicker(isPresented: $choosingPhotos, selection: $photos, maxSelectionCount: 10, matching: .images)
+        .onChange(of: photos) { _, items in
+            guard !items.isEmpty else { return }
+            photos = []
+            Task {
+                for item in items {
+                    guard let data = try? await item.loadTransferable(type: Data.self) else { model.toast("Could not read that photo"); continue }
+                    attach(data, type: item.supportedContentTypes.first { $0.conforms(to: .image) }?.preferredMIMEType ?? "image/png")
+                }
+            }
+        }
+        .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
+            do {
+                for url in try result.get() {
+                    guard url.startAccessingSecurityScopedResource() else { model.toast("Could not open \(url.lastPathComponent)"); continue }
+                    defer { url.stopAccessingSecurityScopedResource() }
+                    attach(try Data(contentsOf: url), type: UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "image/png")
+                }
+            } catch { model.toast(error.localizedDescription) }
+        }
     }
+
+    private func attach(_ data: Data, type: String) {
+        if !scratchpad.attach(data, type: type) { model.toast("That is not an image") }
+    }
+
+    /// Adds an image from the photo library or the Files app to the strip above the editor.
+    private var attachMenu: some View {
+        Menu {
+            Button { choosingPhotos = true } label: { Label("Photo library", systemImage: "photo") }
+            Button { choosingFiles = true } label: { Label("Files", systemImage: "folder") }
+        } label: {
+            Image(systemName: "paperclip").font(.system(size: 15)).foregroundStyle(Theme.muted).frame(width: 40, height: 40)
+        }
+        .accessibilityLabel("Attach image").accessibilityIdentifier("scratch-attach")
+    }
+}
+
+/// The images waiting to be sent, one thumbnail each: × removes, a held thumbnail drags to reorder, and the row scrolls sideways.
+private struct AttachmentStrip: View {
+    static let height: CGFloat = 72
+    static let tile: CGFloat = 56
+    @ObservedObject var scratchpad: Scratchpad
+    @State private var dragging: UUID?
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(Array(scratchpad.attachments.enumerated()), id: \.element.id) { index, attachment in
+                    thumbnail(attachment, number: index + 1)
+                }
+            }
+            .padding(.horizontal, 9).padding(.vertical, 8)
+            .animation(Motion.settle, value: scratchpad.attachments.map(\.id))
+        }
+        .frame(height: Self.height)
+        .accessibilityIdentifier("scratch-attachments")
+    }
+
+    private func thumbnail(_ attachment: ScratchpadAttachment, number: Int) -> some View {
+        Image(uiImage: attachment.thumbnail).resizable().scaledToFill()
+            .frame(width: Self.tile, height: Self.tile).clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line, lineWidth: 1))
+            .overlay(alignment: .topTrailing) {
+                Button { scratchpad.remove(attachment.id) } label: {
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.ink)
+                        .frame(width: 20, height: 20).background(Theme.chrome, in: Circle()).overlay(Circle().stroke(Theme.line, lineWidth: 1))
+                        .frame(width: 36, height: 36)
+                }
+                .offset(x: 10, y: -10)
+                .accessibilityLabel("Remove attachment \(number)").accessibilityIdentifier("attachment-remove-\(number)")
+            }
+            .onDrag { dragging = attachment.id; return NSItemProvider(object: attachment.id.uuidString as NSString) }
+            .onDrop(of: [.plainText], delegate: AttachmentDrop(scratchpad: scratchpad, target: attachment.id, dragging: $dragging))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Attachment \(number)").accessibilityIdentifier("attachment-\(number)")
+    }
+}
+
+/// A thumbnail dragged over another takes its place at once, so the row shows the order Send will use.
+private struct AttachmentDrop: DropDelegate {
+    let scratchpad: Scratchpad
+    let target: UUID
+    @Binding var dragging: UUID?
+
+    func dropEntered(info: DropInfo) {
+        let items = scratchpad.attachments
+        guard let dragging, dragging != target, let from = items.firstIndex(where: { $0.id == dragging }), let to = items.firstIndex(where: { $0.id == target }) else { return }
+        scratchpad.move(dragging, before: from < to ? (items.indices.contains(to + 1) ? items[to + 1].id : nil) : target)
+    }
+
+    func validateDrop(info: DropInfo) -> Bool { dragging != nil }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool { dragging = nil; return true }
 }
 
 /// `#scratchSend`: a tap sends with Enter; holding 1 s or dragging 6 opens the options, and the release picks one (SCRATCH-57 to SCRATCH-68).
@@ -222,8 +327,8 @@ private struct SendButton: View {
     }
 }
 
-/// The Scratchpad's native text editor (SCRATCH-40, SCRATCH-41): it keeps text on the phone, except Backspace at the very start and
-/// an image paste, which go to the terminal.
+/// The Scratchpad's native text editor (SCRATCH-40, SCRATCH-41): it keeps text on the phone, except Backspace at the very start, which
+/// goes to the terminal. An image paste is held as an attachment until Send.
 private struct ScratchEditor: UIViewRepresentable {
     @ObservedObject var model: AppModel
     @ObservedObject var keyboard: KeyboardState
@@ -246,6 +351,11 @@ private struct ScratchEditor: UIViewRepresentable {
         }
 
         @objc private func escapePressed() { onEscape() }
+
+        /// A clipboard holding only images still offers Paste: the text view alone would not.
+        override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+            action == #selector(paste(_:)) ? UIPasteboard.general.hasImages || super.canPerformAction(action, withSender: sender) : super.canPerformAction(action, withSender: sender)
+        }
 
         override func paste(_ sender: Any?) {
             let images = Clipboard.images(from: .general)
@@ -291,9 +401,9 @@ private struct ScratchEditor: UIViewRepresentable {
         if view.text != scratchpad.text { view.attributedText = NSAttributedString(string: scratchpad.text, attributes: attributes) }
         view.onBackspaceAtStart = { [model, keyboard] in model.inputTarget?.send(.key(InputRouting.key("Backspace", modifiers: keyboard.modifiers.consume()))) }
         view.onEscape = { [scratchpad, keyboard] in scratchpad.stow(keyboard: keyboard) }
-        view.onImages = { [model, keyboard] images in
+        view.onImages = { [model, keyboard, scratchpad] images in
             _ = keyboard.modifiers.consume()
-            images.forEach { model.inputTarget?.send($0) }
+            for case .image(let data, let type) in images where !scratchpad.attach(data, type: type) { model.toast("That is not an image") }
         }
         // Focus follows the model; a stow that hands the keyboard to the terminal leaves the terminal to take first responder.
         if scratchpad.editing, !view.isFirstResponder, view.window != nil { view.becomeFirstResponder() }

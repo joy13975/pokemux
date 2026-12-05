@@ -29,6 +29,16 @@ struct ScratchpadHistory: Codable, Equatable {
     }
 }
 
+/// An image waiting in the Scratchpad to be sent with the draft; the thumbnail is made once, when it is added.
+struct ScratchpadAttachment: Identifiable, Equatable {
+    let id = UUID()
+    let data: Data
+    let type: String
+    let thumbnail: UIImage
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+}
+
 /// The local editor docked under the shortcut strip: stowed, compact or maximized, with history kept on the device.
 @MainActor
 final class Scratchpad: ObservableObject {
@@ -43,6 +53,8 @@ final class Scratchpad: ObservableObject {
     /// The editor holds the keyboard.
     @Published var editing = false
     @Published private(set) var history: ScratchpadHistory
+    /// Images held until Send, in the order they are delivered. They live in memory only.
+    @Published private(set) var attachments = [ScratchpadAttachment]()
     private var saveTask: Task<Void, Never>?
 
     init() {
@@ -78,7 +90,32 @@ final class Scratchpad: ObservableObject {
         }
     }
 
-    func canSend(to session: (any InputTarget)?) -> Bool { !sending && !text.isEmpty && session?.connected == true }
+    func canSend(to session: (any InputTarget)?) -> Bool { !sending && (!text.isEmpty || !attachments.isEmpty) && session?.connected == true }
+
+    static let thumbnailSide: CGFloat = 112
+    /// What the server takes for an image upload (input.md INPUT-94); anything else iOS can read, such as a HEIC photo, goes as PNG.
+    private static let uploadTypes: Set<String> = ["image/png", "image/jpeg", "image/gif", "image/webp"]
+
+    /// Adds an image to the end of the strip; false when the bytes are not an image iOS can read.
+    func attach(_ data: Data, type: String) -> Bool {
+        guard let image = UIImage(data: data), let thumbnail = image.preparingThumbnail(of: CGSize(width: Self.thumbnailSide, height: Self.thumbnailSide)) else { return false }
+        var data = data, type = type
+        if !Self.uploadTypes.contains(type) {
+            guard let png = image.pngData() else { return false }
+            data = png; type = "image/png"
+        }
+        attachments.append(ScratchpadAttachment(data: data, type: type, thumbnail: thumbnail))
+        return true
+    }
+
+    func remove(_ id: UUID) { attachments.removeAll { $0.id == id } }
+
+    /// Puts an attachment before another, or at the end when `before` is nil.
+    func move(_ id: UUID, before target: UUID?) {
+        guard id != target, let from = attachments.firstIndex(where: { $0.id == id }) else { return }
+        let item = attachments.remove(at: from)
+        attachments.insert(item, at: target.flatMap { target in attachments.firstIndex { $0.id == target } } ?? attachments.count)
+    }
 
     func save() {
         saveTask?.cancel()
@@ -103,16 +140,20 @@ final class Scratchpad: ObservableObject {
         save()
     }
 
-    /// Pastes the draft into `session`, then presses Enter if asked; history moves on only once delivery succeeded.
+    /// Delivers the attachments in strip order, pastes the draft, then presses Enter if asked. Attachments and draft stay when delivery
+    /// fails; history moves on only for a sent draft.
     func send(to session: (any InputTarget)?, pressEnter: Bool, keyboard: KeyboardState) async {
         guard canSend(to: session), let session else { return }
         save()
         _ = keyboard.modifiers.consume()
-        let sent = text, from = history.index
+        let sent = text, from = history.index, sentAttachments = attachments
         sending = true
-        let delivered = await session.deliver(pressEnter ? [.paste(sent), .key("Enter")] : [.paste(sent)])
+        let inputs = sentAttachments.map { TerminalSession.Input.image($0.data, type: $0.type) } + (sent.isEmpty ? [] : [.paste(sent)]) + (pressEnter ? [.key("Enter")] : [])
+        let delivered = await session.deliver(inputs)
         sending = false
         guard delivered else { return }
+        attachments.removeAll { sent in sentAttachments.contains(sent) }
+        guard !sent.isEmpty else { return }
         let draft = text == sent ? "" : text
         history.recordSend(sent, from: from, draft: draft)
         text = draft
