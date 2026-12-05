@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -151,4 +151,25 @@ test('only one update runs at a time and a process that cannot be restarted refu
   await assert.rejects(checker.apply(), /already updating/);
   release(); await first;
   await assert.rejects((await startUpdateChecker(checkout, { supervised: false })).apply(), /cannot restart itself/);
+});
+
+test('commits that only touch the iOS app are not an update for the server', async t => {
+  const { source, checkout, initial, commit } = await fixture(t);
+  const checker = await startUpdateChecker(checkout);
+  await mkdir(join(source, 'ios'));
+  const iosOnly = await commit(source, 'ios/App.swift', 'Change the app');
+  git(source, 'push', 'origin', 'stable');
+  const waiting = await checker.check();
+  assert.equal(waiting.origin.state, 'current', 'nothing the server runs is waiting on origin');
+  git(checkout, 'merge', '--ff-only', iosOnly);
+  const merged = await checker.check();
+  assert.equal(merged.local, initial, 'the revision a restart would run is the one that last changed the server');
+  assert.equal(merged.running, initial);
+  const server = await commit(source, 'server.mjs', 'Change the server');
+  git(source, 'push', 'origin', 'stable');
+  const later = await startUpdateChecker(checkout);
+  const available = await later.check();
+  assert.deepEqual([available.origin.state, available.origin.commits, available.origin.subjects], ['ahead', 1, ['Change the server']]);
+  git(checkout, 'merge', '--ff-only', server);
+  assert.equal((await later.check()).local, server);
 });

@@ -7,6 +7,8 @@ const run = promisify(execFile);
 const checkInterval = 5 * 60 * 1000;
 const observedOrigin = 'refs/pokemux/observed-origin';
 const subjectLimit = 8;
+// The iOS app lives in this repository but the server never runs it, so a commit touching only ios/ is no update for the server.
+const serverPaths = ['--', '.', ':(exclude)ios'];
 
 // npm sits next to the node that runs this server; a LaunchAgent's PATH may not hold either.
 async function npmCi(cwd) {
@@ -35,7 +37,14 @@ export async function startUpdateChecker(cwd, { supervised = process.ppid === 1,
     return value;
   };
 
-  const running = await revision();
+  // The newest commit at or before `ref` that changed something the server runs.
+  const serverRevision = async (ref = 'HEAD') => {
+    const value = await git('rev-list', '-1', ref, ...serverPaths);
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value)) throw new Error('Invalid Pokemux Git revision');
+    return value;
+  };
+
+  const running = await serverRevision();
   let remote, checkedAt = -Infinity;
 
   async function readOrigin() {
@@ -65,13 +74,13 @@ export async function startUpdateChecker(cwd, { supervised = process.ppid === 1,
         throw error;
       });
     }
-    const [local, observed] = await Promise.all([revision(), remote]);
+    const [local, observed] = await Promise.all([serverRevision(), remote]);
     let origin = observed;
     if (observed.revision) {
       const [left, right] = (await git('rev-list', '--left-right', '--count',
-        local + '...' + observed.revision)).split(/\s+/).map(Number);
+        'HEAD...' + observed.revision, ...serverPaths)).split(/\s+/).map(Number);
       origin = { ...observed, commits: right, state: right ? (left ? 'diverged' : 'ahead') : 'current' };
-      if (origin.state === 'ahead') origin.subjects = (await git('log', '--format=%s', '-n', String(subjectLimit), local + '..' + observed.revision)).split('\n');
+      if (origin.state === 'ahead') origin.subjects = (await git('log', '--format=%s', '-n', String(subjectLimit), 'HEAD..' + observed.revision, ...serverPaths)).split('\n');
     }
     return { running, local, origin, canRestart: supervised };
   }
