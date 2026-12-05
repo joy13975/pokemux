@@ -26,7 +26,6 @@ struct FloatingLayer: View {
                 HandleAndPills(model: model, floating: floating, keyboard: keyboard, scratchpad: scratchpad, settings: settings, space: space, center: handle).zIndex(3)
             }
             .opacity(scratchpad.menuOpen ? 0 : 1).allowsHitTesting(!scratchpad.menuOpen)
-            .opacity(scratchpad.menuOpen ? 0 : 1).allowsHitTesting(!scratchpad.menuOpen)
             .coordinateSpace(name: Self.space)
             .background(OutsideTouches(floating: floating))
         }
