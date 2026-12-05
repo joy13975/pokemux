@@ -71,7 +71,8 @@ struct ScratchpadLayer: View {
 
     /// SCRATCH-9 to SCRATCH-14: the editor follows the finger within its start state's range and moves one step on a 40 release.
     private var gripDrag: some Gesture {
-        DragGesture(minimumDistance: DockMetrics.slop)
+        // Measured on screen: the grip moves up with the editor, so its own coordinates would shrink the pull as it grows.
+        DragGesture(minimumDistance: DockMetrics.slop, coordinateSpace: .global)
             .onChanged { value in
                 let up = -value.translation.height
                 guard pull != nil || abs(up) >= abs(value.translation.width), up > 0 ? scratchpad.size != .maximized : scratchpad.isOpen else { return }
@@ -105,25 +106,39 @@ private struct ScratchEditorRow: View {
     @State private var choosingPhotos = false
     @State private var choosingFiles = false
     @State private var photos = [PhotosPickerItem]()
+    @State private var editorLink = EditorLink()
+    @State private var clipboardHasContent = UIPasteboard.general.hasStrings || UIPasteboard.general.hasImages
+    private static let toolSide: CGFloat = 32
 
     var body: some View {
         VStack(spacing: 0) {
             if !scratchpad.attachments.isEmpty { AttachmentStrip(scratchpad: scratchpad) }
             HStack(spacing: DockMetrics.gap) {
-                ScratchEditor(model: model, keyboard: keyboard, scratchpad: scratchpad, fontSize: fontSize)
+                ScratchEditor(model: model, keyboard: keyboard, scratchpad: scratchpad, fontSize: fontSize, link: editorLink)
                     .overlay(alignment: .topLeading) {
                         if scratchpad.text.isEmpty {
                             Text("Write here…").font(.mono(fontSize)).foregroundStyle(Theme.muted)
                                 .padding(.vertical, 3 + fontSize * (TerminalCanvasView.leading - 1) / 2).padding(.horizontal, 9).allowsHitTesting(false)
                         }
                     }
-                    .overlay(alignment: .bottomTrailing) { attachMenu }
-                SendButton(model: model, keyboard: keyboard, scratchpad: scratchpad, itemHeight: menuItemHeight, menuOpen: $menuOpen)
+                // Paste and Attach sit above Send, outside the text area.
+                VStack(spacing: DockMetrics.gap) {
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        if clipboardHasContent { pasteButton }
+                        attachMenu
+                    }
+                    .frame(height: Self.toolSide)
+                    SendButton(model: model, keyboard: keyboard, scratchpad: scratchpad, itemHeight: menuItemHeight, menuOpen: $menuOpen)
+                }
+                .frame(width: DockMetrics.actionWidth)
             }
             .padding(.vertical, DockMetrics.padding)
         }
         .background(Theme.paper)
         .overlay(alignment: .top) { (scratchpad.editing ? Theme.blue : Theme.line).frame(height: 1) }
+        .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in refreshClipboard() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in refreshClipboard() }
         .photosPicker(isPresented: $choosingPhotos, selection: $photos, maxSelectionCount: 10, matching: .images)
         .onChange(of: photos) { _, items in
             guard !items.isEmpty else { return }
@@ -146,6 +161,18 @@ private struct ScratchEditorRow: View {
         }
     }
 
+    /// Reading whether the clipboard holds something asks for no permission; reading what it holds would.
+    private func refreshClipboard() { clipboardHasContent = UIPasteboard.general.hasStrings || UIPasteboard.general.hasImages }
+
+    /// The system Paste button: its tap is the user's consent, so it never asks "Allow Paste". Text goes into the draft at the cursor, images
+    /// become attachments.
+    private var pasteButton: some View {
+        PasteButton(supportedContentTypes: [.image, .text]) { providers in editorLink.view?.paste(itemProviders: providers) }
+            .labelStyle(.iconOnly).buttonBorderShape(.circle).tint(Theme.chrome)
+            .frame(width: Self.toolSide, height: Self.toolSide)
+            .accessibilityIdentifier("scratch-paste")
+    }
+
     private func attach(_ data: Data, type: String) {
         if !scratchpad.attach(data, type: type) { model.toast("That is not an image") }
     }
@@ -156,7 +183,7 @@ private struct ScratchEditorRow: View {
             Button { choosingPhotos = true } label: { Label("Photo library", systemImage: "photo") }
             Button { choosingFiles = true } label: { Label("Files", systemImage: "folder") }
         } label: {
-            Image(systemName: "paperclip").font(.system(size: 15)).foregroundStyle(Theme.muted).frame(width: 40, height: 40)
+            Image(systemName: "paperclip").font(.system(size: 15)).foregroundStyle(Theme.muted).frame(width: Self.toolSide, height: Self.toolSide)
         }
         .accessibilityLabel("Attach image").accessibilityIdentifier("scratch-attach")
     }
@@ -327,6 +354,11 @@ private struct SendButton: View {
     }
 }
 
+/// Reaches the editor from the Paste button beside it, which lives outside the text view.
+private final class EditorLink {
+    weak var view: ScratchEditor.TextView?
+}
+
 /// The Scratchpad's native text editor (SCRATCH-40, SCRATCH-41): it keeps text on the phone, except Backspace at the very start, which
 /// goes to the terminal. An image paste is held as an attachment until Send.
 private struct ScratchEditor: UIViewRepresentable {
@@ -334,6 +366,7 @@ private struct ScratchEditor: UIViewRepresentable {
     @ObservedObject var keyboard: KeyboardState
     @ObservedObject var scratchpad: Scratchpad
     let fontSize: CGFloat
+    let link: EditorLink
 
     final class TextView: UITextView {
         var onBackspaceAtStart: () -> Void = {}
@@ -341,52 +374,12 @@ private struct ScratchEditor: UIViewRepresentable {
         var onImages: ([TerminalSession.Input]) -> Void = { _ in }
         var onUnreadableImage: () -> Void = {}
 
-        /// The system Paste button: its tap is the user's consent, so it never asks "Allow Paste". It is in the editor only while the clipboard holds text or an image.
-        private lazy var pasteControl: UIPasteControl = {
-            let configuration = UIPasteControl.Configuration()
-            configuration.displayMode = .iconOnly
-            configuration.cornerStyle = .capsule
-            configuration.baseBackgroundColor = UIColor(Theme.chrome)
-            configuration.baseForegroundColor = UIColor(Theme.ink)
-            let control = UIPasteControl(configuration: configuration)
-            control.target = self
-            control.accessibilityLabel = "Paste into the Scratchpad"
-            control.accessibilityIdentifier = "scratch-paste"
-            return control
-        }()
-
-        override init(frame: CGRect, textContainer: NSTextContainer?) {
-            super.init(frame: frame, textContainer: textContainer)
-            pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.image.identifier, UTType.text.identifier])
-            refreshPasteControl()
-            for name in [UIPasteboard.changedNotification, UIApplication.didBecomeActiveNotification] {
-                NotificationCenter.default.addObserver(self, selector: #selector(refreshPasteControl), name: name, object: nil)
-            }
-        }
-
-        @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not loaded from a storyboard") }
-
-        private static let pasteSide: CGFloat = 44
-        private var clipboardHasContent = false
-
-        @objc private func refreshPasteControl() {
-            clipboardHasContent = UIPasteboard.general.hasStrings || UIPasteboard.general.hasImages
-            setNeedsLayout()
-        }
-
-        /// The button sits at the bottom of the visible editor, left of the paperclip, wherever the text has scrolled to. It is taken out of
-        /// the view tree, not hidden, while the clipboard is empty or the editor is closed: a hidden paste control still answers taps and accessibility.
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            guard clipboardHasContent, !bounds.isEmpty else { return pasteControl.removeFromSuperview() }
-            if pasteControl.superview !== self { addSubview(pasteControl) }
-            pasteControl.frame = CGRect(x: bounds.width - 40 - 6 - Self.pasteSide, y: contentOffset.y + bounds.height - Self.pasteSide - 2, width: Self.pasteSide, height: Self.pasteSide)
-            bringSubviewToFront(pasteControl)
-        }
-
+        /// Image items become attachments; every other item is pasted into the draft as text at the cursor.
         override func paste(itemProviders: [NSItemProvider]) {
             let images = itemProviders.filter { $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }
-            guard !images.isEmpty else { return super.paste(itemProviders: itemProviders) }
+            let others = itemProviders.filter { !images.contains($0) }
+            if !others.isEmpty { super.paste(itemProviders: others) }
+            guard !images.isEmpty else { return }
             Task { @MainActor in
                 var held = [TerminalSession.Input]()
                 for provider in images {
@@ -414,8 +407,17 @@ private struct ScratchEditor: UIViewRepresentable {
         }
 
         override func paste(_ sender: Any?) {
-            let images = Clipboard.images(from: .general)
-            if images.isEmpty { super.paste(sender) } else { onImages(images) }
+            var images = [TerminalSession.Input](), texts = [String]()
+            for input in Clipboard.inputs(from: .general) {
+                switch input {
+                case .image: images.append(input)
+                case .paste(let text): texts.append(text)
+                default: break
+                }
+            }
+            guard !images.isEmpty else { return super.paste(sender) }
+            onImages(images)
+            if !texts.isEmpty { insertText(texts.joined(separator: "\n")) }
         }
     }
 
@@ -444,6 +446,7 @@ private struct ScratchEditor: UIViewRepresentable {
         view.alwaysBounceVertical = false
         view.accessibilityLabel = "Scratchpad text"
         view.accessibilityIdentifier = "scratch-text"
+        link.view = view
         return view
     }
 

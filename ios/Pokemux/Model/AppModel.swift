@@ -10,7 +10,7 @@ final class AppModel: ObservableObject {
     @Published var windowId: String?
     /// Switching workspace or tab releases every modifier (INPUT-35).
     @Published var workspaceId: String? { didSet { if workspaceId != oldValue { keyboard.modifiers = ModifierState(); closeDesktop() } } }
-    @Published var surfaceId: String? { didSet { if surfaceId != oldValue { keyboard.modifiers = ModifierState(); closeDesktop() } } }
+    @Published var surfaceId: String? { didSet { if surfaceId != oldValue { keyboard.modifiers = ModifierState(); closeDesktop(); scratchpad.show(tab: surfaceId ?? "") } } }
     @Published var sidebarOpen = false { didSet { stowKeyboardForDrawers() } }
     @Published var menuOpen = false { didSet { stowKeyboardForDrawers() } }
     /// The one toast: a new message replaces it and it hides 2500 ms after the latest (NAV-133).

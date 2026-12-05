@@ -1,18 +1,26 @@
 import UIKit
 import UniformTypeIdentifiers
 
-/// What a paste sends: every image on the clipboard, each as PNG when offered and otherwise its first image type, and the text only
-/// when there is no image.
+/// What a paste sends: each clipboard item in order, as its image (PNG when offered, otherwise its first image type) or its text.
 enum Clipboard {
-    static func images(from board: UIPasteboard) -> [TerminalSession.Input] {
+    /// What each clipboard item contributes, in order. An item with an image is its image, and the text that accompanies it (such as the
+    /// address of the picture) is not sent; any other item with text is its text.
+    static func inputs(from board: UIPasteboard) -> [TerminalSession.Input] {
         (0..<board.numberOfItems).compactMap { index in
-            let set = IndexSet(integer: index)
-            guard let type = imageType(in: board.types(forItemSet: set)?.first ?? []),
-                  let data = board.data(forPasteboardType: type, inItemSet: set)?.first as? Data,
-                  let mime = UTType(type)?.preferredMIMEType
-            else { return nil }
-            return .image(data, type: mime)
+            let set = IndexSet(integer: index), types = board.types(forItemSet: set)?.first ?? []
+            if let type = imageType(in: types), let data = board.data(forPasteboardType: type, inItemSet: set)?.first as? Data, let mime = UTType(type)?.preferredMIMEType {
+                return .image(data, type: mime)
+            }
+            guard let type = textTypes.first(where: types.contains), let text = board.values(forPasteboardType: type, inItemSet: set)?.first.flatMap(string), !text.isEmpty else { return nil }
+            return .paste(text)
         }
+    }
+
+    private static let textTypes = [UTType.utf8PlainText.identifier, UTType.plainText.identifier]
+
+    private static func string(_ value: Any) -> String? {
+        if let text = value as? String { return text }
+        return (value as? Data).flatMap { String(data: $0, encoding: .utf8) }
     }
 
     /// The image type to read from an item's types: PNG when offered, else the first image type.
@@ -29,13 +37,6 @@ enum Clipboard {
                 continuation.resume(returning: data.map { .image($0, type: mime) })
             }
         }
-    }
-
-    static func inputs(from board: UIPasteboard) -> [TerminalSession.Input] {
-        let images = images(from: board)
-        if !images.isEmpty { return images }
-        guard let text = board.string, !text.isEmpty else { return [] }
-        return [.paste(text)]
     }
 }
 

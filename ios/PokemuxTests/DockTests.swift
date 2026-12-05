@@ -17,6 +17,18 @@ final class ClipboardTests: XCTestCase {
         XCTAssertEqual(Clipboard.inputs(from: board), [.image(jpeg, type: "image/jpeg"), .image(gif, type: "image/gif")])
     }
 
+    func testTextItemsBesideImageItemsArePastedToo() {
+        let board = UIPasteboard.withUniqueName()
+        board.items = [
+            [UTType.png.identifier: png, UTType.utf8PlainText.identifier: "https://example.com/a.png"],
+            [UTType.utf8PlainText.identifier: "first words"],
+            [UTType.gif.identifier: gif],
+            [UTType.utf8PlainText.identifier: "last words"],
+        ]
+        XCTAssertEqual(Clipboard.inputs(from: board), [.image(png, type: "image/png"), .paste("first words"), .image(gif, type: "image/gif"), .paste("last words")],
+                       "each item is pasted in order, and the text that accompanies an image item is not")
+    }
+
     func testTextPastesUnchangedAndAnEmptyClipboardSendsNothing() {
         let board = UIPasteboard.withUniqueName()
         board.string = "echo 日本\nls"

@@ -89,6 +89,72 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertTrue(app.buttons["Keyboard"].waitForExistence(timeout: 10))
     }
 
+    /// Each tab has its own Scratchpad draft: switching tabs swaps it, and switching back brings it back.
+    func testEachTabHasItsOwnDraft() throws {
+        let app = try Fixture.launch()
+        func tabs() -> [XCUIElement] {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Terminal'")).allElementsBoundByIndex
+                .filter { $0.frame.minY < 140 && $0.frame.height > 30 }.sorted { $0.frame.minX < $1.frame.minX }
+                .reduce(into: [XCUIElement]()) { list, element in if list.last.map({ abs($0.frame.minX - element.frame.minX) < 2 }) != true { list.append(element) } }
+        }
+        let chips = tabs(), editor = app.textViews["scratch-text"]
+        XCTAssertEqual(chips.count, 3)
+        chips[0].tap()
+        app.buttons["Scratchpad"].tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 3))
+        editor.tap(); editor.typeText("note for the first tab")
+        chips[1].tap()
+        Thread.sleep(forTimeInterval: 1)
+        let secondBefore = editor.value as? String ?? ""
+        XCTAssertFalse(secondBefore.contains("note for the first tab"), "the first tab's draft does not follow to the second tab")
+        editor.tap(); editor.typeText("note for the second")
+        let secondAfter = editor.value as? String
+        XCTAssertEqual(secondAfter, secondBefore + "note for the second")
+        try shot("pertab-0-second")
+        chips[0].tap()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(editor.value as? String, "note for the first tab", "the first tab's draft is back, without the second's words")
+        chips[1].tap()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(editor.value as? String, secondAfter, "and the second tab's too")
+    }
+
+    /// The editor height read while a pull is held, off the main thread because the drag call blocks it; the last reading before the finger lifts.
+    private func heightWhileHeld(_ editor: XCUIElement, during drag: () -> Void) -> [CGFloat] {
+        let lock = NSLock(); var heights = [CGFloat]()
+        DispatchQueue.global().async {
+            for _ in 0..<12 { Thread.sleep(forTimeInterval: 0.25); let height = editor.frame.height; lock.lock(); heights.append(height); lock.unlock() }
+        }
+        drag()
+        lock.lock(); defer { lock.unlock() }
+        return heights
+    }
+
+    /// The grip's pull follows the finger one-to-one, up to the large view and back down (SCRATCH-11, SCRATCH-13).
+    func testPullingTheGripFollowsTheFingerUpToTheLargeViewAndBackDown() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        let grip = app.buttons["Scratchpad"], editor = app.textViews["scratch-text"]
+        grip.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 3))
+        let compact = editor.frame.height
+        func pull(_ dy: CGFloat) -> [CGFloat] {
+            let start = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+            return heightWhileHeld(editor) { start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)), withVelocity: .slow, thenHoldForDuration: 1.5) }
+        }
+
+        let up = pull(-120)
+        XCTAssertTrue(up.contains { abs($0 - (compact + 120)) < 6 }, "the editor is 120 pt taller while the finger is 120 pt up: \(up)")
+        Thread.sleep(forTimeInterval: 1)
+        let large = editor.frame.height
+        XCTAssertGreaterThan(large, compact + 100, "a release past 40 pt maximizes")
+        try shot("pull-0-large")
+
+        let down = pull(60)
+        XCTAssertTrue(down.contains { abs($0 - (large - 60)) < 6 }, "the editor is 60 pt shorter while the finger is 60 pt down: \(down)")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(editor.frame.height, compact, accuracy: 2, "a release past 40 pt comes back to the compact size")
+    }
+
     /// With something on the clipboard the editor shows its own Paste button, so there is no hold-and-wait for the system menu.
     func testAPasteButtonAppearsWithClipboardContentAndInsertsTextOrAttachesImages() throws {
         UIPasteboard.general.items = []
@@ -101,23 +167,30 @@ final class ScratchpadTests: XCTestCase {
         UIPasteboard.general.string = "from the clipboard"
         returnToApp(app)
         XCTAssertTrue(paste.waitForExistence(timeout: 5), "text on the clipboard shows the button")
+        let send = app.buttons["scratch-send"], attach = app.buttons["scratch-attach"]
+        for (name, button) in [("Paste", paste), ("Attach", attach)] {
+            XCTAssertFalse(button.frame.intersects(editor.frame), "\(name) takes none of the text area")
+            XCTAssertLessThanOrEqual(button.frame.maxY, send.frame.minY + 1, "\(name) sits above Send")
+            XCTAssertGreaterThanOrEqual(button.frame.minX, send.frame.minX - 1, "\(name) is in Send's column")
+        }
         try shot("paste-0-button")
         paste.tap()
         XCTAssertEqual(editor.value as? String, "from the clipboard", "the tap inserts the text at once")
         XCTAssertFalse(app.alerts.firstMatch.exists, "no Allow Paste prompt")
 
-        UIPasteboard.general.image = screenshotLike()
+        UIPasteboard.general.items = [[UTType.png.identifier: screenshotLike().pngData()!], [UTType.utf8PlainText.identifier: " and more"]]
         returnToApp(app)
         XCTAssertTrue(paste.waitForExistence(timeout: 5))
         paste.tap()
         XCTAssertTrue(app.otherElements["attachment-1"].waitForExistence(timeout: 5), "an image on the clipboard becomes a thumbnail")
-        XCTAssertEqual(editor.value as? String, "from the clipboard", "the draft is unchanged")
+        XCTAssertEqual(editor.value as? String, "from the clipboard and more", "the text item beside the image is pasted into the draft too")
         try shot("paste-1-image")
 
         UIPasteboard.general.items = []
         app.buttons["attachment-remove-1"].tap()
-        editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 18))
-        XCTAssertEqual(editor.value as? String ?? "", "", "the draft is left empty for the next test")
+        send.tap()
+        let emptied = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == ''"), object: editor)
+        XCTAssertEqual(XCTWaiter().wait(for: [emptied], timeout: 10), .completed, "sending empties the draft, so the next test starts clean")
         returnToApp(app)
         XCTAssertTrue(paste.waitForNonExistence(timeout: 5), "an emptied clipboard takes the button away again")
     }

@@ -155,3 +155,82 @@ final class ScratchpadAttachmentTests: XCTestCase {
         XCTAssertEqual(pad.text, "keep me")
     }
 }
+
+/// Each tab has its own draft, history and attachments (scratchpad.md SCRATCH-80 to SCRATCH-82).
+@MainActor
+final class ScratchpadTabTests: XCTestCase {
+    private final class SlowTarget: InputTarget {
+        var connected = true
+        var onKeyDelivered: ((String) -> Void)?
+        var release: CheckedContinuation<Void, Never>?
+        var releaseAtOnce = false
+        func send(_ input: TerminalSession.Input) {}
+        func deliver(_ inputs: [TerminalSession.Input]) async -> Bool { if !releaseAtOnce { await withCheckedContinuation { release = $0 } }; return true }
+        func toggleZoom() {}
+    }
+
+    private func fresh() -> Scratchpad {
+        UserDefaults.standard.removeObject(forKey: Scratchpad.defaultsKey)
+        return Scratchpad()
+    }
+
+    private func png() -> Data {
+        UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData { UIColor.gray.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 8, height: 8)) }
+    }
+
+    func testEachTabKeepsItsOwnDraft() {
+        let pad = fresh()
+        pad.show(tab: "a"); pad.text = "alpha"
+        pad.show(tab: "b")
+        XCTAssertEqual(pad.text, "", "a tab nobody typed in starts empty")
+        pad.text = "beta"
+        pad.show(tab: "a")
+        XCTAssertEqual(pad.text, "alpha")
+        pad.show(tab: "b")
+        XCTAssertEqual(pad.text, "beta")
+    }
+
+    func testEachTabKeepsItsOwnHistoryAndAttachments() async {
+        let pad = fresh()
+        let target = SlowTarget(); target.releaseAtOnce = true
+        pad.show(tab: "a"); pad.text = "sent in a"
+        await pad.send(to: target, pressEnter: false, keyboard: KeyboardState())
+        XCTAssertTrue(pad.attach(png(), type: "image/png"))
+        pad.show(tab: "b")
+        XCTAssertEqual(pad.history, ScratchpadHistory(), "another tab's history is not browsable here")
+        XCTAssertTrue(pad.attachments.isEmpty)
+        pad.show(tab: "a")
+        XCTAssertEqual(pad.history.entries.first, "sent in a")
+        XCTAssertEqual(pad.attachments.count, 1)
+    }
+
+    func testDraftsSurviveARestartButAttachmentsDoNot() {
+        let pad = fresh()
+        pad.show(tab: "a"); pad.text = "alpha"
+        XCTAssertTrue(pad.attach(png(), type: "image/png"))
+        pad.show(tab: "b"); pad.text = "beta"
+        pad.save()
+        let restarted = Scratchpad()
+        restarted.show(tab: "a")
+        XCTAssertEqual(restarted.text, "alpha")
+        XCTAssertTrue(restarted.attachments.isEmpty)
+        restarted.show(tab: "b")
+        XCTAssertEqual(restarted.text, "beta")
+    }
+
+    func testASendThatFinishesAfterASwitchClearsTheTabItWasSentFrom() async {
+        let pad = fresh(), target = SlowTarget()
+        pad.show(tab: "a"); pad.text = "sent from a"
+        XCTAssertTrue(pad.attach(png(), type: "image/png"))
+        let sending = Task { await pad.send(to: target, pressEnter: true, keyboard: KeyboardState()) }
+        while target.release == nil { await Task.yield() }
+        pad.show(tab: "b"); pad.text = "typed in b"
+        target.release?.resume()
+        await sending.value
+        XCTAssertEqual(pad.text, "typed in b", "the tab on screen is untouched")
+        pad.show(tab: "a")
+        XCTAssertEqual(pad.text, "", "the sent draft is gone from the tab it left")
+        XCTAssertTrue(pad.attachments.isEmpty)
+        XCTAssertEqual(pad.history.entries.suffix(2).first, "sent from a")
+    }
+}

@@ -75,7 +75,8 @@ struct InputDock: View {
 
     /// Down from the strip stows it and up from the grip shows it, committing at 40 (INPUT-53); a shorter drag springs back.
     private var stripDrag: some Gesture {
-        DragGesture(minimumDistance: DockMetrics.slop)
+        // Measured on screen: the strip's own coordinates move as it grows or shrinks under the finger.
+        DragGesture(minimumDistance: DockMetrics.slop, coordinateSpace: .global)
             .onChanged { value in
                 let dy = value.translation.height
                 guard abs(dy) >= abs(value.translation.width) || stripPull != nil else { return }

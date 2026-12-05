@@ -39,12 +39,28 @@ struct ScratchpadAttachment: Identifiable, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
 }
 
-/// The local editor docked under the shortcut strip: stowed, compact or maximized, with history kept on the device.
+/// What one tab's Scratchpad holds: its draft and history (saved on the device) and the images waiting to be sent (in memory only).
+struct ScratchpadDraft {
+    var history = ScratchpadHistory()
+    var text = ""
+    var attachments = [ScratchpadAttachment]()
+
+    /// What a delivered send leaves behind: the sent images gone, and a sent draft moved into the history.
+    mutating func finishSend(_ sent: String, from sentIndex: Int, attachments sentAttachments: [ScratchpadAttachment]) {
+        attachments.removeAll { sentAttachments.contains($0) }
+        guard !sent.isEmpty else { return }
+        let draft = text == sent ? "" : text
+        history.recordSend(sent, from: sentIndex, draft: draft)
+        text = draft
+    }
+}
+
+/// The local editor docked under the shortcut strip: stowed, compact or maximized. Each tab has its own draft, history and attachments.
 @MainActor
 final class Scratchpad: ObservableObject {
     enum Size { case stowed, compact, maximized }
 
-    static let defaultsKey = "pokemux-scratchpad-history"
+    static let defaultsKey = "pokemux-scratchpad-tabs"
     @Published var size = Size.stowed { didSet { notifyOpenChange(from: oldValue) } }
     /// Opening turns the active terminal's cursor following on and closing turns it off (terminal.md TERM-82).
     var onOpenChange: (Bool) -> Void = { _ in }
@@ -56,15 +72,33 @@ final class Scratchpad: ObservableObject {
     /// Images held until Send, in the order they are delivered. They live in memory only.
     @Published private(set) var attachments = [ScratchpadAttachment]()
     private var saveTask: Task<Void, Never>?
+    /// The tab on screen; its draft is in `text`, `history` and `attachments`, every other tab's is in `others`.
+    private var tab = ""
+    private var others = [String: ScratchpadDraft]()
 
     init() {
-        var saved = ScratchpadHistory()
+        var saved = [String: ScratchpadHistory]()
         if let data = UserDefaults.standard.data(forKey: Self.defaultsKey) {
-            do { saved = try JSONDecoder().decode(ScratchpadHistory.self, from: data) }
-            catch { fatalError("Saved Scratchpad history is unreadable: \(error)") }
+            do { saved = try JSONDecoder().decode([String: ScratchpadHistory].self, from: data) }
+            catch { fatalError("Saved Scratchpad drafts are unreadable: \(error)") }
         }
-        history = saved
-        text = saved.entries[saved.index]
+        others = saved.mapValues { ScratchpadDraft(history: $0, text: $0.entries[$0.index]) }
+        history = ScratchpadHistory()
+        text = ""
+        current = others[tab] ?? ScratchpadDraft()
+    }
+
+    private var current: ScratchpadDraft {
+        get { ScratchpadDraft(history: history, text: text, attachments: attachments) }
+        set { history = newValue.history; text = newValue.text; attachments = newValue.attachments }
+    }
+
+    /// Puts the draft of another tab in the editor; the one on screen is kept for when its tab comes back.
+    func show(tab new: String) {
+        guard new != tab else { return }
+        save()
+        tab = new
+        current = others[new] ?? ScratchpadDraft()
     }
 
     var isOpen: Bool { size != .stowed }
@@ -120,10 +154,13 @@ final class Scratchpad: ObservableObject {
         attachments.insert(item, at: target.flatMap { target in attachments.firstIndex { $0.id == target } } ?? attachments.count)
     }
 
+    /// Keeps the tab on screen with the others and writes every draft with something in it to the device.
     func save() {
         saveTask?.cancel()
         history.save(text)
-        do { UserDefaults.standard.set(try JSONEncoder().encode(history), forKey: Self.defaultsKey) }
+        others[tab] = current
+        let histories = others.mapValues(\.history).filter { $0.value != ScratchpadHistory() }
+        do { UserDefaults.standard.set(try JSONEncoder().encode(histories), forKey: Self.defaultsKey) }
         catch { fatalError("Could not save the Scratchpad: \(error)") }
     }
 
@@ -149,17 +186,14 @@ final class Scratchpad: ObservableObject {
         guard canSend(to: session), let session else { return }
         save()
         _ = keyboard.modifiers.consume()
-        let sent = text, from = history.index, sentAttachments = attachments
+        let sent = text, from = history.index, sentAttachments = attachments, sentTab = tab
         sending = true
         let inputs = sentAttachments.map { TerminalSession.Input.image($0.data, type: $0.type) } + (sent.isEmpty ? [] : [.paste(sent)]) + (pressEnter ? [.key("Enter")] : [])
         let delivered = await session.deliver(inputs)
         sending = false
         guard delivered else { return }
-        attachments.removeAll { sent in sentAttachments.contains(sent) }
-        guard !sent.isEmpty else { return }
-        let draft = text == sent ? "" : text
-        history.recordSend(sent, from: from, draft: draft)
-        text = draft
+        // The user may have moved to another tab while the send was running; the tab it was sent from is the one that changes.
+        if sentTab == tab { current.finishSend(sent, from: from, attachments: sentAttachments) } else { others[sentTab]?.finishSend(sent, from: from, attachments: sentAttachments) }
         save()
     }
 }
