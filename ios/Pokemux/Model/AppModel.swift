@@ -1,4 +1,5 @@
 import SwiftUI
+import os
 
 @MainActor
 final class AppModel: ObservableObject {
@@ -29,7 +30,11 @@ final class AppModel: ObservableObject {
     /// Set while the Mac installs and restarts for an update; it replaces the notice's title and the dialog's button.
     @Published private(set) var updateProgress: String?
     @Published private(set) var updateFailure: String?
-    @Published private(set) var swipe = SwipeZones.State.idle { didSet { stowKeyboardForDrawers() } }
+    @Published private(set) var swipe = SwipeZones.State.idle { didSet { stowKeyboardForDrawers(); haptics.play(swipeHaptics.events(for: swipe)) } }
+    private var swipeHaptics = SwipeHaptics()
+    private let haptics = HapticPlayer()
+    /// The newest iOS test run on the Mac, refreshed every `testStatusPoll` while signed in (NAV-8a).
+    @Published private(set) var testStatus: TestStatus?
     let client: PokemuxClient
     let login: AppLogin
     let keyboard = KeyboardState()
@@ -81,6 +86,22 @@ final class AppModel: ObservableObject {
         }
     }
 
+    static let testStatusPoll = Duration.seconds(15)
+    private var testStatusTask: Task<Void, Never>?
+
+    private func pollTestStatus() {
+        testStatusTask?.cancel()
+        testStatusTask = Task { [weak self] in
+            repeat {
+                guard let self else { return }
+                do { testStatus = try await client.get("api/test-status", as: TestStatus?.self) }
+                catch is URLError { /* the Mac's server restarts and the phone leaves Wi-Fi between polls; the dot keeps its value */ }
+                catch { testStatus = nil; Logger(subsystem: "dev.joy13975.pokemux", category: "test-status").error("test status unavailable: \(error.localizedDescription)") }
+                try? await Task.sleep(for: Self.testStatusPoll)
+            } while !Task.isCancelled
+        }
+    }
+
     func start() async {
         phase = .starting
         do {
@@ -89,6 +110,7 @@ final class AppModel: ObservableObject {
             apply(tree: try await client.get("api/tree"))
             locked = false
             phase = .connected
+            pollTestStatus()
         } catch PokemuxError.unauthorized {
             signOut()
         } catch {
@@ -224,6 +246,7 @@ final class AppModel: ObservableObject {
     /// Back to the sign-in screen, with the drawers (Lock sits in one) and anything open over the terminals closed. Sign-in starts by itself
     /// only when the session was lost, not when the user chose Lock.
     func signOut() {
+        testStatusTask?.cancel(); testStatusTask = nil; testStatus = nil
         sessions.values.forEach { $0.deactivate() }
         sessions.removeAll()
         dialog = nil

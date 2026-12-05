@@ -15,4 +15,17 @@ enum StripPull {
         if -dy >= stripHeight + 60 { return .openPanel }
         return -dy >= DockMetrics.commitDistance ? .showStrip : .stay
     }
+
+    /// How tall the strip and the panel are while a pull is held; a nil panel is not shown.
+    struct Heights: Equatable { var strip: CGFloat; var panel: CGFloat?; var push: CGFloat = 0 }
+
+    /// The pull as it follows the finger (INPUT-53, INPUT-55, INPUT-56): the strip grows to its height first, then the panel comes out of the
+    /// strip's top edge; with the panel open, a drag down shrinks the panel and leaves the strip alone. A drag down past the strip's
+    /// minimum carries on as `push`, the distance the Scratchpad is pushed down.
+    static func heights(shown: Bool, panelOpen: Bool, dy: CGFloat, stripHeight: CGFloat, panelHeight: CGFloat) -> Heights {
+        if panelOpen { return Heights(strip: stripHeight, panel: min(max(0, panelHeight - dy), panelHeight)) }
+        let up = -dy, start = shown ? stripHeight : 0
+        let panel = up - (stripHeight - start)
+        return Heights(strip: min(max(0, start + up), stripHeight), panel: panel > 0 ? min(panel, panelHeight) : nil, push: max(0, dy - start))
+    }
 }

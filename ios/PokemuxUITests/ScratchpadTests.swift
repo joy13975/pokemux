@@ -211,6 +211,41 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertGreaterThan(editor.frame.height, compact + 150, "a release that far up lands on the large view")
     }
 
+    /// A drag down on Send with the keyboard out shows a chip that fills with the pull, and past 40 pt it puts the keyboard away.
+    func testADragDownOnSendPutsTheKeyboardAwayWithAChipThatShowsTheProgress() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        app.buttons["Scratchpad"].tap()
+        XCTAssertTrue(app.textViews["scratch-text"].waitForExistence(timeout: 3))
+        app.buttons["Keyboard"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        let send = app.buttons["scratch-send"], chip = app.descendants(matching: .any)["keyboard-pull-chip"]
+        func drag(_ dy: CGFloat, hold: TimeInterval, during: () throws -> Void) rethrows {
+            let start = send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)), withVelocity: .slow, thenHoldForDuration: hold)
+        }
+
+        // A short pull shows the chip unarmed, and releasing it leaves the keyboard.
+        drag(24, hold: 0.1) {}
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "a pull under 40 pt leaves the keyboard")
+        XCTAssertFalse(app.otherElements["scratch-options"].exists || app.staticTexts["Paste"].exists, "a drag down never opens the options")
+
+        // A long one: while held the chip is there and armed; released, the keyboard goes.
+        let shotDuringHold = DispatchGroup(); var sawChip = false, shot = false
+        DispatchQueue.global().async(group: shotDuringHold) {
+            for _ in 0..<24 {
+                Thread.sleep(forTimeInterval: 0.25)
+                if chip.exists { sawChip = true; if !shot { shot = true; try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "/tmp/pmx/sendpull-held.png")) } }
+            }
+        }
+        drag(70, hold: 2.0) {}
+        shotDuringHold.wait()
+        XCTAssertTrue(sawChip, "the chip shows while the pull is held")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "a pull past 40 pt puts the keyboard away")
+        XCTAssertFalse(chip.exists, "the chip goes with the release")
+        XCTAssertEqual(app.textViews["scratch-text"].value as? String, "", "nothing was sent or typed")
+    }
+
     /// With the keyboard out the pull still follows the finger one-to-one, and the grip stays under it.
     func testPullingTheGripWithTheScratchpadKeyboardOutFollowsTheFinger() throws { try pullGripWithKeyboard(terminalKeyboard: false) }
 

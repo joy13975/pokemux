@@ -18,6 +18,61 @@ final class KeysPanelTests: XCTestCase {
         XCTAssertTrue(app.buttons["key-Esc"].isHittable, "the strip shows under it")
     }
 
+    /// The panel is pulled out of the strip's top edge by the finger, not shown on release (INPUT-55).
+    func testThePanelFollowsTheFingerOutOfTheStripsTopEdge() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        Fixture.showShortcuts(app)
+        let esc = app.buttons["key-Esc"], customize = app.buttons["Customize"]
+        let grip = app.buttons["Shortcuts"]
+        XCTAssertFalse(customize.exists, "the panel starts closed")
+        let lock = NSLock(); var distances = [CGFloat]()
+        let sampled = DispatchGroup()
+        DispatchQueue.global().async(group: sampled) {
+            for _ in 0..<16 {
+                Thread.sleep(forTimeInterval: 0.2)
+                if customize.exists { let d = esc.frame.minY - customize.frame.minY; lock.lock(); distances.append(d); lock.unlock() }
+            }
+        }
+        let start = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -60)), withVelocity: .slow, thenHoldForDuration: 1.5)
+        sampled.wait()
+        lock.lock(); let held = distances; lock.unlock()
+        XCTAssertTrue(held.contains { $0 > 20 && $0 < 100 }, "while the finger holds the pull the panel is partly out, its top near the finger: \(held)")
+        XCTAssertTrue(customize.waitForExistence(timeout: 3), "a pull of 60 opens the panel")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertGreaterThan(esc.frame.minY - customize.frame.minY, 130, "released, it settles out to its full height")
+    }
+
+    /// A drag down past the strip's minimum keeps going and pushes the Scratchpad down to closed (INPUT-54a).
+    func testDraggingTheStripDownPastItsMinimumPushesTheScratchpadClosed() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        Fixture.showShortcuts(app)
+        app.buttons["Scratchpad"].tap()
+        let editor = app.textViews["scratch-text"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 3))
+        let compact = editor.frame.height
+        let grip = app.buttons["Shortcuts"]
+        let strip = Double(app.buttons["key-Esc"].frame.height) * 2 + 2 + 20
+        let lock = NSLock(); var heights = [CGFloat]()
+        let sampled = DispatchGroup()
+        DispatchQueue.global().async(group: sampled) {
+            for _ in 0..<14 { Thread.sleep(forTimeInterval: 0.2); let h = editor.frame.height; lock.lock(); heights.append(h); lock.unlock() }
+        }
+        // 28 pt past the minimum: the editor is shorter while held and springs back on release.
+        let start = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 74 + 28)), withVelocity: .slow, thenHoldForDuration: 1.5)
+        sampled.wait()
+        lock.lock(); let held = heights; lock.unlock()
+        XCTAssertTrue(held.contains { abs($0 - (compact - 28)) < 14 }, "the editor follows the finger down once the strip is stowed: compact \(compact), \(held)")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(editor.frame.height, compact, accuracy: 3, "under 40 past the minimum springs back")
+        _ = strip
+        // A long drag closes it.
+        let again = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        again.press(forDuration: 0.1, thenDragTo: again.withOffset(CGVector(dx: 0, dy: 74 + 120)))
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 4) || editor.frame.height < 5, "past 40 beyond the minimum the Scratchpad closes")
+    }
+
     func testPanelKeysCustomShortcutSnippetAndGroupOrder() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         Fixture.showKeyboard(app)

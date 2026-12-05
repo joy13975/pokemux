@@ -134,6 +134,29 @@ final class ScratchpadAttachmentTests: XCTestCase {
         XCTAssertEqual(pad.text, "look at these")
     }
 
+    private func pushed(from start: Scratchpad.Size, by extra: CGFloat) -> (size: Scratchpad.Size, height: CGFloat?) {
+        let (pad, _) = scratchpad()
+        pad.stops = (compact: 62, maximized: 582)
+        pad.size = start
+        pad.push(by: extra)
+        let height = pad.pushedHeight
+        pad.finishPush(by: extra, keyboard: KeyboardState())
+        XCTAssertNil(pad.pushedHeight, "nothing is held after the release")
+        return (pad.size, height)
+    }
+
+    func testThePushFromTheStripFollowsTheFingerAndLandsOnTheNearestStep() {
+        XCTAssertEqual(pushed(from: .compact, by: 30).height, 32, "the editor shrinks by what the finger went past the strip")
+        XCTAssertEqual(pushed(from: .compact, by: 30).size, .compact, "under 40 springs back")
+        XCTAssertEqual(pushed(from: .compact, by: 45).size, .stowed)
+        XCTAssertEqual(pushed(from: .maximized, by: 30).size, .maximized)
+        XCTAssertEqual(pushed(from: .maximized, by: 300).size, .compact, "nearer compact than closed or maximized")
+        XCTAssertEqual(pushed(from: .maximized, by: 560).size, .stowed)
+        XCTAssertEqual(pushed(from: .maximized, by: 900).height, 0, "never below nothing")
+        XCTAssertNil(pushed(from: .stowed, by: 100).height, "a closed Scratchpad has nothing to push")
+        XCTAssertEqual(pushed(from: .stowed, by: 100).size, .stowed)
+    }
+
     private func released(from start: Scratchpad.Size, up: CGFloat, height: CGFloat) -> Scratchpad.Size {
         let (pad, _) = scratchpad()
         pad.size = start

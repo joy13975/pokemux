@@ -6,16 +6,10 @@ final class NavigationTests: XCTestCase {
         try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(try Fixture.env("PMX_SHOT_DIR"))/\(name).png"))
     }
 
-    private func openSidebar(_ app: XCUIApplication) {
-        let window = app.windows.firstMatch
-        window.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
-        XCTAssertTrue(app.buttons["Create workspace or group"].waitForExistence(timeout: 5), "a long swipe right opens the sidebar")
-    }
-
     func testSidebarWorkspaceMenuCreateCloseConfirmInboxAndHost() throws {
         let app = try Fixture.launch()
         XCTAssertFalse(app.buttons["Open sidebar"].exists || app.buttons["App menu"].exists, "the header buttons are hidden in portrait on a phone")
-        openSidebar(app)
+        Fixture.openSidebar(app)
         try shot("nav-0-sidebar")
         XCTAssertTrue(app.staticTexts["Tailscale"].exists, "the status line is fixed text")
         XCTAssertTrue(app.buttons["Inbox"].exists && app.buttons["Host"].exists && app.buttons["Lock"].exists, "the footer buttons")
@@ -133,7 +127,7 @@ final class NavigationTests: XCTestCase {
         let app = try Fixture.launch()
         let window = app.windows.firstMatch
         let close = app.buttons["Create workspace or group"]
-        openSidebar(app)
+        Fixture.openSidebar(app)
         // A short drag toward the edge (under half the drawer width) springs back open.
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.3)))
         Thread.sleep(forTimeInterval: 0.6)
@@ -142,7 +136,7 @@ final class NavigationTests: XCTestCase {
         // A drag past half closes it.
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.3)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.3)))
         XCTAssertTrue(close.waitForNonExistence(timeout: 3), "a long drag toward the edge closes the sidebar")
-        openSidebar(app)
+        Fixture.openSidebar(app)
         // Tapping the scrim, beside the sidebar, closes it too.
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 3), "the scrim closes the sidebar")
@@ -179,7 +173,7 @@ final class NavigationTests: XCTestCase {
         let app = try Fixture.launch()
         // Whatever fails, the two workspaces this test made are closed again through the app.
         addTeardownBlock { if app.state == .runningForeground { for name in ["PmxTestOne", "PmxTestTwo", "PmxTestThree"] { Self.closeIfListed(app, name) } } }
-        openSidebar(app)
+        Fixture.openSidebar(app)
         try create(app, "PmxTestOne")
         try create(app, "PmxTestTwo")
         let one = app.buttons["Actions for PmxTestOne"], two = app.buttons["Actions for PmxTestTwo"]
@@ -207,7 +201,7 @@ final class NavigationTests: XCTestCase {
         app.buttons["Create"].tap()
         // Creating selects the new workspace, which closes the sidebar (NAV-29, NAV-37); open it again to see the list.
         XCTAssertTrue(app.buttons["Create workspace or group"].waitForNonExistence(timeout: 10))
-        openSidebar(app)
+        Fixture.openSidebar(app)
         XCTAssertTrue(app.buttons["Actions for \(name)"].waitForExistence(timeout: 10), "\(name) is listed")
     }
 
@@ -227,7 +221,7 @@ final class NavigationTests: XCTestCase {
     func testPinFromTheMenuAndDropsAcrossThePinnedLineChangeThePin() throws {
         let app = try Fixture.launch()
         addTeardownBlock { if app.state == .runningForeground { for name in ["PmxTestOne", "PmxTestTwo", "PmxTestThree"] { Self.closeIfListed(app, name) } } }
-        openSidebar(app)
+        Fixture.openSidebar(app)
         try create(app, "PmxTestOne")
         try create(app, "PmxTestTwo")
         let one = app.buttons["Actions for PmxTestOne"], two = app.buttons["Actions for PmxTestTwo"]
@@ -293,7 +287,7 @@ final class NavigationTests: XCTestCase {
     func testASidebarListLongerThanTheScreenScrollsAndStillScrollsAfterAHold() throws {
         let app = try Fixture.launch()
         addTeardownBlock { /* the caller removes every PmxTest workspace through cmux */ }
-        openSidebar(app)
+        Fixture.openSidebar(app)
         for n in 1...10 {
             app.buttons["Create workspace or group"].tap()
             app.buttons["New workspace"].tap()
@@ -302,7 +296,7 @@ final class NavigationTests: XCTestCase {
             field.typeText("PmxTestScroll\(n)")
             app.buttons["Create"].tap()
             XCTAssertTrue(app.buttons["Create workspace or group"].waitForNonExistence(timeout: 10))
-            openSidebar(app)
+            Fixture.openSidebar(app)
         }
         let last = app.buttons["Actions for PmxTestScroll1"]
         XCTAssertTrue(last.waitForExistence(timeout: 5))

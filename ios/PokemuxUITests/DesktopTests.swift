@@ -7,12 +7,6 @@ final class DesktopTests: XCTestCase {
         try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(try Fixture.env("PMX_SHOT_DIR"))/\(name).png"))
     }
 
-    private func openSidebar(_ app: XCUIApplication) {
-        let window = app.windows.firstMatch
-        window.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
-        XCTAssertTrue(app.buttons["Create workspace or group"].waitForExistence(timeout: 5), "a long swipe right opens the sidebar")
-    }
-
     /// What the engine was told, oldest first, without the acknowledgements.
     private func told() throws -> [[String: Any]] {
         let text = (try? String(contentsOfFile: try Fixture.env("PMX_DESKTOP_LOG"), encoding: .utf8)) ?? ""
@@ -39,7 +33,7 @@ final class DesktopTests: XCTestCase {
 
     private func openDesktop() throws -> XCUIApplication {
         let app = try Fixture.launch()
-        openSidebar(app)
+        Fixture.openSidebar(app)
         app.buttons["Desktop"].tap()
         XCTAssertTrue(app.otherElements["desktop-stage"].waitForExistence(timeout: 10), "Desktop opens its stage")
         return app

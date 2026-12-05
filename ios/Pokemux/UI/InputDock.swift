@@ -26,6 +26,10 @@ struct InputDock: View {
     let space: CGFloat
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var stripPull: CGFloat?
+    /// The panel's height while it is pulled out or in; nil when it is at rest.
+    @State private var panelPull: CGFloat?
+    /// The panel's own height, measured whenever it is on screen.
+    @State private var panelHeight: CGFloat = 0
     @GestureState private var stripTouch = false
     @State private var stripDone = false
     @State private var dockHeight: CGFloat = 0
@@ -52,8 +56,14 @@ struct InputDock: View {
     private var shortcutDock: some View {
         let shownHeight = stripPull ?? (keyboard.stripShown ? stripHeight : 0)
         return VStack(spacing: 0) {
-            if keyboard.panelOpen {
-                KeysPanel(model: model, keyboard: keyboard, settings: settings, gutter: gutter, space: space).padding(.bottom, 4)
+            if keyboard.panelOpen || panelPull != nil {
+                KeysPanel(model: model, keyboard: keyboard, settings: settings, gutter: gutter, space: space)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
+                    // Pulled out of the strip's top edge: the panel keeps its own size and shows from the top as the frame grows.
+                    .frame(height: panelPull.map { min($0, panelHeight) } ?? (panelHeight > 0 ? panelHeight : nil), alignment: .top)
+                    .clipShape(PullClip(clips: panelPull != nil))
+                    .padding(.bottom, 4)
             }
             ShortcutStrip(model: model, keyboard: keyboard, settings: settings, rows: rows, keyHeight: keyHeight, gutter: gutter)
                 .frame(height: stripHeight, alignment: .top)
@@ -69,7 +79,7 @@ struct InputDock: View {
         .background(Theme.chrome)
         .overlay(alignment: .top) { Theme.line.frame(height: 1) }
         .simultaneousGesture(stripDrag.trackingTouch($stripTouch, completed: $stripDone))
-        .onTouchCancelled(stripTouch, completed: $stripDone) { withAnimation(Motion.settle) { stripPull = nil } }
+        .onTouchCancelled(stripTouch, completed: $stripDone) { withAnimation(Motion.settle, completionCriteria: .removed) { stripPull = nil; scratchpad.finishPush(by: 0, keyboard: keyboard); if panelPull != nil { panelPull = keyboard.panelOpen ? panelHeight : 0 } } completion: { panelPull = nil } }
         .accessibilityElement(children: .contain)
     }
 
@@ -80,20 +90,26 @@ struct InputDock: View {
             .onChanged { value in
                 let dy = value.translation.height
                 guard abs(dy) >= abs(value.translation.width) || stripPull != nil else { return }
-                // With the panel open the strip stays put while the drag decides whether to close the panel.
-                let start = keyboard.stripShown ? stripHeight : 0
-                stripPull = keyboard.panelOpen ? stripHeight : min(max(0, start - dy), stripHeight)
+                let pull = StripPull.heights(shown: keyboard.stripShown, panelOpen: keyboard.panelOpen, dy: dy, stripHeight: stripHeight, panelHeight: panelHeight)
+                stripPull = pull.strip; panelPull = pull.panel
+                scratchpad.push(by: pull.push)
             }
             .onEnded { value in
-                defer { withAnimation(Motion.settle) { stripPull = nil } }
                 guard stripPull != nil else { return }
-                switch StripPull.landing(shown: keyboard.stripShown, panelOpen: keyboard.panelOpen, dy: value.translation.height, stripHeight: stripHeight) {
-                case .stay: break
-                case .showStrip: keyboard.stripShown = true
-                case .stowStrip: keyboard.stripShown = false
-                case .openPanel: keyboard.panelOpen = true
-                case .closePanel: keyboard.panelOpen = false
-                }
+                let pushed = StripPull.heights(shown: keyboard.stripShown, panelOpen: keyboard.panelOpen, dy: value.translation.height, stripHeight: stripHeight, panelHeight: panelHeight).push
+                // The panel settles where the pull leaves it: out to its full height when it opened, back into the strip when it did not.
+                withAnimation(Motion.settle, completionCriteria: .removed) {
+                    switch StripPull.landing(shown: keyboard.stripShown, panelOpen: keyboard.panelOpen, dy: value.translation.height, stripHeight: stripHeight) {
+                    case .stay: break
+                    case .showStrip: keyboard.stripShown = true
+                    case .stowStrip: keyboard.stripShown = false
+                    case .openPanel: keyboard.panelOpen = true
+                    case .closePanel: keyboard.panelOpen = false
+                    }
+                    stripPull = nil
+                    scratchpad.finishPush(by: pushed, keyboard: keyboard)
+                    if panelPull != nil { panelPull = keyboard.panelOpen ? panelHeight : 0 }
+                } completion: { panelPull = nil }
             }
     }
 }

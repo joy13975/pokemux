@@ -13,6 +13,8 @@ final class KeyboardState: ObservableObject {
     enum PanelSection: String, CaseIterable { case keys = "Keys", snippets = "Snippets", customize = "Customize" }
     @Published var panelOpen = false { didSet { if panelOpen { stripShown = true; if !oldValue { panelSection = .keys } } } }
     @Published var panelSection = PanelSection.keys
+    /// A pull down on Send in progress (scratchpad.md SCRATCH-61a), shown as a chip above the keyboard.
+    @Published var sendPull: SendPull.State?
     /// The system keyboard is on screen, for the terminal or the Scratchpad.
     @Published private(set) var visible = false
     private(set) var keyboardHeight: CGFloat = 0
@@ -35,6 +37,11 @@ final class KeyboardState: ObservableObject {
     func hide() {
         wanted = false
         modifiers = ModifierState()
+    }
+
+    /// Puts the keyboard away, whichever of the terminal and the Scratchpad holds it.
+    func dismiss(scratchpad: Scratchpad) {
+        if wanted { hide() } else { scratchpad.editing = false }
     }
 
     /// The dock keyboard toggle (scratchpad.md SCRATCH-38, SCRATCH-39): with the Scratchpad open it acts on its editor.

@@ -69,6 +69,10 @@ final class Scratchpad: ObservableObject {
     @Published private(set) var sending = false
     /// The editor holds the keyboard.
     @Published var editing = false
+    /// The compact and maximized heights the view works out, kept here for a push from the shortcut strip.
+    var stops: (compact: CGFloat, maximized: CGFloat) = (0, 0)
+    /// The editor's height while the shortcut strip's pull is pushing it down; nil when nothing is.
+    @Published private(set) var pushedHeight: CGFloat?
     /// The Send options are open; the floating controls step aside so none of them draws over the options.
     @Published var menuOpen = false
     @Published private(set) var history: ScratchpadHistory
@@ -133,6 +137,23 @@ final class Scratchpad: ObservableObject {
         guard abs(up) >= DockMetrics.commitDistance else { return }
         if size == .stowed, up > 0 { size = height > (compact + maximized) / 2 ? .maximized : .compact }
         else { step(up: up > 0, keyboard: keyboard) }
+    }
+
+    private var restHeight: CGFloat { switch size { case .stowed: 0; case .compact: stops.compact; case .maximized: stops.maximized } }
+
+    /// The strip's pull went `extra` points past its minimum: the editor follows the finger down (shortcut strip, INPUT-54a).
+    func push(by extra: CGFloat) {
+        pushedHeight = isOpen ? max(0, restHeight - extra) : nil
+    }
+
+    /// The release: 40 points or more lands on the step nearest the height reached, down to closed; less springs back.
+    func finishPush(by extra: CGFloat, keyboard: KeyboardState) {
+        defer { pushedHeight = nil }
+        guard isOpen, extra >= DockMetrics.commitDistance else { return }
+        let height = max(0, restHeight - extra)
+        let steps: [(Size, CGFloat)] = [(.stowed, 0), (.compact, stops.compact), (.maximized, stops.maximized)]
+        let nearest = steps.min { abs($0.1 - height) < abs($1.1 - height) }!.0
+        if nearest == .stowed { stow(keyboard: keyboard) } else { size = nearest }
     }
 
     func canSend(to session: (any InputTarget)?) -> Bool { !sending && (!text.isEmpty || !attachments.isEmpty) && session?.connected == true }

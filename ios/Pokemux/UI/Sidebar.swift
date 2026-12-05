@@ -66,6 +66,7 @@ struct Sidebar: View {
     private var brandBar: some View {
         HStack {
             Image("BrandMark").resizable().frame(width: 26, height: 26).clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(alignment: .bottomTrailing) { TestStatusDot(status: model.testStatus) }
             Text("Pokemux").font(.system(size: 18, weight: .bold)).tracking(-0.7).foregroundStyle(Theme.ink).padding(.leading, 9)
             Spacer()
             Button { model.showCreateChooser() } label: { Image(systemName: "plus") }
@@ -279,5 +280,23 @@ private struct WorkspaceDropDelegate: DropDelegate {
             }
         }
         return true
+    }
+}
+
+/// The newest iOS test run as a dot on the logo: green passed, red failed, amber running, none before the first run (NAV-8a).
+private struct TestStatusDot: View {
+    let status: TestStatus?
+
+    var body: some View {
+        if let status {
+            Circle().fill(color(status.state)).frame(width: 10, height: 10)
+                .overlay(Circle().stroke(Theme.chrome, lineWidth: 2))
+                .offset(x: 4, y: 4)
+                .accessibilityElement().accessibilityLabel(status.summary).accessibilityIdentifier("test-status")
+        }
+    }
+
+    private func color(_ state: TestStatus.State) -> Color {
+        switch state { case .running: Theme.amber; case .passed: Theme.green; case .failed: Theme.red }
     }
 }

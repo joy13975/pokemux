@@ -28,6 +28,7 @@ struct ScratchpadLayer: View {
 
     var body: some View {
         // The open Send options rise above the keyboard toggle (SCRATCH-31).
+        let _ = scratchpad.stops = (compact, maximized)
         ZStack(alignment: .topTrailing) {
             // The toggle is taller than the grip beside it; it takes no layout height, so the dock is only as tall as its grips.
             keyboardToggle.frame(height: 0, alignment: .top).zIndex(0.5)
@@ -43,10 +44,10 @@ struct ScratchpadLayer: View {
                 .gesture(gripDrag.trackingTouch($gripTouch, completed: $gripDone))
                 .onTouchCancelled(gripTouch, completed: $gripDone) { withAnimation(Motion.settle) { pull = nil } }
             ScratchEditorRow(model: model, keyboard: keyboard, scratchpad: scratchpad, fontSize: fontSize, menuItemHeight: min(40, (space - 69) / 5))
-                .frame(height: pull ?? restingHeight, alignment: .top)
-                .clipShape(PullClip(clips: pull != nil || !scratchpad.isOpen))
+                .frame(height: pull ?? scratchpad.pushedHeight ?? restingHeight, alignment: .top)
+                .clipShape(PullClip(clips: pull != nil || scratchpad.pushedHeight != nil || !scratchpad.isOpen))
                 // A layer takes the touches while pulling. Turning hit testing off would disable the text view, and a disabled first responder hides the keyboard.
-                .overlay { if pull != nil { Color.clear.contentShape(Rectangle()) } }
+                .overlay { if pull != nil || scratchpad.pushedHeight != nil { Color.clear.contentShape(Rectangle()) } }
         }
         .padding(.horizontal, DockMetrics.padding)
         .background(Theme.chrome)
@@ -89,7 +90,7 @@ struct ScratchpadLayer: View {
 
 /// Clips the editor while it is pulled or stowed (SCRATCH-12); at rest the Send options rise above it unclipped. A shape, not a
 /// conditional modifier, so the text view keeps its identity and focus.
-private struct PullClip: Shape {
+struct PullClip: Shape {
     let clips: Bool
     func path(in rect: CGRect) -> Path { Path(clips ? rect : rect.insetBy(dx: -1000, dy: -1000)) }
 }
@@ -230,6 +231,7 @@ private struct SendButton: View {
     @State private var armed: Int?
     @State private var holding: Task<Void, Never>?
     @State private var pressed = false
+    @State private var pullingDown = false
     @GestureState private var sendTouch = false
     @State private var sendDone = false
     @State private var itemFrames = [Int: CGRect]()
@@ -265,7 +267,7 @@ private struct SendButton: View {
         Text("Send").font(.system(size: 12, weight: .semibold))
             .foregroundStyle(canSend ? Color.white : Theme.muted)
             .frame(width: DockMetrics.actionWidth).frame(maxHeight: .infinity)
-            .background(canSend ? Theme.action : Theme.wash, in: RoundedRectangle(cornerRadius: 4))
+            .background(canSend ? Theme.action : Theme.wash, in: RoundedRectangle(cornerRadius: 8))
             .opacity(scratchpad.sending ? 0.45 : 1)
             .contentShape(Rectangle())
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("scratch-send")) } action: { sendFrame = $0 }
@@ -275,7 +277,7 @@ private struct SendButton: View {
             .gesture(press.trackingTouch($sendTouch, completed: $sendDone))
             .onTouchCancelled(sendTouch, completed: $sendDone) {
                 // A cancelled press closes the menu and sends nothing, and a later release over Send sends nothing either (SCRATCH-64).
-                holding?.cancel(); scratchpad.menuOpen = false; armed = nil; pressed = false
+                holding?.cancel(); scratchpad.menuOpen = false; armed = nil; pressed = false; pullingDown = false; keyboard.sendPull = nil
             }
             .coordinateSpace(name: "scratch-send")
             .accessibilityElement()
@@ -338,11 +340,19 @@ private struct SendButton: View {
                     pressed = true
                     holding = Task { try? await Task.sleep(for: .seconds(1)); if !Task.isCancelled { scratchpad.menuOpen = true } }
                 }
+                // A drag down with the keyboard out pulls it away; once begun it never turns into the options.
+                if !pullingDown, !scratchpad.menuOpen, keyboard.visible, SendPull.isDownward(value.translation) { pullingDown = true; holding?.cancel() }
+                if pullingDown { keyboard.sendPull = SendPull.state(value.translation.height); return }
                 if !scratchpad.menuOpen, hypot(value.translation.width, value.translation.height) >= 6 { holding?.cancel(); scratchpad.menuOpen = true }
                 if scratchpad.menuOpen { armed = item(at: value.location) }
             }
             .onEnded { value in
                 holding?.cancel()
+                if pullingDown {
+                    pullingDown = false; keyboard.sendPull = nil; pressed = false
+                    if SendPull.isArmed(value.translation.height) { keyboard.dismiss(scratchpad: scratchpad) }
+                    return
+                }
                 let wasOpen = scratchpad.menuOpen, chosen = item(at: value.location)
                 scratchpad.menuOpen = false; armed = nil; pressed = false
                 if wasOpen, let chosen { items[chosen].run() } else if sendFrame.contains(value.location) { send(pressEnter: true) }

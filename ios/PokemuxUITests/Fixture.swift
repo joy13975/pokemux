@@ -25,6 +25,13 @@ enum Fixture {
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the Keyboard toggle must hide the keyboard")
     }
 
+    /// A long swipe right from the screen's left edge area opens the sidebar (navigation.md NAV-5).
+    static func openSidebar(_ app: XCUIApplication) {
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        XCTAssertTrue(app.buttons["Create workspace or group"].waitForExistence(timeout: 5), "a long swipe right opens the sidebar")
+    }
+
     /// The strip starts stowed on a phone; its grip shows it.
     static func showShortcuts(_ app: XCUIApplication) {
         app.buttons["Shortcuts"].tap()
