@@ -71,7 +71,7 @@ bridge.tree=async()=>{const t=await inventory();return {...t,notifications:t.not
 const authFile=new URL('../state/browser-fixture-passkeys.json',import.meta.url);
 auth=new Passkeys({origin:'http://localhost:4391',ownerLogin:'fixture@example.invalid',file:authFile});await auth.initialize();
 const id=randomBytes(32).toString('hex');auth.sessions.set(id,{authenticated:true,expires:Date.now()+3600000});
-server=application({bridge,auth});const handler=server.listeners('request')[0];server.removeAllListeners('request');
+server=application({bridge,auth,...(process.env.POKEMUX_TEST_STATUS_FILE&&{testStatusFile:process.env.POKEMUX_TEST_STATUS_FILE})});const handler=server.listeners('request')[0];server.removeAllListeners('request');
 server.on('request',(req,res)=>{
  if(process.env.POKEMUX_CANARY_TRACE==='1'&&req.url==='/__input-trace'){let body='';req.on('data',chunk=>body+=chunk);req.on('end',()=>{console.log('Input trace: '+body);res.end('{}')});return}
  if(process.env.POKEMUX_CANARY_TRACE==='1'&&req.url==='/'){

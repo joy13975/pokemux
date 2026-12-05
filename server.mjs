@@ -12,6 +12,7 @@ import { CmuxBridge, RequestError, maxImageBytes, imageKind } from './bridge.mjs
 import { Passkeys } from './auth.mjs';
 import { DesktopEngine, bindDesktopSockets } from './desktop-server.mjs';
 import { startUpdateChecker } from './update-check.mjs';
+import { readTestStatus } from './test-status.mjs';
 const nerdFont = '/vendor/nerd/SymbolsNerdFontMono-v3.5.1.woff2';
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
@@ -69,7 +70,7 @@ function eventOutput(req, res) {
   return compressor;
 }
 
-export function application({ bridge, auth, updates, desktop = new DesktopEngine({ origin: auth.origin }), restart = () => process.kill(process.pid, 'SIGTERM') }) {
+export function application({ bridge, auth, updates, desktop = new DesktopEngine({ origin: auth.origin }), restart = () => process.kill(process.pid, 'SIGTERM'), testStatusFile = new URL('state/ios-test-status.json', import.meta.url) }) {
   const streams = new Set();
   bridge.on('event', frame => {
     for (const stream of streams) {
@@ -125,6 +126,13 @@ export function application({ bridge, auth, updates, desktop = new DesktopEngine
           catch (error) {
             console.error('Pokemux update check failed:', error.message);
             throw new RequestError(502, 'Could not check for updates on the Mac.');
+          }
+        }
+        if (req.method === 'GET' && path === '/api/test-status') {
+          try { return json(await readTestStatus(testStatusFile)); }
+          catch (error) {
+            console.error('Pokemux test status unreadable:', error.message);
+            throw new RequestError(502, 'The iOS test status on the Mac is unreadable.');
           }
         }
         if (req.method === 'POST' && path === '/api/update') {
