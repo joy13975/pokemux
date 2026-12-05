@@ -26,4 +26,5 @@ Local only: simulator runs, one fixture (/opt/homebrew/bin/node), ordinary token
 Fixture: /Users/joy/code/pokemux-worktrees/fixture-shell-owned (tests/browser-fixture.mjs, state/browser-fixture-info.json)
 
 ## WORK PROGRESS
-Done: all committed on feat/native-port (9ab6748), installed on the phone, spec iOS-only rules committed on docs/client-spec (f9eb0c7). Review round 1 found spec drift (fixed). Fixture stopped and cmux clean. Remaining from /tmp/pmx/conformance2: Remote Desktop, landscape side controls, second-finger abandonment, pull to refresh, file references, hardware-arrow selection corners, live-follow keys panel pull, /api/connect on Reconnect.
+Done and committed on feat/native-port: swipe catch-up 583d0e1, second finger 2374092, file references 9d7429a, Remote Desktop a9daf05 (installed on the phone, profile expires 2026-12-11). Spec on docs/client-spec: TERM-97 71592d6, desktop.md dd192ea. Regression UI classes (Navigation, Floating, KeysPanel, Scratchpad, Settings, Keyboard, Selection, Desktop) and 166 unit tests pass. Real-Mac engine smoke run streamed the real screen view-only. Fixture stopped, cmux clean.
+Remaining: landscape side controls, pull to refresh, hardware-arrow selection corners, live-follow keys panel pull, /api/connect on Reconnect.
