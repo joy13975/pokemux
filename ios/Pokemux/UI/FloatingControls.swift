@@ -195,6 +195,7 @@ private struct HandleAndPills: View {
         DragGesture(minimumDistance: 0, coordinateSpace: .named("floating"))
             .onChanged { value in
                 if press == nil {
+                    Diag.log("joystick down at \(value.startLocation) center=\(center) wingsOpen=\(floating.wingsOpen)")
                     press = value.startLocation; mode = .pending; chosen = nil
                     grab = CGSize(width: center.x - value.startLocation.x, height: center.y - value.startLocation.y)
                     holdTask = Task {
@@ -217,6 +218,7 @@ private struct HandleAndPills: View {
                 }
             }
             .onEnded { value in
+                Diag.log("joystick ended moving=\(moving) held=\(held) cancelled=\(cancelled) loc=\(value.location) wingsOpen=\(floating.wingsOpen)")
                 holdTask?.cancel()
                 defer { press = nil; mode = .pending; chosen = nil }
                 switch mode {
@@ -388,6 +390,7 @@ private struct WingsView: View {
     private func press(_ index: Int, _ wing: Wing) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { _ in
+                Diag.log("wing \(wing.name) changed pressed=\(String(describing: pressed)) session=\(model.activeSession != nil) connected=\(model.activeSession?.connected ?? false)")
                 guard pressed == nil, let session = model.activeSession else { return }
                 pressed = index
                 let mods = keyboard.modifiers.consume()
@@ -401,6 +404,7 @@ private struct WingsView: View {
                 }
             }
             .onEnded { _ in
+                Diag.log("wing \(wing.name) ended pressed=\(String(describing: pressed))")
                 guard pressed == index else { return }
                 stop()
                 if !floating.latched { floating.closeWings() }
@@ -412,7 +416,9 @@ private struct WingsView: View {
     }
 
     private func deliver(_ wing: Wing, mods: [Modifier], to session: TerminalSession) async -> Bool {
-        await session.deliver(keys(wing, mods: mods))
+        let ok = await session.deliver(keys(wing, mods: mods))
+        Diag.log("wing \(wing.name) delivered=\(ok)")
+        return ok
     }
 
     private func send(_ wing: Wing, mods: [Modifier]) { keys(wing, mods: mods).forEach { model.activeSession?.send($0) } }

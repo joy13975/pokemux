@@ -74,12 +74,14 @@ struct ScratchpadLayer: View {
         DragGesture(minimumDistance: DockMetrics.slop, coordinateSpace: .global)
             .onChanged { value in
                 let up = -value.translation.height
+                Diag.log("grip changed start=\(value.startLocation) loc=\(value.location) tr=\(value.translation) size=\(scratchpad.size) rest=\(restingHeight) pull=\(String(describing: pull)) space=\(space) dockAbove=\(dockAbove)")
                 guard pull != nil || abs(up) >= abs(value.translation.width), up > 0 ? scratchpad.size != .maximized : scratchpad.isOpen else { return }
                 let range: ClosedRange<CGFloat> = switch scratchpad.size { case .stowed: 0...compact; case .compact: 0...maximized; case .maximized: compact...maximized }
                 pull = min(max(restingHeight + up, range.lowerBound), range.upperBound)
             }
             .onEnded { value in
                 let up = -value.translation.height
+                Diag.log("grip ended tr=\(value.translation) pull=\(String(describing: pull))")
                 if pull != nil, abs(up) >= DockMetrics.commitDistance { scratchpad.step(up: up > 0, keyboard: keyboard) }
                 withAnimation(Motion.settle) { pull = nil }
             }
