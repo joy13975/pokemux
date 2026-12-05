@@ -225,6 +225,25 @@ final class GestureTests: XCTestCase {
         app.activate()
     }
 
+    func testTappingTheSecondRowOfAWrappedLinkOpensTheWholeLink() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        let terminal = app.windows.firstMatch
+        Fixture.showKeyboard(app)
+        // The host is longer than a phone row, so the terminal wraps it; only the whole link has the tail label.
+        let head = String(repeating: "a", count: 60)
+        app.typeText("clear; for i in $(seq 40); do echo https://\(head).wrapped-tail.invalid/; done\n")
+        Thread.sleep(forTimeInterval: 2)
+        Fixture.hideKeyboard(app)
+        Thread.sleep(forTimeInterval: 1)
+        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.4)).withOffset(CGVector(dx: 40, dy: 0)).tap()
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 10), "a tap on a wrapped link must open it")
+        try shot("wrapped-link-after-tap")
+        let tail = safari.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'wrapped-tail' OR value CONTAINS 'wrapped-tail'")).firstMatch
+        XCTAssertTrue(tail.waitForExistence(timeout: 10), "Safari must show the whole link, not only its first row")
+        app.activate()
+    }
+
     func testSymbolGlyphsDrawAsTextAndOnlyEmojiPresentationAsEmoji() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         Fixture.showKeyboard(app)
