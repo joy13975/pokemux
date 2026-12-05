@@ -48,4 +48,27 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(try result("current").title, "Pokemux is up to date")
         XCTAssertEqual(try result("current").body, "Running commit 01234567.")
     }
+
+    func testAServerThatCanRestartItselfOffersAnActionInsteadOfCommands() throws {
+        let restart = UpdateResult(try status(#"{"running":"\#(other)","local":"\#(sha)","canRestart":true,"origin":{"state":"current","ref":"main","revision":"r","commits":0}}"#))
+        XCTAssertEqual(restart.kind, .restart)
+        XCTAssertEqual(restart.title, "Restart to finish updating")
+        XCTAssertEqual(restart.action, "Restart")
+        XCTAssertEqual(restart.running, other)
+        XCTAssertEqual(restart.body, "Commit 01234567 is checked out, but Pokemux is still running the old build. Pokemux installs what changed and restarts itself.")
+
+        let update = UpdateResult(try status(#"{"running":"\#(sha)","local":"\#(sha)","canRestart":true,"origin":{"state":"ahead","ref":"main","revision":"rev","commits":2,"subjects":["Fix the dock","Add paste"]}}"#))
+        XCTAssertEqual(update.title, "Update available")
+        XCTAssertEqual(update.action, "Update")
+        XCTAssertEqual(update.subjects, ["Fix the dock", "Add paste"])
+        XCTAssertEqual(update.body, "2 new commits are available from origin. Pokemux installs them and restarts itself.")
+        XCTAssertNil(update.commands, "nothing is left to run on the Mac")
+        XCTAssertEqual(update.dismissKey, "origin:rev")
+    }
+
+    func testAServerThatCannotRestartItselfKeepsTheMacInstructions() throws {
+        let result = UpdateResult(try status(#"{"running":"\#(sha)","local":"\#(sha)","canRestart":false,"origin":{"state":"ahead","ref":"main","revision":"rev","commits":1}}"#))
+        XCTAssertNil(result.action)
+        XCTAssertEqual(result.commands, "git pull --ff-only origin 'main'\nnpm ci")
+    }
 }

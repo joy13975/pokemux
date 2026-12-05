@@ -26,6 +26,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var blockSelecting = false
     /// The update the Mac offers, until the user taps Later for this kind and revision (NAV-107, NAV-108).
     @Published private(set) var updateOffer: UpdateResult?
+    /// Set while the Mac installs and restarts for an update; it replaces the notice's title and the dialog's button.
+    @Published private(set) var updateProgress: String?
+    @Published private(set) var updateFailure: String?
     @Published private(set) var swipe = SwipeZones.State.idle { didSet { stowKeyboardForDrawers() } }
     let client: PokemuxClient
     let login: AppLogin
@@ -112,6 +115,7 @@ final class AppModel: ObservableObject {
     }
 
     func applyUpdate(_ status: UpdateStatus?) {
+        guard updateProgress == nil else { return }
         let result = UpdateResult(status)
         updateOffer = result.kind != nil && result.dismissKey != settings.record.dismissedUpdate ? result : nil
     }
@@ -131,6 +135,33 @@ final class AppModel: ObservableObject {
         } catch {
             updateOffer = nil
             return UpdateResult(title: "Couldn’t check for updates", body: error.localizedDescription)
+        }
+    }
+
+    private struct Restarting: Decodable { var restarting: Bool }
+
+    static let restartPoll: (every: Duration, limit: Duration) = (.milliseconds(1500), .seconds(120))
+
+    /// Has the Mac pull, install and restart, then waits until the server answers with a different running build (NAV-111).
+    func installUpdate(replacing running: String) async {
+        guard updateProgress == nil else { return }
+        updateFailure = nil; updateProgress = "Updating Pokemux…"
+        defer { updateProgress = nil }
+        do {
+            _ = try await client.post("api/update", as: Restarting.self)
+            updateProgress = "Restarting Pokemux…"
+            let clock = ContinuousClock(), deadline = clock.now + Self.restartPoll.limit
+            while clock.now < deadline {
+                try await Task.sleep(for: Self.restartPoll.every)
+                // The server is down while it restarts, so a failed request here is expected; the deadline reports a restart that never came.
+                guard let status = try? await client.get("api/update-status", as: UpdateStatus.self), status.running != running else { continue }
+                updateProgress = nil
+                applyUpdate(status)
+                return
+            }
+            throw PokemuxError.server(status: 504, message: "Pokemux did not come back. Check its log on the Mac.")
+        } catch {
+            updateFailure = error.localizedDescription
         }
     }
 

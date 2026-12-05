@@ -349,13 +349,29 @@ private struct UpdatesDialog: View {
 
     var body: some View {
         DialogFrame(title: "Updates", close: { model.dialog = nil }) {
-            if let result {
+            if let failure = model.updateFailure {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Update failed").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.ink)
+                    Text(failure).font(.mono(12)).foregroundStyle(Theme.ink).lineSpacing(5).textSelection(.enabled)
+                }
+            } else if let result {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(result.title).font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.ink)
                     Text(result.body).font(.system(size: 12)).foregroundStyle(Theme.muted).lineSpacing(5)
+                    ForEach(result.subjects, id: \.self) { subject in
+                        Text("•  \(subject)").font(.system(size: 12)).foregroundStyle(Theme.muted).lineSpacing(3)
+                    }
                     if let commands = result.commands {
                         Text(commands).font(.mono(12)).foregroundStyle(Theme.ink).textSelection(.enabled)
                         if let after = result.after { Text(after).font(.system(size: 12)).foregroundStyle(Theme.muted).lineSpacing(5) }
+                    }
+                    if let action = result.action {
+                        Button { Task { await model.installUpdate(replacing: result.running ?? "") } } label: {
+                            Text(model.updateProgress ?? (action == "Restart" ? "Restart Pokemux" : "Update and restart")).font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .background(Theme.action.opacity(model.updateProgress == nil ? 1 : 0.6), in: RoundedRectangle(cornerRadius: 9))
+                        }
+                        .disabled(model.updateProgress != nil).accessibilityIdentifier("update-apply-dialog").padding(.top, 6)
                     }
                 }
             } else {

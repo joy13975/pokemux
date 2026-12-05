@@ -216,26 +216,40 @@ struct ConnectionNotice: View {
     }
 }
 
-/// The light strip above the tabs that offers an update from the Mac (STYLE-156, STYLE-157).
+/// The card above the tabs that offers an update from the Mac (STYLE-156, STYLE-157): its title opens the Updates dialog, the button has the
+/// Mac install and restart, and the cross dismisses it for this revision.
 struct UpdateNotice: View {
     @ObservedObject var model: AppModel
     let offer: UpdateResult
 
     var body: some View {
-        HStack(spacing: 6) {
-            Text(offer.title).font(.system(size: 13, weight: .semibold)).padding(.trailing, 8)
+        let busy = model.updateProgress != nil
+        HStack(spacing: 2) {
             Button { model.dialog = .updates } label: {
-                Text("Details").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink)
-                    .padding(.horizontal, 11).frame(minWidth: 44, minHeight: 44).background(Theme.bg, in: RoundedRectangle(cornerRadius: 5))
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.down.to.line").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.blue)
+                    Text(model.updateProgress ?? offer.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, 10).padding(.trailing, 8).frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Update details")
+            if let action = offer.action {
+                Button { Task { await model.installUpdate(replacing: offer.running ?? "") } } label: {
+                    Text(action).font(.system(size: 13, weight: .bold)).foregroundStyle(.white).padding(.horizontal, 16).frame(minHeight: 44)
+                        .background(Theme.action.opacity(busy ? 0.6 : 1), in: RoundedRectangle(cornerRadius: 9))
+                }
+                .disabled(busy).accessibilityIdentifier("update-apply")
             }
             Button { model.dismissUpdate() } label: {
-                Text("Later").font(.system(size: 13)).padding(.horizontal, 11).frame(minWidth: 44, minHeight: 44)
+                Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.muted).frame(width: 44, height: 44)
             }
+            .disabled(busy).accessibilityLabel("Later")
         }
-        .foregroundStyle(Theme.bg)
-        .padding(.leading, 12).padding(.vertical, 4).padding(.trailing, 4)
-        .background(Theme.ink, in: RoundedRectangle(cornerRadius: 7))
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(4)
+        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line, lineWidth: 1))
+        .shadow(color: .black.opacity(0.35), radius: 9, y: 3)
         .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 6)
         .accessibilityElement(children: .contain).accessibilityLabel("Pokemux update")
     }
