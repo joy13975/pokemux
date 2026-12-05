@@ -18,7 +18,7 @@ final class TerminalSession: ObservableObject {
     let workspace: String
     let surface: String
     private let client: PokemuxClient
-    private let sizing: PhoneSizing
+    let sizing: PhoneSizing
     private let onTree: (Tree) -> Void
     private let onSignedOut: () -> Void
     /// The shell watches the tab on screen: its connection (modifiers clear when it drops) and the fit toggle.
@@ -36,6 +36,9 @@ final class TerminalSession: ObservableObject {
     private var draining = false
     /// Inputs ever queued and ever finished (delivered or dropped), and the last finished input that failed; `deliver` waits on them.
     private var queued = 0, finished = 0, lastFailure = 0
+    private var scrollsInFlight = 0, lastScrollStart = ContinuousClock.now
+    private struct ScrollRun: Equatable { var sign: Int, col: Int, row: Int }
+    private var lastScroll: ScrollRun?
     private var liveStamp = 0, paintedStamp = 0
     /// The painted grid is the latest frame (a selection needs the screen as the terminal last drew it, TERM-107).
     var paintedIsCurrent: Bool { paintedStamp == liveStamp }
@@ -329,6 +332,8 @@ final class TerminalSession: ObservableObject {
 
     /// Input is dropped, not queued, while the connection is down (INPUT-100).
     func send(_ input: Input) {
+        let steps = InputQueue.steps(input)
+        if steps.count > 1 { steps.forEach(send); return }
         queued += 1
         guard connected else { finish(1, failed: true); return }
         if case .key(let key) = input, InputRouting.isInterrupt(key), holdsInterrupt?(self) == true { finish(1, failed: true); return }
@@ -373,8 +378,49 @@ final class TerminalSession: ObservableObject {
         finish(dropped, failed: true)
     }
 
+    /// Waits until a wheel step may start: fewer than the allowed requests are in flight and the last step started long enough ago.
+    private func waitForWheelSlot() async {
+        while scrollsInFlight >= WheelPacing.maxInFlight { try? await Task.sleep(for: .milliseconds(5)) }
+        let wait = WheelPacing.minGap - lastScrollStart.duration(to: .now)
+        if wait > .zero { try? await Task.sleep(for: wait) }
+    }
+
+    /// A failed action marks the connection lost and opens a fresh stream; what was waiting is not sent after it (TERM-39).
+    private func lostConnection(_ error: Error) {
+        dropQueue()
+        if case PokemuxError.unauthorized = error { onSignedOut(); return }
+        setConnected(false, lost: true)
+        toast(error.localizedDescription)
+        if active { openStream() }
+    }
+
+    /// A new touch drops the wheel steps still waiting to be sent (GEST-59).
+    func dropQueuedScrolls() {
+        let before = queue.count
+        queue.removeAll { if case .scroll = $0 { true } else { false } }
+        finish(before - queue.count, failed: false)
+    }
+
     private func drain() async {
         while !queue.isEmpty {
+            if case .scroll(let lines, let col, let row)? = queue.first {
+                queue.removeFirst()
+                // A reversal or a step for another cell waits until every earlier step has been answered, so overlapping requests cannot swap them.
+                if let last = lastScroll, last != ScrollRun(sign: lines.signum(), col: col, row: row) { while scrollsInFlight > 0 { try? await Task.sleep(for: .milliseconds(5)) } }
+                lastScroll = ScrollRun(sign: lines.signum(), col: col, row: row)
+                await waitForWheelSlot()
+                scrollsInFlight += 1
+                lastScrollStart = .now
+                Task {
+                    do { try await client.action("scroll", workspace: workspace, surface: surface, ["delta_lines": lines, "col": col, "row": row], as: PokemuxClient.Empty.self); finish(1, failed: false) }
+                    catch { finish(1, failed: true); lostConnection(error) }
+                    scrollsInFlight -= 1
+                }
+                continue
+            }
+            // Anything but a wheel step goes after the steps before it have been answered.
+            while scrollsInFlight > 0 { try? await Task.sleep(for: .milliseconds(5)) }
+            guard !queue.isEmpty else { break }
             let before = queue.count
             let next = InputQueue.takeNext(from: &queue)
             let taken = before - queue.count
@@ -385,7 +431,7 @@ final class TerminalSession: ObservableObject {
                     try await client.action("key", workspace: workspace, surface: surface, ["key": key], as: PokemuxClient.Empty.self)
                     onKeyDelivered?(key)
                 case .paste(let text): try await client.action("paste", workspace: workspace, surface: surface, ["text": text], as: PokemuxClient.Empty.self)
-                case .scroll(let lines, let col, let row): try await client.action("scroll", workspace: workspace, surface: surface, ["delta_lines": lines, "col": col, "row": row], as: PokemuxClient.Empty.self)
+                case .scroll: break
                 case .mouse(let col, let row): try await client.action("mouse", workspace: workspace, surface: surface, ["col": col, "row": row], as: PokemuxClient.Empty.self)
                 case .image(let data, let type): try await client.uploadImage(data, contentType: type, workspace: workspace, surface: surface)
                 }
@@ -398,12 +444,7 @@ final class TerminalSession: ObservableObject {
                     continue
                 }
                 finish(taken, failed: true)
-                dropQueue()
-                if case PokemuxError.unauthorized = error { onSignedOut(); break }
-                // A failed action marks the connection lost and opens a fresh stream; what was waiting is not sent after it (TERM-39).
-                setConnected(false, lost: true)
-                toast(error.localizedDescription)
-                if active { openStream() }
+                lostConnection(error)
             }
         }
         draining = false

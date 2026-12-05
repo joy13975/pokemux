@@ -73,7 +73,7 @@ final class SettingValuesTests: XCTestCase {
         XCTAssertEqual(record.typingSize, 12)
         XCTAssertTrue(record.restoreOverview)
         XCTAssertFalse(record.confirmInterrupt)
-        XCTAssertEqual(record.scrollSensitivity, 2)
+        XCTAssertEqual(record.scrollSensitivity, 0.5, "48 pt of travel per wheel step, about what Claude Code moves its content for one step")
         XCTAssertEqual(record.scrollInertia, 50)
         XCTAssertEqual(record.handleOpacity, 1)
         XCTAssertEqual(record.buttonsOpacity, 1)

@@ -1,3 +1,4 @@
+import Network
 import XCTest
 @testable import Pokemux
 
@@ -188,16 +189,20 @@ final class WheelTests: XCTestCase {
 }
 
 final class InputQueueTests: XCTestCase {
-    func testWheelLinesAtOnePositionMergeUpToOneHundred() {
-        var queue: [TerminalSession.Input] = [.scroll(lines: 60, col: 3, row: 4), .scroll(lines: 30, col: 3, row: 4), .scroll(lines: 30, col: 3, row: 4)]
-        XCTAssertEqual(InputQueue.takeNext(from: &queue), .scroll(lines: 90, col: 3, row: 4))
-        XCTAssertEqual(queue, [.scroll(lines: 30, col: 3, row: 4)])
+    /// Claude Code scrolls about 3 rows for a lone wheel step and up to 13 rows per step when steps arrive together, so a burst makes a drag jump.
+    func testWheelInputGoesOutOneLineAtATimeAndNeverMergesIntoABurst() {
+        XCTAssertEqual(InputQueue.steps(.scroll(lines: 3, col: 3, row: 4)), Array(repeating: .scroll(lines: 1, col: 3, row: 4), count: 3))
+        XCTAssertEqual(InputQueue.steps(.scroll(lines: -2, col: 0, row: 1)), Array(repeating: .scroll(lines: -1, col: 0, row: 1), count: 2))
+        XCTAssertEqual(InputQueue.steps(.key("Enter")), [.key("Enter")])
+        var queue: [TerminalSession.Input] = [.scroll(lines: 1, col: 3, row: 4), .scroll(lines: 1, col: 3, row: 4)]
+        XCTAssertEqual(InputQueue.takeNext(from: &queue), .scroll(lines: 1, col: 3, row: 4))
+        XCTAssertEqual(queue, [.scroll(lines: 1, col: 3, row: 4)], "the second step waits for its own request")
     }
 
     func testOppositeDirectionsAndOtherInputsStayInOrder() {
-        var queue: [TerminalSession.Input] = [.scroll(lines: 2, col: 0, row: 0), .scroll(lines: -2, col: 0, row: 0), .key("Enter")]
-        XCTAssertEqual(InputQueue.takeNext(from: &queue), .scroll(lines: 2, col: 0, row: 0))
-        XCTAssertEqual(InputQueue.takeNext(from: &queue), .scroll(lines: -2, col: 0, row: 0))
+        var queue: [TerminalSession.Input] = [.scroll(lines: 1, col: 0, row: 0), .scroll(lines: -1, col: 0, row: 0), .key("Enter")]
+        XCTAssertEqual(InputQueue.takeNext(from: &queue), .scroll(lines: 1, col: 0, row: 0))
+        XCTAssertEqual(InputQueue.takeNext(from: &queue), .scroll(lines: -1, col: 0, row: 0))
         XCTAssertEqual(InputQueue.takeNext(from: &queue), .key("Enter"))
     }
 
@@ -279,5 +284,88 @@ final class AbandonedSwipeTests: XCTestCase {
         XCTAssertEqual(model.swipe, .idle, "the finger that is still down cannot restart the pull")
         model.handleSwipe(.moved(-200), shortSide: 400)
         XCTAssertEqual(model.swipe, .idle)
+    }
+}
+
+/// A local web server that records each request's arrival and answers it after a delay, as a slow link would.
+final class SlowServer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var arrivals = [(at: ContinuousClock.Instant, body: [String: Any])](), open = 0, most = 0
+    private let listener: NWListener
+    let delay: Double
+    var port: UInt16 { listener.port!.rawValue }
+    var requests: [(at: ContinuousClock.Instant, body: [String: Any])] { lock.lock(); defer { lock.unlock() }; return arrivals }
+    var mostInFlight: Int { lock.lock(); defer { lock.unlock() }; return most }
+
+    init(delay: Double) throws {
+        self.delay = delay
+        listener = try NWListener(using: .tcp, on: .any)
+        let ready = DispatchSemaphore(value: 0)
+        listener.stateUpdateHandler = { if $0 == .ready { ready.signal() } }
+        listener.newConnectionHandler = { [unowned self] connection in serve(connection) }
+        listener.start(queue: .global())
+        ready.wait()
+    }
+
+    deinit { listener.cancel() }
+
+    private func serve(_ connection: NWConnection) {
+        connection.start(queue: .global())
+        var received = Data()
+        func read() {
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, done, error in
+                received.append(data ?? Data())
+                if let end = received.range(of: Data("\r\n\r\n".utf8)) {
+                    let head = String(decoding: received[..<end.lowerBound], as: UTF8.self).lowercased()
+                    let length = head.split(separator: "\r\n").compactMap { $0.hasPrefix("content-length:") ? Int($0.dropFirst(15).trimmingCharacters(in: .whitespaces)) : nil }.first ?? 0
+                    if received.count - end.upperBound >= length {
+                        let body = (try? JSONSerialization.jsonObject(with: received[end.upperBound...]) as? [String: Any]) ?? [:]
+                        lock.lock(); arrivals.append((.now, body)); open += 1; most = max(most, open); lock.unlock()
+                        DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [self] in
+                            lock.lock(); open -= 1; lock.unlock()
+                            connection.send(content: Data("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".utf8), completion: .contentProcessed { _ in connection.cancel() })
+                        }
+                        return
+                    }
+                }
+                if error == nil, !done { read() }
+            }
+        }
+        read()
+    }
+}
+
+/// What the server sees of a wheel drag (gestures.md GEST-58): one line per request, 50 ms or more apart, a few requests at once, never more.
+@MainActor
+final class WheelPacingTests: XCTestCase {
+    func testAWheelDragGoesOutOneLineAtATimeSpacedAndOverlappedOnASlowLink() async throws {
+        let server = try SlowServer(delay: 0.3)
+        let session = TerminalSession(client: PokemuxClient(origin: URL(string: "http://127.0.0.1:\(server.port)")!), sizing: PhoneSizing(), workspace: "w", surface: "s", onTree: { _ in }, onSignedOut: {})
+        try session.handle(SSEEvent(name: "open", data: ""))
+        let started = ContinuousClock.now
+        session.send(.scroll(lines: 10, col: 3, row: 4))
+        while server.requests.count < 10, ContinuousClock.now - started < .seconds(10) { try await Task.sleep(for: .milliseconds(20)) }
+        let requests = server.requests
+        XCTAssertEqual(requests.count, 10)
+        XCTAssertTrue(requests.allSatisfy { ($0.body["delta_lines"] as? Int) == 1 && ($0.body["action"] as? String) == "scroll" }, "every request carries one line")
+        let gaps = zip(requests, requests.dropFirst()).map { $1.at - $0.at }
+        // Steps are sent 50 ms apart; arrival jitters because every request opens its own connection. Claude Code accelerates steps closer than about 40 ms.
+        XCTAssertGreaterThanOrEqual(gaps.sorted()[gaps.count / 2], .milliseconds(45), "steps are spaced, not sent as a burst: \(gaps)")
+        XCTAssertGreaterThanOrEqual(gaps.min()!, .milliseconds(20), "no two steps arrive together: \(gaps)")
+        XCTAssertEqual(server.mostInFlight, WheelPacing.maxInFlight, "a slow link overlaps requests, up to the limit and no further")
+        XCTAssertLessThan(ContinuousClock.now - started, .seconds(3), "ten serial 300 ms round trips would take 3 s")
+    }
+
+    func testAReversalWaitsForTheStepsBeforeItToBeAnswered() async throws {
+        let server = try SlowServer(delay: 0.3)
+        let session = TerminalSession(client: PokemuxClient(origin: URL(string: "http://127.0.0.1:\(server.port)")!), sizing: PhoneSizing(), workspace: "w", surface: "s", onTree: { _ in }, onSignedOut: {})
+        try session.handle(SSEEvent(name: "open", data: ""))
+        let started = ContinuousClock.now
+        session.send(.scroll(lines: 3, col: 3, row: 4))
+        session.send(.scroll(lines: -3, col: 3, row: 4))
+        while server.requests.count < 6, ContinuousClock.now - started < .seconds(10) { try await Task.sleep(for: .milliseconds(20)) }
+        let requests = server.requests
+        XCTAssertEqual(requests.compactMap { $0.body["delta_lines"] as? Int }, [1, 1, 1, -1, -1, -1], "up three, then down three")
+        XCTAssertGreaterThanOrEqual(requests[3].at - requests[2].at, .milliseconds(250), "the first step down starts after the steps up were answered")
     }
 }

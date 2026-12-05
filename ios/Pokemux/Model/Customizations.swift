@@ -74,7 +74,7 @@ struct Customizations: Codable, Equatable {
         set { _confirmInterrupt = newValue }
     }
     var scrollSensitivity: Double {
-        get { min(max(_scrollSensitivity ?? 2, 0.5), 4) }
+        get { min(max(_scrollSensitivity ?? 0.5, 0.5), 4) }
         set { _scrollSensitivity = newValue }
     }
     var scrollInertia: Int {

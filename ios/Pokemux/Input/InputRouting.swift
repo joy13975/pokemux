@@ -87,10 +87,24 @@ enum InputRouting {
     }
 }
 
-/// Sends queued inputs in order, merging neighbours that mean the same thing as one request.
+/// How wheel steps are sent (gestures.md GEST-58): Claude Code scrolls a lone step about 3 rows, and steps closer than about 40 ms
+/// together accelerate it to 4 to 13 rows each, so steps start at least 50 ms apart. Up to 3 requests are in flight, so a slow link does not
+/// slow the scroll to one step per round trip.
+enum WheelPacing {
+    static let minGap = Duration.milliseconds(50)
+    static let maxInFlight = 3
+}
+
+/// Sends queued inputs in order, merging neighbouring text as one request.
 enum InputQueue {
     static let maxTextBytes = 4096
-    static let maxWheelLines = 100
+
+    /// Wheel input goes out one line at a time: Claude Code scrolls about 3 rows for a lone step and up to 13 rows per step when steps arrive
+    /// together, so a merged burst makes a drag jump. A step's rows cannot be known, so each is its own request.
+    static func steps(_ input: TerminalSession.Input) -> [TerminalSession.Input] {
+        guard case .scroll(let lines, let col, let row) = input, abs(lines) > 1 else { return [input] }
+        return Array(repeating: .scroll(lines: lines.signum(), col: col, row: row), count: abs(lines))
+    }
 
     static func takeNext(from queue: inout [TerminalSession.Input]) -> TerminalSession.Input {
         let first = queue.removeFirst()
@@ -98,12 +112,7 @@ enum InputQueue {
         case .text(var text):
             while case .text(let more)? = queue.first, text.utf8.count + more.utf8.count <= maxTextBytes { text += more; queue.removeFirst() }
             return .text(text)
-        case .scroll(var lines, let col, let row):
-            // One wheel request takes at most 100 lines, and lines of one direction at one position add up.
-            while case .scroll(let more, let nextCol, let nextRow)? = queue.first, nextCol == col, nextRow == row,
-                  more.signum() == lines.signum(), abs(lines + more) <= maxWheelLines { lines += more; queue.removeFirst() }
-            return .scroll(lines: lines, col: col, row: row)
-        case .key, .paste, .image, .mouse:
+        case .key, .paste, .image, .mouse, .scroll:
             return first
         }
     }
