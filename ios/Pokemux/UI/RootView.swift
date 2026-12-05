@@ -124,7 +124,7 @@ struct RootView: View {
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .starting:
-            ProgressView().tint(Theme.ink)
+            ProgressView().tint(Theme.ink).frame(maxWidth: .infinity, maxHeight: .infinity)
         case .signedOut:
             message("Sign in to your Mac's Pokemux", detail: model.login.failure, action: ("Sign in", model.login.start))
         case .failed(let reason):
@@ -174,6 +174,7 @@ struct RootView: View {
             Button(action.0, action: action.1).buttonStyle(.borderedProminent).tint(Theme.action)
         }
         .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

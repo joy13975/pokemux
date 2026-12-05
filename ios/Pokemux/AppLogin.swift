@@ -37,12 +37,10 @@ final class AppLogin: NSObject, ObservableObject, ASWebAuthenticationPresentatio
         var page = URLComponents(url: origin.appendingPathComponent("setup"), resolvingAgainstBaseURL: false)!
         page.queryItems = [URLQueryItem(name: "app_challenge", value: challenge), URLQueryItem(name: "app_state", value: state)]
 
-        let callback: URL = try await withCheckedThrowingContinuation { continuation in
-            let session = ASWebAuthenticationSession(url: page.url!, callbackURLScheme: "pokemux") { url, error in
-                if let url { continuation.resume(returning: url) } else { continuation.resume(throwing: error ?? LoginError.noCallback) }
-            }
+        let callback = try await Self.authenticate { completion in
+            let session = ASWebAuthenticationSession(url: page.url!, callbackURLScheme: "pokemux", completionHandler: completion)
             session.presentationContextProvider = self
-            if !session.start() { continuation.resume(throwing: LoginError.cannotStart) }
+            return session.start()
         }
         let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
         guard items.first(where: { $0.name == "state" })?.value == state else { throw LoginError.stateMismatch }
@@ -60,6 +58,18 @@ final class AppLogin: NSObject, ObservableObject, ASWebAuthenticationPresentatio
         let cookies = HTTPCookie.cookies(withResponseHeaderFields: fields, for: origin)
         guard !cookies.isEmpty else { throw LoginError.noSession }
         cookies.forEach(HTTPCookieStorage.shared.setCookie)
+    }
+
+    /// Runs a web authentication session and returns its callback URL. `begin` starts the session with the given completion handler and returns
+    /// whether it started. A session that cannot start may call the handler first, so the first of the two to finish decides and the other is dropped.
+    static func authenticate(begin: (@escaping (URL?, Error?) -> Void) -> Bool) async throws -> URL {
+        try await withCheckedThrowingContinuation { continuation in
+            let finish = Once<Result<URL, Error>> { continuation.resume(with: $0) }
+            let started = begin { url, error in
+                if let url { finish(.success(url)) } else { finish(.failure(error ?? LoginError.noCallback)) }
+            }
+            if !started { finish(.failure(LoginError.cannotStart)) }
+        }
     }
 
     private static func random(_ count: Int) -> String {
@@ -80,6 +90,20 @@ final class AppLogin: NSObject, ObservableObject, ASWebAuthenticationPresentatio
             case .noSession: "Pokemux returned no session"
             }
         }
+    }
+}
+
+/// Passes only the first value it is called with on to `action`.
+private final class Once<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    private let action: (Value) -> Void
+    init(_ action: @escaping (Value) -> Void) { self.action = action }
+    func callAsFunction(_ value: Value) {
+        lock.lock(); defer { lock.unlock() }
+        guard !done else { return }
+        done = true
+        action(value)
     }
 }
 
