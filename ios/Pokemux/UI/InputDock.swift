@@ -87,11 +87,13 @@ struct InputDock: View {
             .onEnded { value in
                 defer { withAnimation(Motion.settle) { stripPull = nil } }
                 guard stripPull != nil else { return }
-                let dy = value.translation.height
-                // From the strip, an upward drag of 60 opens the panel; with the panel open a downward one of 60 closes it first (INPUT-54, INPUT-55).
-                if keyboard.panelOpen { if dy >= 60 { keyboard.panelOpen = false }; return }
-                if keyboard.stripShown, -dy >= 60 { keyboard.panelOpen = true; return }
-                if keyboard.stripShown ? dy >= DockMetrics.commitDistance : -dy >= DockMetrics.commitDistance { keyboard.stripShown.toggle() }
+                switch StripPull.landing(shown: keyboard.stripShown, panelOpen: keyboard.panelOpen, dy: value.translation.height, stripHeight: stripHeight) {
+                case .stay: break
+                case .showStrip: keyboard.stripShown = true
+                case .stowStrip: keyboard.stripShown = false
+                case .openPanel: keyboard.panelOpen = true
+                case .closePanel: keyboard.panelOpen = false
+                }
             }
     }
 }

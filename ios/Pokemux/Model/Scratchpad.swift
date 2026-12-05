@@ -127,6 +127,14 @@ final class Scratchpad: ObservableObject {
         }
     }
 
+    /// A release of a pull that moved the finger `up` points (negative is down) with the editor `height` tall. One step in the pull's
+    /// direction from an open size; from stowed, the step nearest the height the finger reached (SCRATCH-13).
+    func release(up: CGFloat, height: CGFloat, compact: CGFloat, maximized: CGFloat, keyboard: KeyboardState) {
+        guard abs(up) >= DockMetrics.commitDistance else { return }
+        if size == .stowed, up > 0 { size = height > (compact + maximized) / 2 ? .maximized : .compact }
+        else { step(up: up > 0, keyboard: keyboard) }
+    }
+
     func canSend(to session: (any InputTarget)?) -> Bool { !sending && (!text.isEmpty || !attachments.isEmpty) && session?.connected == true }
 
     /// The shorter side of a thumbnail in pixels: the tile shows the middle of the image 56 pt wide, and 224 is 4 pixels per point.

@@ -387,7 +387,6 @@ final class TerminalSession: ObservableObject {
 
     /// A failed action marks the connection lost and opens a fresh stream; what was waiting is not sent after it (TERM-39).
     private func lostConnection(_ error: Error) {
-        Diag.log("lostConnection \(error)")
         dropQueue()
         if case PokemuxError.unauthorized = error { onSignedOut(); return }
         setConnected(false, lost: true)

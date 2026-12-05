@@ -195,7 +195,6 @@ private struct HandleAndPills: View {
         DragGesture(minimumDistance: 0, coordinateSpace: .named("floating"))
             .onChanged { value in
                 if press == nil {
-                    Diag.log("joystick down at \(value.startLocation) center=\(center) wingsOpen=\(floating.wingsOpen)")
                     press = value.startLocation; mode = .pending; chosen = nil
                     grab = CGSize(width: center.x - value.startLocation.x, height: center.y - value.startLocation.y)
                     holdTask = Task {
@@ -322,7 +321,6 @@ private struct Joystick: View {
                 }
             }
             .onEnded { value in
-                Diag.log("joystick ended moving=\(moving) held=\(held) cancelled=\(cancelled) loc=\(value.location) wingsOpen=\(floating.wingsOpen)")
                 holdTask?.cancel()
                 defer { press = nil; held = false; moving = false; cancelled = false }
                 guard let press, !cancelled else { return }

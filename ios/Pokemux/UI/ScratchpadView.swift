@@ -45,7 +45,8 @@ struct ScratchpadLayer: View {
             ScratchEditorRow(model: model, keyboard: keyboard, scratchpad: scratchpad, fontSize: fontSize, menuItemHeight: min(40, (space - 69) / 5))
                 .frame(height: pull ?? restingHeight, alignment: .top)
                 .clipShape(PullClip(clips: pull != nil || !scratchpad.isOpen))
-                .allowsHitTesting(pull == nil)
+                // A layer takes the touches while pulling. Turning hit testing off would disable the text view, and a disabled first responder hides the keyboard.
+                .overlay { if pull != nil { Color.clear.contentShape(Rectangle()) } }
         }
         .padding(.horizontal, DockMetrics.padding)
         .background(Theme.chrome)
@@ -74,15 +75,13 @@ struct ScratchpadLayer: View {
         DragGesture(minimumDistance: DockMetrics.slop, coordinateSpace: .global)
             .onChanged { value in
                 let up = -value.translation.height
-                Diag.log("grip changed start=\(value.startLocation) loc=\(value.location) tr=\(value.translation) size=\(scratchpad.size) rest=\(restingHeight) pull=\(String(describing: pull)) space=\(space) dockAbove=\(dockAbove)")
                 guard pull != nil || abs(up) >= abs(value.translation.width), up > 0 ? scratchpad.size != .maximized : scratchpad.isOpen else { return }
-                let range: ClosedRange<CGFloat> = switch scratchpad.size { case .stowed: 0...compact; case .compact: 0...maximized; case .maximized: compact...maximized }
+                let range: ClosedRange<CGFloat> = switch scratchpad.size { case .stowed: 0...maximized; case .compact: 0...maximized; case .maximized: compact...maximized }
                 pull = min(max(restingHeight + up, range.lowerBound), range.upperBound)
             }
             .onEnded { value in
                 let up = -value.translation.height
-                Diag.log("grip ended tr=\(value.translation) pull=\(String(describing: pull))")
-                if pull != nil, abs(up) >= DockMetrics.commitDistance { scratchpad.step(up: up > 0, keyboard: keyboard) }
+                if let pull { scratchpad.release(up: up, height: pull, compact: compact, maximized: maximized, keyboard: keyboard) }
                 withAnimation(Motion.settle) { pull = nil }
             }
     }
@@ -374,11 +373,6 @@ private struct ScratchEditor: UIViewRepresentable {
     let link: EditorLink
 
     final class TextView: UITextView {
-        override func resignFirstResponder() -> Bool {
-            let resigned = super.resignFirstResponder()
-            Diag.log("scratch editor resigned=\(resigned) from \(Thread.callStackSymbols.dropFirst().prefix(8).map { $0.split(separator: " ", omittingEmptySubsequences: true).dropFirst(3).prefix(2).joined(separator: " ") })")
-            return resigned
-        }
         var onBackspaceAtStart: () -> Void = {}
         var onEscape: () -> Void = {}
         var onImages: ([TerminalSession.Input]) -> Void = { _ in }

@@ -134,6 +134,29 @@ final class ScratchpadAttachmentTests: XCTestCase {
         XCTAssertEqual(pad.text, "look at these")
     }
 
+    private func released(from start: Scratchpad.Size, up: CGFloat, height: CGFloat) -> Scratchpad.Size {
+        let (pad, _) = scratchpad()
+        pad.size = start
+        pad.release(up: up, height: height, compact: 62, maximized: 582, keyboard: KeyboardState())
+        return pad.size
+    }
+
+    func testAPullFromStowedLandsOnTheStepNearestWhereTheFingerStopped() {
+        XCTAssertEqual(released(from: .stowed, up: 30, height: 30), .stowed, "under 40 springs back")
+        XCTAssertEqual(released(from: .stowed, up: 50, height: 50), .compact)
+        XCTAssertEqual(released(from: .stowed, up: 300, height: 300), .compact, "nearer compact than maximized")
+        XCTAssertEqual(released(from: .stowed, up: 340, height: 340), .maximized)
+        XCTAssertEqual(released(from: .stowed, up: 582, height: 582), .maximized)
+    }
+
+    func testPullsFromTheOpenSizesStillMoveOneStep() {
+        XCTAssertEqual(released(from: .compact, up: 45, height: 107), .maximized)
+        XCTAssertEqual(released(from: .compact, up: 30, height: 92), .compact)
+        XCTAssertEqual(released(from: .compact, up: -45, height: 17), .stowed)
+        XCTAssertEqual(released(from: .maximized, up: -45, height: 537), .compact)
+        XCTAssertEqual(released(from: .maximized, up: -300, height: 282), .compact, "never two steps down")
+    }
+
     func testAnAttachmentAloneCanBeSentButNothingAtAllCannot() {
         let target = Target()
         let (empty, _) = scratchpad()

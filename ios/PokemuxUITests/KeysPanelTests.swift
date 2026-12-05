@@ -6,6 +6,18 @@ final class KeysPanelTests: XCTestCase {
         try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(try Fixture.env("PMX_SHOT_DIR"))/\(name).png"))
     }
 
+    /// One drag up from the stowed strip shows the strip and carries on to open the panel (INPUT-53, INPUT-54).
+    func testOneDragFromTheStowedStripOpensThePanel() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        let grip = app.buttons["Shortcuts"]
+        XCTAssertTrue(grip.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["key-Esc"].isHittable, "the strip starts stowed")
+        let start = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -220)))
+        XCTAssertTrue(app.buttons["Customize"].waitForExistence(timeout: 3), "a long pull from stowed opens the keys panel")
+        XCTAssertTrue(app.buttons["key-Esc"].isHittable, "the strip shows under it")
+    }
+
     func testPanelKeysCustomShortcutSnippetAndGroupOrder() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         Fixture.showKeyboard(app)
