@@ -55,6 +55,7 @@ xcodebuild build-for-testing -project Pokemux.xcodeproj -scheme PokemuxUI -desti
   -derivedDataPath build CODE_SIGNING_ALLOWED=NO > "$work/build.log" 2>&1 || { record failed 0 "the UI tests did not build; see $work/build.log"; finished=1; exit 1; }
 for class in $classes; do
   NO_BUILD=1 ONLY="$class" bash scripts/sim-ui.sh "$work/ui/$class" "$device" >> "$work/results.log" || true
+  cp -R "$(ls -dt build/Logs/Test/*.xcresult | head -1)" "$work/ui/$class/" # the failure screenshots and view hierarchies live in it
 done
 
 # ConnectionTests waits for the server to go away and tells us so by writing this file; it runs last because it ends the fixture.

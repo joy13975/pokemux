@@ -260,7 +260,7 @@ final class ScratchpadTests: XCTestCase {
         let compact = editor.frame.height
         func swipe(_ dy: CGFloat) -> [CGFloat] {
             let start = editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy < 0 ? 0.85 : 0.15))
-            return heightWhileHeld(editor) { start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)), withVelocity: .slow, thenHoldForDuration: 0.5) }
+            return heightWhileHeld(editor) { start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)), withVelocity: .slow, thenHoldForDuration: 1.5) }
         }
         func stays(_ heights: [CGFloat], _ message: String) { XCTAssertTrue(heights.allSatisfy { abs($0 - compact) < 3 }, "\(message): \(heights)") }
         stays(swipe(40), "the text, at its bottom, scrolls back on a swipe down and the editor keeps its height")
