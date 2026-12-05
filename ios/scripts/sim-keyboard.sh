@@ -1,0 +1,29 @@
+#!/bin/bash
+# Types into the Pokemux fixture terminal through the simulator's real keyboard (UI test), then reads the
+# fixture surface back to prove what was delivered. Usage: scripts/sim-keyboard.sh OUTDIR [DEVICE_UDID]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+out="${1:?usage: sim-keyboard.sh OUTDIR [DEVICE_UDID]}" device="${2:-EEA15E3B-87F6-4D7A-A748-C202A5D5DF30}"
+fixture="${POKEMUX_FIXTURE_INFO:-$HOME/code/pokemux/state/browser-fixture-info.json}"
+origin="$(plutil -extract origin raw -o - "$fixture")"
+workspace="$(plutil -extract workspaceId raw -o - "$fixture")" surface="$(plutil -extract surfaceId raw -o - "$fixture")"
+cookie="$(curl -s -i "$origin/fixture" | tr -d '\r' | sed -n 's/^Set-Cookie: pokemux=\([a-f0-9]*\);.*/\1/p')"
+[ -n "$cookie" ] || { echo "fixture at $origin gave no session cookie; is tests/browser-fixture.mjs running?" >&2; exit 1; }
+mkdir -p "$out"
+
+# Saved app state (a text size left by an earlier pinch) would change the layout under test.
+xcrun simctl uninstall "$device" dev.joy13975.pokemux 2>/dev/null || true
+# The simulator's one-time "slide to type" sheet would cover the keys.
+xcrun simctl boot "$device" 2>/dev/null || true
+xcrun simctl bootstatus "$device" -b >/dev/null
+for key in DidShowGestureKeyboardIntroduction DidShowContinuousPathIntroduction; do
+  xcrun simctl spawn "$device" defaults write com.apple.keyboard.preferences "$key" -bool true
+done
+
+TEST_RUNNER_PMX_ORIGIN="$origin" TEST_RUNNER_PMX_SESSION="$cookie" TEST_RUNNER_PMX_WORKSPACE="$workspace" TEST_RUNNER_PMX_SURFACE="$surface" \
+TEST_RUNNER_PMX_SHOT_DIR="$(cd "$out" && pwd)" \
+xcodebuild test -project Pokemux.xcodeproj -scheme PokemuxUI -only-testing:PokemuxUITests/KeyboardTests -destination "platform=iOS Simulator,id=$device" \
+  -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "error:|XCTAssert|TEST (SUCCEEDED|FAILED)|Test Case.*(passed|failed)" || true
+
+cmux read-screen --workspace "$workspace" --surface "$surface" --scrollback --lines 12 | tee "$out/delivered.txt"

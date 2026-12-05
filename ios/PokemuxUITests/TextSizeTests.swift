@@ -1,0 +1,37 @@
+import XCTest
+
+/// The terminal asks the Mac for as many columns as the Text size lets fit, also when the size is changed with the Scratchpad open (TERM-127).
+final class TextSizeTests: XCTestCase {
+    private func columns(_ app: XCUIApplication, _ file: String) throws -> Int {
+        app.typeText("stty size > \(file)")
+        app.buttons["Send"].tap()
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline {
+            if let text = try? String(contentsOfFile: file, encoding: .utf8), let last = text.split(separator: " ").last, let value = Int(last.trimmingCharacters(in: .whitespacesAndNewlines)) { return value }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        XCTFail("stty size never wrote \(file)")
+        return 0
+    }
+
+    func testATextSizeChosenWithTheScratchpadOpenFitsAtOnce() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        let file = "/tmp/pmx/cols-open.txt"
+        try? FileManager.default.removeItem(atPath: file)
+        app.buttons["Scratchpad"].tap()
+        XCTAssertTrue(app.textViews["scratch-text"].waitForExistence(timeout: 3))
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.3)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.3)))
+        app.buttons["Settings"].tap()
+        let slider = app.sliders["Text size"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 3))
+        slider.adjust(toNormalizedSliderPosition: 0)
+        XCTAssertEqual(slider.value as? String, "10px")
+        app.buttons["Close"].tap()
+        Thread.sleep(forTimeInterval: 3)
+
+        Fixture.showKeyboard(app)
+        // Menlo's advance is 0.602 of its size.
+        XCTAssertEqual(try columns(app, file), Int(floor(window.frame.width / (10 * 0.6019))))
+    }
+}
