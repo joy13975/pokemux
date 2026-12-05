@@ -185,7 +185,9 @@ export class CmuxBridge extends EventEmitter {
       return this.rpc('workspace.group.rename', { window_id: window.id, group_id: group.id, name: body.name });
     }
     if (!workspace) throw new RequestError(404, 'Workspace no longer exists');
+    if (body.action === 'set-pinned') return this.setPinned(window, workspace, body.pinned);
     if (body.action === 'move-workspace') {
+      if (body.pinned !== undefined && typeof body.pinned !== 'boolean') throw new RequestError(400, 'pinned must be true or false');
       if (body.group_id && !group) throw new RequestError(404, 'Workspace group no longer exists');
       if (body.before_workspace_id && !window.workspaces.some(w => w.id === body.before_workspace_id)) throw new RequestError(404, 'Destination workspace no longer exists');
       if (body.move_group === true && !window.groups.some(g => g.anchor_workspace_id === workspace.id)) throw new RequestError(400, 'Only a group anchor can move its group');
@@ -198,6 +200,7 @@ export class CmuxBridge extends EventEmitter {
         inventory = (await this.tree()).windows.find(w => w.id === window.id);
         if (!inventory) throw new RequestError(404, 'cmux window no longer exists');
       }
+      if (body.pinned !== undefined) await this.setPinned(window, workspace, body.pinned, body.move_group === true);
       const target = { window_id: window.id, workspace_id: workspace.id };
       if (body.before_workspace_id) return this.rpc('workspace.reorder', { ...target, before_workspace_id: body.before_workspace_id });
       const destination = group && inventory.groups.find(g => g.id === group.id);
@@ -225,6 +228,13 @@ export class CmuxBridge extends EventEmitter {
     }
     if (body.action === 'close-workspace') return this.closeTarget('workspace.close', { workspace_id: workspace.id, force: body.confirmed === true });
     throw new RequestError(400, 'Unknown workspace action');
+  }
+  // cmux keeps pinned entries ahead of unpinned ones at every level, so a move across that line pins or unpins first. A group's pin is the group's, not its anchor's.
+  setPinned(window, workspace, pinned, wholeGroup = false) {
+    if (typeof pinned !== 'boolean') throw new RequestError(400, 'pinned must be true or false');
+    if (!wholeGroup) return this.rpc('workspace.action', { workspace_id: workspace.id, action: pinned ? 'pin' : 'unpin' });
+    const group = window.groups.find(g => g.anchor_workspace_id === workspace.id);
+    return this.rpc(pinned ? 'workspace.group.pin' : 'workspace.group.unpin', { window_id: window.id, group_id: group.id });
   }
   async waitForTree(ready, message) {
     const deadline = Date.now() + 5000;
