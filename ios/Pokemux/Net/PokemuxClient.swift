@@ -122,6 +122,18 @@ final class PokemuxClient: @unchecked Sendable {
         try check(body, response)
     }
 
+    /// The stream asks for Brotli, as Safari does for the web client; URLSession decodes it and the server falls back to gzip without it.
+    func eventsRequest(workspace: String, surface: String, fit: [URLQueryItem], lastEventId: String?) -> URLRequest {
+        var components = URLComponents(url: origin.appendingPathComponent("api/events"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [.init(name: "workspace", value: workspace), .init(name: "surface", value: surface), .init(name: "grid", value: "columns-v1")] + fit
+        var request = URLRequest(url: components.url!)
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.setValue("gzip, deflate, br", forHTTPHeaderField: "Accept-Encoding")
+        if let lastEventId { request.setValue(lastEventId, forHTTPHeaderField: "Last-Event-ID") }
+        request.timeoutInterval = 60
+        return request
+    }
+
     /// The server pushes full terminal frames and tree updates on one stream per tab.
     /// An `open` event is yielded once the server has accepted the stream, before any server event. A reconnect repeats `lastEventId`,
     /// which tells the server not to claim the phone size again.
@@ -129,12 +141,7 @@ final class PokemuxClient: @unchecked Sendable {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    var components = URLComponents(url: origin.appendingPathComponent("api/events"), resolvingAgainstBaseURL: false)!
-                    components.queryItems = [.init(name: "workspace", value: workspace), .init(name: "surface", value: surface), .init(name: "grid", value: "columns-v1")] + fit
-                    var request = URLRequest(url: components.url!)
-                    request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-                    if let lastEventId { request.setValue(lastEventId, forHTTPHeaderField: "Last-Event-ID") }
-                    request.timeoutInterval = 60
+                    let request = eventsRequest(workspace: workspace, surface: surface, fit: fit, lastEventId: lastEventId)
                     let (bytes, response) = try await session.bytes(for: request)
                     guard let http = response as? HTTPURLResponse else { throw PokemuxError.badResponse }
                     if http.statusCode != 200 {
