@@ -218,7 +218,6 @@ private struct HandleAndPills: View {
                 }
             }
             .onEnded { value in
-                Diag.log("joystick ended moving=\(moving) held=\(held) cancelled=\(cancelled) loc=\(value.location) wingsOpen=\(floating.wingsOpen)")
                 holdTask?.cancel()
                 defer { press = nil; mode = .pending; chosen = nil }
                 switch mode {
@@ -323,6 +322,7 @@ private struct Joystick: View {
                 }
             }
             .onEnded { value in
+                Diag.log("joystick ended moving=\(moving) held=\(held) cancelled=\(cancelled) loc=\(value.location) wingsOpen=\(floating.wingsOpen)")
                 holdTask?.cancel()
                 defer { press = nil; held = false; moving = false; cancelled = false }
                 guard let press, !cancelled else { return }
