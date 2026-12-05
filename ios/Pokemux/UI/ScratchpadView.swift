@@ -125,7 +125,7 @@ private struct ScratchEditorRow: View {
                 VStack(spacing: DockMetrics.gap) {
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
-                        if clipboardHasContent { pasteButton }
+                        if clipboardHasContent, scratchpad.isOpen { pasteButton }
                         attachMenu
                     }
                     .frame(height: Self.toolSide)
@@ -374,18 +374,22 @@ private struct ScratchEditor: UIViewRepresentable {
         var onImages: ([TerminalSession.Input]) -> Void = { _ in }
         var onUnreadableImage: () -> Void = {}
 
-        /// Image items become attachments; every other item is pasted into the draft as text at the cursor.
+        /// Image items become attachments; every other item, and an image item that cannot be read, is pasted into the draft as text at the
+        /// cursor when it has any.
         override func paste(itemProviders: [NSItemProvider]) {
             let images = itemProviders.filter { $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }
             let others = itemProviders.filter { !images.contains($0) }
             if !others.isEmpty { super.paste(itemProviders: others) }
             guard !images.isEmpty else { return }
             Task { @MainActor in
-                var held = [TerminalSession.Input]()
+                var held = [TerminalSession.Input](), texts = [NSItemProvider]()
                 for provider in images {
-                    if let image = await Clipboard.image(from: provider) { held.append(image) } else { onUnreadableImage() }
+                    if let image = await Clipboard.image(from: provider) { held.append(image) }
+                    else if provider.canLoadObject(ofClass: NSString.self) { texts.append(provider) }
+                    else { onUnreadableImage() }
                 }
                 if !held.isEmpty { onImages(held) }
+                if !texts.isEmpty { super.paste(itemProviders: texts) }
             }
         }
 
@@ -460,7 +464,7 @@ private struct ScratchEditor: UIViewRepresentable {
         if view.text != scratchpad.text { view.attributedText = NSAttributedString(string: scratchpad.text, attributes: attributes) }
         view.onBackspaceAtStart = { [model, keyboard] in model.inputTarget?.send(.key(InputRouting.key("Backspace", modifiers: keyboard.modifiers.consume()))) }
         view.onEscape = { [scratchpad, keyboard] in scratchpad.stow(keyboard: keyboard) }
-        view.onUnreadableImage = { [model] in model.toast("That is not an image") }
+        view.onUnreadableImage = { [model] in model.toast("Could not read the image on the clipboard") }
         view.onImages = { [model, keyboard, scratchpad] images in
             _ = keyboard.modifiers.consume()
             for case .image(let data, let type) in images where !scratchpad.attach(data, type: type) { model.toast("That is not an image") }

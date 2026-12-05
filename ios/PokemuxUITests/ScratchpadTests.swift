@@ -186,6 +186,15 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertEqual(editor.value as? String, "from the clipboard and more", "the text item beside the image is pasted into the draft too")
         try shot("paste-1-image")
 
+        UIPasteboard.general.items = [[UTType.png.identifier: Data([0, 1, 2, 3]), UTType.utf8PlainText.identifier: " plus text"]]
+        returnToApp(app)
+        XCTAssertTrue(paste.waitForExistence(timeout: 5))
+        paste.tap()
+        XCTAssertEqual((editor.value as? String)?.hasSuffix(" plus text"), true, "an image that cannot be read gives its text instead")
+        XCTAssertFalse(app.staticTexts["That is not an image"].exists, "no wrong complaint about the clipboard")
+        XCTAssertFalse(app.otherElements["attachment-2"].exists, "nothing unreadable becomes a thumbnail")
+        try shot("paste-2-unreadable-image")
+
         UIPasteboard.general.items = []
         app.buttons["attachment-remove-1"].tap()
         send.tap()

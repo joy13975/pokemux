@@ -3,7 +3,19 @@ import XCTest
 @testable import Pokemux
 
 final class ClipboardTests: XCTestCase {
-    private let png = Data([0x89, 0x50, 0x4E, 0x47]), jpeg = Data([0xFF, 0xD8, 0xFF]), gif = Data([0x47, 0x49, 0x46])
+    private static func encoded(_ type: UTType) -> Data {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, image.cgImage!, nil)
+        precondition(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+    private let png = ClipboardTests.encoded(.png), jpeg = ClipboardTests.encoded(.jpeg), gif = ClipboardTests.encoded(.gif)
+    private let unreadable = Data([0x00, 0x01, 0x02, 0x03])
 
     func testAnImagePastesInsteadOfTheTextBesideItAndPNGIsPreferred() {
         let board = UIPasteboard.withUniqueName()
@@ -27,6 +39,18 @@ final class ClipboardTests: XCTestCase {
         ]
         XCTAssertEqual(Clipboard.inputs(from: board), [.image(png, type: "image/png"), .paste("first words"), .image(gif, type: "image/gif"), .paste("last words")],
                        "each item is pasted in order, and the text that accompanies an image item is not")
+    }
+
+    func testAnImageTypeThatCannotBeReadGivesWayToOneThatCanBe() {
+        let board = UIPasteboard.withUniqueName()
+        board.items = [[UTType.png.identifier: unreadable, UTType.jpeg.identifier: jpeg]]
+        XCTAssertEqual(Clipboard.inputs(from: board), [.image(jpeg, type: "image/jpeg")])
+    }
+
+    func testAnItemWhoseImagesCannotBeReadPastesItsText() {
+        let board = UIPasteboard.withUniqueName()
+        board.items = [[UTType.png.identifier: unreadable, UTType.utf8PlainText.identifier: "the words"]]
+        XCTAssertEqual(Clipboard.inputs(from: board), [.paste("the words")])
     }
 
     func testTextPastesUnchangedAndAnEmptyClipboardSendsNothing() {
