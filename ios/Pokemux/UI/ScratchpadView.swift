@@ -43,7 +43,8 @@ struct ScratchpadLayer: View {
                 .onTapGesture { if scratchpad.isOpen { scratchpad.stow(keyboard: keyboard) } else { scratchpad.size = .compact } }
                 .gesture(gripDrag.trackingTouch($gripTouch, completed: $gripDone))
                 .onTouchCancelled(gripTouch, completed: $gripDone) { withAnimation(Motion.settle) { pull = nil } }
-            ScratchEditorRow(model: model, keyboard: keyboard, scratchpad: scratchpad, fontSize: fontSize, menuItemHeight: min(40, (space - 69) / 5))
+            ScratchEditorRow(model: model, keyboard: keyboard, scratchpad: scratchpad, fontSize: fontSize, menuItemHeight: min(40, (space - 69) / 5),
+                             onSwipe: { switch $0 { case .moved(let up): pulled(up: up, vertical: true); case .ended(let up): released(up: up) } })
                 .frame(height: pull ?? scratchpad.pushedHeight ?? restingHeight, alignment: .top)
                 .clipShape(PullClip(clips: pull != nil || scratchpad.pushedHeight != nil || !scratchpad.isOpen))
                 // A layer takes the touches while pulling. Turning hit testing off would disable the text view, and a disabled first responder hides the keyboard.
@@ -70,21 +71,25 @@ struct ScratchpadLayer: View {
         .accessibilityAddTraits(keyboard.active ? .isSelected : [])
     }
 
-    /// SCRATCH-9 to SCRATCH-14: the editor follows the finger within its start state's range and moves one step on a 40 release.
+    /// SCRATCH-9 to SCRATCH-14: the editor follows the finger within its start state's range and moves one step on a 40 release. The
+    /// text's own vertical swipe past its edge does the same through `onSwipe` (SCRATCH-14a).
     private var gripDrag: some Gesture {
         // Measured on screen: the grip moves up with the editor, so its own coordinates would shrink the pull as it grows.
         DragGesture(minimumDistance: DockMetrics.slop, coordinateSpace: .global)
-            .onChanged { value in
-                let up = -value.translation.height
-                guard pull != nil || abs(up) >= abs(value.translation.width), up > 0 ? scratchpad.size != .maximized : scratchpad.isOpen else { return }
-                let range: ClosedRange<CGFloat> = switch scratchpad.size { case .stowed: 0...maximized; case .compact: 0...maximized; case .maximized: compact...maximized }
-                pull = min(max(restingHeight + up, range.lowerBound), range.upperBound)
-            }
-            .onEnded { value in
-                let up = -value.translation.height
-                if let pull { scratchpad.release(up: up, height: pull, compact: compact, maximized: maximized, keyboard: keyboard) }
-                withAnimation(Motion.settle) { pull = nil }
-            }
+            .onChanged { value in pulled(up: -value.translation.height, vertical: abs(value.translation.height) >= abs(value.translation.width)) }
+            .onEnded { value in released(up: -value.translation.height) }
+    }
+
+    /// `vertical` says the gesture started more up or down than sideways, which only matters before the pull has begun.
+    private func pulled(up: CGFloat, vertical: Bool) {
+        guard pull != nil || vertical, up > 0 ? scratchpad.size != .maximized : scratchpad.isOpen else { return }
+        let range: ClosedRange<CGFloat> = switch scratchpad.size { case .stowed: 0...maximized; case .compact: 0...maximized; case .maximized: compact...maximized }
+        pull = min(max(restingHeight + up, range.lowerBound), range.upperBound)
+    }
+
+    private func released(up: CGFloat) {
+        if let pull { scratchpad.release(up: up, height: pull, compact: compact, maximized: maximized, keyboard: keyboard) }
+        withAnimation(Motion.settle) { pull = nil }
     }
 }
 
@@ -102,6 +107,7 @@ private struct ScratchEditorRow: View {
     @ObservedObject var scratchpad: Scratchpad
     let fontSize: CGFloat
     let menuItemHeight: CGFloat
+    let onSwipe: (EditorSwipe.Phase) -> Void
 
     @State private var choosingPhotos = false
     @State private var choosingFiles = false
@@ -111,9 +117,9 @@ private struct ScratchEditorRow: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !scratchpad.attachments.isEmpty { AttachmentStrip(scratchpad: scratchpad) }
+            if !scratchpad.attachments.isEmpty { AttachmentStrip(scratchpad: scratchpad, onFailure: { model.toast($0) }) }
             HStack(spacing: DockMetrics.gap) {
-                ScratchEditor(model: model, keyboard: keyboard, scratchpad: scratchpad, fontSize: fontSize, link: editorLink)
+                ScratchEditor(model: model, keyboard: keyboard, scratchpad: scratchpad, fontSize: fontSize, link: editorLink, onSwipe: onSwipe)
                     .overlay(alignment: .topLeading) {
                         if scratchpad.text.isEmpty {
                             Text("Write here…").font(.mono(fontSize)).foregroundStyle(Theme.muted)
@@ -156,12 +162,14 @@ private struct ScratchEditorRow: View {
     }
 }
 
-/// The images waiting to be sent, one thumbnail each: × removes, a held thumbnail drags to reorder, and the row scrolls sideways.
+/// The images waiting to be sent, one thumbnail each: a tap shows it larger, × removes, a held thumbnail drags to reorder, and the row scrolls sideways.
 private struct AttachmentStrip: View {
     static let height: CGFloat = 72
     static let tile: CGFloat = 56
     @ObservedObject var scratchpad: Scratchpad
+    let onFailure: (String) -> Void
     @State private var dragging: UUID?
+    @State private var preview: AttachmentPreview.Item?
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -174,18 +182,26 @@ private struct AttachmentStrip: View {
             .animation(Motion.settle, value: scratchpad.attachments.map(\.id))
         }
         .frame(height: Self.height)
+        .fullScreenCover(item: $preview) { item in AttachmentPreview(image: item.image) { preview = nil } }
         .accessibilityIdentifier("scratch-attachments")
+    }
+
+    private func show(_ attachment: ScratchpadAttachment) {
+        guard let image = UIImage(data: attachment.data) else { onFailure("Could not open the attachment"); return }
+        preview = AttachmentPreview.Item(id: attachment.id, image: image)
     }
 
     private func thumbnail(_ attachment: ScratchpadAttachment, number: Int) -> some View {
         Image(uiImage: attachment.thumbnail).resizable().interpolation(.high).scaledToFill()
             .frame(width: Self.tile, height: Self.tile).clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+            .onTapGesture { show(attachment) }
             .overlay(alignment: .topTrailing) {
                 Button { scratchpad.remove(attachment.id) } label: {
                     Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.ink)
                         .frame(width: 20, height: 20).background(Theme.chrome, in: Circle()).overlay(Circle().stroke(Theme.line, lineWidth: 1))
-                        .frame(width: 36, height: 36)
+                        .frame(width: 28, height: 28)
                 }
                 .offset(x: 10, y: -10)
                 .accessibilityLabel("Remove attachment \(number)").accessibilityIdentifier("attachment-remove-\(number)")
@@ -193,7 +209,33 @@ private struct AttachmentStrip: View {
             .onDrag { dragging = attachment.id; return NSItemProvider(object: attachment.id.uuidString as NSString) }
             .onDrop(of: [.plainText], delegate: AttachmentDrop(scratchpad: scratchpad, target: attachment.id, dragging: $dragging))
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("Attachment \(number)").accessibilityIdentifier("attachment-\(number)")
+            .accessibilityLabel("Attachment \(number)").accessibilityHint("Shows it larger").accessibilityIdentifier("attachment-\(number)")
+            .accessibilityAction { show(attachment) }
+    }
+}
+
+/// An attachment shown at the size of the screen (SCRATCH-77f). A tap anywhere closes it. It is not Quick Look: for a picture that viewer
+/// shows no bar to close it with.
+private struct AttachmentPreview: View {
+    struct Item: Identifiable { let id: UUID; let image: UIImage }
+    let image: UIImage
+    let close: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: .infinity).padding(12)
+                .accessibilityLabel("Attachment preview")
+            Button(action: close) {
+                Image(systemName: "xmark").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.ink)
+                    .frame(width: 36, height: 36).background(Theme.chrome, in: Circle()).overlay(Circle().stroke(Theme.line, lineWidth: 1))
+                    .frame(width: 44, height: 44)
+            }
+            .padding(8)
+            .accessibilityLabel("Close preview")
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: close)
     }
 }
 
@@ -381,12 +423,57 @@ private struct ScratchEditor: UIViewRepresentable {
     @ObservedObject var scratchpad: Scratchpad
     let fontSize: CGFloat
     let link: EditorLink
+    let onSwipe: (EditorSwipe.Phase) -> Void
 
-    final class TextView: UITextView {
+    final class TextView: UITextView, UIGestureRecognizerDelegate {
         var onBackspaceAtStart: () -> Void = {}
         var onEscape: () -> Void = {}
         var onImages: ([TerminalSession.Input]) -> Void = { _ in }
         var onUnreadableImage: () -> Void = {}
+        var onSwipe: (EditorSwipe.Phase) -> Void = { _ in }
+        private var resizing = false, deciding = false
+        private var startOffset: CGFloat = 0
+        private var touchDown = CGPoint.zero
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            if let first = touches.first, touches.count == event?.allTouches?.count { touchDown = first.location(in: nil) }
+            super.touchesBegan(touches, with: event)
+        }
+
+        override init(frame: CGRect, textContainer: NSTextContainer?) {
+            super.init(frame: frame, textContainer: textContainer)
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
+            pan.delegate = self
+            addGestureRecognizer(pan)
+        }
+
+        required init?(coder: NSCoder) { fatalError("TextView is made in code") }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+        /// A vertical swipe that starts at the text's edge, in the direction past it, resizes the Scratchpad and stops the text scrolling
+        /// (SCRATCH-14a); any other swipe is left to the text. The pan reports no travel when it begins, so the first movement decides,
+        /// against where the text stood when the finger touched down.
+        @objc private func panned(_ pan: UIPanGestureRecognizer) {
+            // From where the finger touched down, as the grip measures: the pan itself leaves out the slop it waited through.
+            let here = pan.location(in: nil), travel = CGPoint(x: here.x - touchDown.x, y: here.y - touchDown.y)
+            switch pan.state {
+            case .began:
+                startOffset = contentOffset.y; deciding = true; resizing = false
+            case .changed:
+                if deciding, max(abs(travel.x), abs(travel.y)) >= DockMetrics.slop {
+                    deciding = false
+                    resizing = abs(travel.y) > abs(travel.x) && EditorSwipe.resizes(dy: travel.y, offsetY: startOffset, contentHeight: contentSize.height, viewHeight: bounds.height)
+                    // Turning the scroll recognizer off and on ends the scroll it has begun.
+                    if resizing { panGestureRecognizer.isEnabled = false; panGestureRecognizer.isEnabled = true }
+                }
+                if resizing { onSwipe(.moved(up: -travel.y)) }
+            case .ended, .cancelled, .failed:
+                if resizing { onSwipe(.ended(up: -travel.y)) }
+                resizing = false; deciding = false
+            default: break
+            }
+        }
 
         /// Image items become attachments; every other item, and an image item that cannot be read, is pasted into the draft as text at the
         /// cursor when it has any.
@@ -477,6 +564,7 @@ private struct ScratchEditor: UIViewRepresentable {
         if view.text != scratchpad.text { view.attributedText = NSAttributedString(string: scratchpad.text, attributes: attributes) }
         view.onBackspaceAtStart = { [model, keyboard] in model.inputTarget?.send(.key(InputRouting.key("Backspace", modifiers: keyboard.modifiers.consume()))) }
         view.onEscape = { [scratchpad, keyboard] in scratchpad.stow(keyboard: keyboard) }
+        view.onSwipe = onSwipe
         view.onUnreadableImage = { [model] in model.toast("Could not read the image on the clipboard") }
         view.onImages = { [model, keyboard, scratchpad] images in
             _ = keyboard.modifiers.consume()

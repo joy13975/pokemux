@@ -100,9 +100,12 @@ enum CursorReveal {
 
     static func offset(current: CGFloat, viewHeight: CGFloat, contentHeight: CGFloat, cursorTop: CGFloat, cursorBottom: CGFloat, footerBottom: CGFloat) -> CGFloat? {
         let bottom = max(cursorBottom, footerBottom)
+        // A footer too tall to show under the cursor is not required to be in view: only the cursor row is. Otherwise the 8 below the top
+        // that scrolling up leaves would fail the footer check, and the next repaint would slide the row to the top edge.
+        let footerFits = bottom - viewHeight + margin <= cursorTop
         let target: CGFloat
         if cursorTop < current { target = cursorTop - margin }
-        else if bottom > current + viewHeight { target = min(bottom - viewHeight + margin, cursorTop) }
+        else if (footerFits ? bottom : cursorBottom) > current + viewHeight { target = min(bottom - viewHeight + margin, cursorTop) }
         else { return nil }
         return min(max(0, target), max(0, contentHeight - viewHeight))
     }

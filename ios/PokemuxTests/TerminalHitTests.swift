@@ -111,6 +111,21 @@ final class CursorRevealTests: XCTestCase {
         XCTAssertEqual(CursorReveal.offset(current: 0, viewHeight: 400, contentHeight: 2000, cursorTop: 600, cursorBottom: 618, footerBottom: 1200), 600)
     }
 
+    /// With the Scratchpad open the pane is about 3.5 rows high and Claude's prompt, rule, status and mode lines are 4 rows: the footer cannot
+    /// fit. Every reveal must end where the next one leaves it alone, or each repaint moves the screen half a row (the phone's two frames).
+    func testAFooterTallerThanTheViewSettlesAfterOneReveal() {
+        let row: CGFloat = 16, view: CGFloat = 56
+        for cursorRow in [10, 20, 33] {
+            let top = CGFloat(cursorRow) * row + 8, bottom = top + row, footer = top + 4 * row
+            for start in stride(from: top - 3 * view, through: top + 3 * view, by: 4) {
+                var offset = max(0, start)
+                if let moved = CursorReveal.offset(current: offset, viewHeight: view, contentHeight: 4000, cursorTop: top, cursorBottom: bottom, footerBottom: footer) { offset = moved }
+                let again = CursorReveal.offset(current: offset, viewHeight: view, contentHeight: 4000, cursorTop: top, cursorBottom: bottom, footerBottom: footer) ?? offset
+                XCTAssertEqual(again, offset, "cursor row \(cursorRow), started at \(start): settled at \(offset) but a second reveal moved it to \(again)")
+            }
+        }
+    }
+
     func testTheOffsetStaysInsideTheContent() {
         XCTAssertEqual(CursorReveal.offset(current: 0, viewHeight: 400, contentHeight: 1000, cursorTop: 980, cursorBottom: 998, footerBottom: 998), 600)
     }
@@ -154,6 +169,37 @@ final class ScrollPositionTests: XCTestCase {
         session.followsCursor = true
         view.render()
         XCTAssertGreaterThan(view.scrollView.contentOffset.y, 1000, "the cursor row is near the bottom of 103 lines")
+    }
+
+    /// The phone's two frames: the pane above the Scratchpad shows 3.5 rows, Claude's prompt, rule, status and mode lines are 4. However the
+    /// view got where it is (pinned to the bottom, nudged, or following), it comes to rest within three repaints and further repaints of the same screen leave it still.
+    func testRepaintsOfAFooterTallerThanThePaneNeverMoveIt() throws {
+        let session = TerminalSession(client: PokemuxClient(origin: URL(string: "http://localhost:1")!), sizing: PhoneSizing(), workspace: "w", surface: "s", onTree: { _ in }, onSignedOut: {})
+        let json = """
+        {"format":"cmux.render-grid.v1","render_epoch":"E","render_revision":1,"full":true,"rows":30,"columns":20,"active_screen":"primary",
+         "cursor":{"row":26,"column":2,"visible":true,"style":"block"},
+         "row_spans":[{"row":26,"column":0,"text":"> prompt","cell_width":8},{"row":27,"column":0,"text":"--------","cell_width":8},
+                      {"row":28,"column":0,"text":"status line","cell_width":11},{"row":29,"column":0,"text":"bypass on","cell_width":9}],
+         "scrollback_rows":100,"scrollback_spans":[]}
+        """
+        let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
+        try session.grid.apply(decoder.decode(RenderFrame.self, from: Data(json.utf8)))
+        let view = TerminalContainerView(frame: CGRect(x: 0, y: 0, width: 300, height: 56))
+        view.session = session
+        let window = UIWindow(frame: view.frame)
+        window.addSubview(view)
+        view.layoutIfNeeded()
+        session.followsCursor = true
+        let maxOffset = view.scrollView.contentSize.height - view.bounds.height
+        for start in [0, 700, maxOffset - 40, maxOffset - 16, maxOffset] {
+            view.scrollView.contentOffset.y = start
+            for _ in 0..<3 { view.render() }
+            let settled = view.scrollView.contentOffset.y
+            for repaint in 1...6 {
+                view.render()
+                XCTAssertEqual(view.scrollView.contentOffset.y, settled, "started at \(start): repaint \(repaint) moved the view from \(settled) to \(view.scrollView.contentOffset.y)")
+            }
+        }
     }
 
     func testInputIsDroppedAndReportedUndeliveredWhileThereIsNoConnection() async throws {

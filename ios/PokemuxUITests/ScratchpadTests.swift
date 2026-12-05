@@ -13,6 +13,9 @@ final class ScratchpadTests: XCTestCase {
         let paste = app.menuItems["Paste"]
         XCTAssertTrue(paste.waitForExistence(timeout: 3), "the editor offers the system Paste")
         paste.tap()
+        // A clipboard another process wrote makes iOS ask once per install; a test must not depend on an earlier test having answered.
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Paste"]
+        if allow.waitForExistence(timeout: 2) { allow.tap() }
     }
 
     private func solid(_ shade: CGFloat) -> Data {
@@ -42,6 +45,32 @@ final class ScratchpadTests: XCTestCase {
         return CGFloat(rgba[0]) / 255
     }
 
+    /// A tap on a thumbnail shows it larger; only a tap on its × removes it (SCRATCH-77c, SCRATCH-77f).
+    func testTappingAThumbnailShowsItLargerAndOnlyTheCrossRemovesIt() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        app.buttons["Scratchpad"].tap()
+        app.buttons["Keyboard"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        UIPasteboard.general.items = [0.2, 0.6].map { [UTType.png.identifier: solid($0)] }
+        pasteIntoEditor(app)
+        let first = app.descendants(matching: .any)["attachment-1"], second = app.descendants(matching: .any)["attachment-2"]
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        let close = app.buttons["Close preview"]
+        // The centre, and a point beside the corner the × used to cover, both open the preview; the first closes with its button, the
+        // second with a tap on the picture.
+        for (point, closer) in [(CGVector(dx: 0.5, dy: 0.5), "button"), (CGVector(dx: 0.55, dy: 0.3), "picture")] {
+            first.coordinate(withNormalizedOffset: point).tap()
+            XCTAssertTrue(close.waitForExistence(timeout: 5), "a tap at \(point) shows the attachment larger")
+            if closer == "button" { Thread.sleep(forTimeInterval: 1); try shot("attachment-preview"); close.tap() } else { app.images["Attachment preview"].tap() }
+            XCTAssertTrue(close.waitForNonExistence(timeout: 5), "the \(closer) closes the preview")
+            XCTAssertTrue(first.exists && second.exists, "showing it removes nothing")
+        }
+        app.buttons["attachment-remove-1"].tap()
+        XCTAssertTrue(second.waitForNonExistence(timeout: 5), "the × removed one attachment, so only one is left")
+        XCTAssertTrue(first.exists)
+        UIPasteboard.general.items = []
+    }
+
     /// Pasted images wait as thumbnails: × removes one, a held thumbnail drags to reorder, the row scrolls sideways, and Send delivers them.
     func testPastedImagesWaitAsThumbnailsThatRemoveReorderScrollAndSend() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
@@ -51,16 +80,16 @@ final class ScratchpadTests: XCTestCase {
         let shades: [CGFloat] = [0.1, 0.25, 0.4, 0.55, 0.7, 0.85, 1.0, 0.0]
         UIPasteboard.general.items = shades.map { [UTType.png.identifier: solid($0)] }
         pasteIntoEditor(app)
-        let first = app.otherElements["attachment-1"], last = app.otherElements["attachment-8"]
+        let first = app.descendants(matching: .any)["attachment-1"], last = app.descendants(matching: .any)["attachment-8"]
         XCTAssertTrue(first.waitForExistence(timeout: 5), "each pasted image is a thumbnail")
-        XCTAssertEqual(app.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH 'attachment-' AND NOT identifier BEGINSWITH 'attachment-remove'")).count, 8)
+        XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(format: "identifier MATCHES 'attachment-[0-9]+'")).count, 8)
         try shot("attach-0-eight")
         let screenEdge = app.windows.firstMatch.frame.maxX
-        func order() throws -> [CGFloat] { try (1...5).map { (try shade(app.otherElements["attachment-\($0)"]) * 100).rounded() / 100 } }
+        func order() throws -> [CGFloat] { try (1...5).map { (try shade(app.descendants(matching: .any)["attachment-\($0)"]) * 100).rounded() / 100 } }
 
         // Hold the third and drop it on the first: it becomes the first and the two it passed each move down one place.
         let before = try order()
-        app.otherElements["attachment-3"].press(forDuration: 0.7, thenDragTo: first)
+        app.descendants(matching: .any)["attachment-3"].press(forDuration: 0.7, thenDragTo: first)
         Thread.sleep(forTimeInterval: 1)
         let after = try order()
         try shot("attach-1-reordered")
@@ -91,9 +120,9 @@ final class ScratchpadTests: XCTestCase {
         let jpeg = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).jpegData(withCompressionQuality: 0.8) { UIColor.red.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 40, height: 40)) }
         UIPasteboard.general.items = [[UTType.png.identifier: jpeg], [UTType.png.identifier: solid(0.4)], [UTType.utf8PlainText.identifier: "mixed-media-words"]]
         pasteIntoEditor(app)
-        XCTAssertTrue(app.otherElements["attachment-2"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["attachment-2"].waitForExistence(timeout: 5))
         app.buttons["scratch-send"].tap()
-        XCTAssertTrue(app.otherElements["attachment-1"].waitForNonExistence(timeout: 20), "a delivered send clears the strip")
+        XCTAssertTrue(app.descendants(matching: .any)["attachment-1"].waitForNonExistence(timeout: 20), "a delivered send clears the strip")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'matching content type'")).firstMatch.exists, "no refusal")
         try shot("attach-4-mislabelled")
     }
@@ -193,6 +222,56 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertTrue(down.contains { abs($0 - (large - 60)) < 6 }, "the editor is 60 pt shorter while the finger is 60 pt down: \(down)")
         Thread.sleep(forTimeInterval: 1)
         XCTAssertEqual(editor.frame.height, compact, accuracy: 2, "a release past 40 pt comes back to the compact size")
+    }
+
+    /// A vertical swipe inside the text resizes like the grip when the text fits (SCRATCH-14a).
+    func testASwipeInsideTheTextThatFitsResizesLikeTheGrip() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        app.buttons["Scratchpad"].tap()
+        let editor = app.textViews["scratch-text"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 3))
+        let compact = editor.frame.height
+        func swipe(_ dy: CGFloat) -> [CGFloat] {
+            let start = editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy < 0 ? 0.9 : 0.1))
+            return heightWhileHeld(editor) { start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)), withVelocity: .slow, thenHoldForDuration: 1.5) }
+        }
+        let up = swipe(-120)
+        XCTAssertTrue(up.contains { abs($0 - (compact + 120)) < 8 }, "the editor is 120 pt taller while the finger is 120 pt up inside the text: \(up)")
+        Thread.sleep(forTimeInterval: 1)
+        let large = editor.frame.height
+        XCTAssertGreaterThan(large, compact + 100, "a release past 40 pt maximizes, as the grip does")
+        try shot("swipe-0-large")
+        let down = swipe(60)
+        XCTAssertTrue(down.contains { abs($0 - (large - 60)) < 8 }, "the editor is 60 pt shorter while the finger is 60 pt down inside the text: \(down)")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(editor.frame.height, compact, accuracy: 2, "a release past 40 pt comes back to the compact size")
+    }
+
+    /// Text taller than the editor scrolls first and resizes only from its edge (SCRATCH-14a).
+    func testTextThatScrollsScrollsBeforeASwipeResizes() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        app.buttons["Scratchpad"].tap()
+        Fixture.showKeyboard(app)
+        let editor = app.textViews["scratch-text"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 3))
+        editor.tap()
+        editor.typeText((1...12).map(String.init).joined(separator: "\n"))
+        Thread.sleep(forTimeInterval: 0.5)
+        let compact = editor.frame.height
+        func swipe(_ dy: CGFloat) -> [CGFloat] {
+            let start = editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy < 0 ? 0.85 : 0.15))
+            return heightWhileHeld(editor) { start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)), withVelocity: .slow, thenHoldForDuration: 0.5) }
+        }
+        func stays(_ heights: [CGFloat], _ message: String) { XCTAssertTrue(heights.allSatisfy { abs($0 - compact) < 3 }, "\(message): \(heights)") }
+        stays(swipe(40), "the text, at its bottom, scrolls back on a swipe down and the editor keeps its height")
+        stays(swipe(300), "a long swipe down scrolls the text to its top without resizing")
+        let atTop = swipe(30)
+        XCTAssertTrue(atTop.contains { abs($0 - (compact - 30)) < 8 }, "at its top, a swipe down shrinks the Scratchpad: \(atTop)")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(editor.frame.height, compact, accuracy: 3, "a release under 40 pt springs back")
+        stays(swipe(-300), "a long swipe up scrolls the text to its bottom without resizing")
+        let atBottom = swipe(-120)
+        XCTAssertTrue(atBottom.contains { abs($0 - (compact + 120)) < 8 }, "at its bottom, a swipe up grows the Scratchpad: \(atBottom)")
     }
 
     /// One pull from stowed follows the finger past the compact size and lands on the nearest step (SCRATCH-11, SCRATCH-13).
@@ -296,7 +375,7 @@ final class ScratchpadTests: XCTestCase {
 
         UIPasteboard.general.items = [[UTType.png.identifier: screenshotLike().pngData()!], [UTType.utf8PlainText.identifier: " and more"]]
         try paste()
-        XCTAssertTrue(app.otherElements["attachment-1"].waitForExistence(timeout: 5), "an image on the clipboard becomes a thumbnail")
+        XCTAssertTrue(app.descendants(matching: .any)["attachment-1"].waitForExistence(timeout: 5), "an image on the clipboard becomes a thumbnail")
         XCTAssertEqual(editor.value as? String, "from the clipboard and more", "the text item beside the image is pasted into the draft too")
         try shot("paste-1-image")
 
@@ -304,7 +383,7 @@ final class ScratchpadTests: XCTestCase {
         try paste()
         XCTAssertEqual((editor.value as? String)?.hasSuffix(" plus text"), true, "an image that cannot be read gives its text instead")
         XCTAssertFalse(app.staticTexts["That is not an image"].exists, "no wrong complaint about the clipboard")
-        XCTAssertFalse(app.otherElements["attachment-2"].exists, "nothing unreadable becomes a thumbnail")
+        XCTAssertFalse(app.descendants(matching: .any)["attachment-2"].exists, "nothing unreadable becomes a thumbnail")
         try shot("paste-2-unreadable-image")
 
         UIPasteboard.general.items = []
@@ -375,10 +454,10 @@ final class ScratchpadTests: XCTestCase {
         pasteIntoEditor(app)
         Thread.sleep(forTimeInterval: 2)
         XCTAssertEqual(editor.value as? String, "", "an image paste leaves the draft untouched")
-        XCTAssertTrue(app.otherElements["attachment-1"].waitForExistence(timeout: 3), "a pasted image waits as a thumbnail until Send")
+        XCTAssertTrue(app.descendants(matching: .any)["attachment-1"].waitForExistence(timeout: 3), "a pasted image waits as a thumbnail until Send")
         try shot("scratch-3-image")
         app.buttons["attachment-remove-1"].tap()
-        XCTAssertTrue(app.otherElements["attachment-1"].waitForNonExistence(timeout: 3), "× removes it")
+        XCTAssertTrue(app.descendants(matching: .any)["attachment-1"].waitForNonExistence(timeout: 3), "× removes it")
 
         // Hold Send: the options stand in two columns of four, wholly above Send and above the Scratchpad's top border.
         let send = app.buttons["scratch-send"]
