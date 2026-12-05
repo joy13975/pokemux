@@ -21,31 +21,57 @@ struct TerminalHit {
 }
 
 /// Finds the web address under a cell, with the web client's rules (`urlAt` in grid.mjs): http and https only, not glued to a
-/// preceding word, trailing punctuation and unbalanced closing brackets dropped, and a link that reaches the last column only when the
-/// next line proves where it ends.
+/// preceding word, trailing punctuation and unbalanced closing brackets dropped. A row that fills the last column continues onto the
+/// next row (after its indent), so a link the terminal wrapped is read whole; one that fills the last row ends unproven and never opens.
 enum TerminalLinks {
     private static let pattern = try! NSRegularExpression(pattern: #"https?://[^\s<>"'`\\]+"#, options: [.caseInsensitive])
     private static let glued = try! NSRegularExpression(pattern: #"^[\p{L}\p{N}_:/\\@.-]$"#)
-    private static let boundary = try! NSRegularExpression(pattern: #"^[\s<>"'`]"#)
 
-    static func url(in lines: [[Span]], line: Int, column: Int, columns: Int) -> URL? {
-        guard lines.indices.contains(line) else { return nil }
-        var text = "", at = 0, hit = -1
-        var cells = [(index: Int, end: Int)]()
-        for span in lines[line] {
+    private struct Cell { let index: Int, start: Int, end: Int, blank: Bool, invisible: Bool }
+    private struct Row {
+        let text: String, cells: [Cell]
+        var content: ArraySlice<Cell> { cells.drop(while: \.blank) }
+        func reaches(_ columns: Int) -> Bool { cells.last(where: { !$0.blank })?.end == columns }
+    }
+
+    /// The spans of one row as text with every invisible character blanked, or nil when the spans disagree with their cell widths.
+    private static func row(_ spans: [Span]) -> Row? {
+        var text = "", at = 0
+        var cells = [Cell]()
+        for span in spans {
             if span.column < at { return nil }
             text += String(repeating: " ", count: span.column - at); at = span.column
             let start = at
             for character in span.text {
-                let size = CellWidth.of(character), index = text.utf16.count
-                if column >= at, column < at + size, !span.style.invisible { hit = index }
-                cells.append((index, at + size))
-                text += span.style.invisible ? String(repeating: " ", count: character.utf16.count) : String(character)
+                let size = CellWidth.of(character), invisible = span.style.invisible
+                cells.append(Cell(index: text.utf16.count, start: at, end: at + size, blank: invisible || character.isWhitespace, invisible: invisible))
+                text += invisible ? String(repeating: " ", count: character.utf16.count) : String(character)
                 at += size
             }
             if at - start != span.cellWidth { return nil }
         }
-        let string = text as NSString
+        return Row(text: text, cells: cells)
+    }
+
+    static func url(in lines: [[Span]], line: Int, column: Int, columns: Int) -> URL? {
+        guard lines.indices.contains(line), let tapped = row(lines[line]) else { return nil }
+        var rows = [tapped], first = line
+        while first > 0, let above = row(lines[first - 1]), above.reaches(columns), !rows[0].content.isEmpty { rows.insert(above, at: 0); first -= 1 }
+        while lines.indices.contains(first + rows.count), let below = row(lines[first + rows.count]), rows[rows.count - 1].reaches(columns), !below.content.isEmpty { rows.append(below) }
+
+        var text = "", hit = -1
+        var cells = [Cell]()
+        for (offset, row) in rows.enumerated() {
+            let kept = offset == 0 ? row.cells[...] : row.content
+            guard let head = kept.first else { continue }
+            let shift = text.utf16.count - head.index
+            for cell in kept {
+                cells.append(Cell(index: cell.index + shift, start: cell.start, end: cell.end, blank: cell.blank, invisible: cell.invisible))
+                if first + offset == line, column >= cell.start, column < cell.end, !cell.invisible { hit = cell.index + shift }
+            }
+            text += (row.text as NSString).substring(from: head.index)
+        }
+        let string = text as NSString, lastRow = first + rows.count - 1
         for match in pattern.matches(in: text, range: NSRange(location: 0, length: string.length)) {
             let range = match.range
             if range.location > 0, matches(glued, string.substring(with: NSRange(location: range.location - 1, length: 1))) { continue }
@@ -57,10 +83,7 @@ enum TerminalLinks {
             }
             guard hit >= range.location, hit < range.location + value.utf16.count,
                   let last = cells.last(where: { $0.index < range.upperBound }), last.end <= columns else { continue }
-            if last.end == columns {
-                guard lines.indices.contains(line + 1) else { continue }
-                if let first = lines[line + 1].first(where: { $0.column == 0 }), !matches(boundary, first.text) { continue }
-            }
+            if range.upperBound == string.length, last.end == columns, !lines.indices.contains(lastRow + 1) { continue }
             if let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased()), url.host?.isEmpty == false { return url }
         }
         return nil

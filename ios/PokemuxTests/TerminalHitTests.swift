@@ -25,15 +25,37 @@ final class TerminalLinkTests: XCTestCase {
         XCTAssertNil(TerminalLinks.url(in: [[span(0, "https://example.test", invisible: true)], []], line: 0, column: 5, columns: 80))
     }
 
-    func testAURLEndingInTheLastColumnOpensOnlyWhenTheNextRowProvesItsEnd() {
+    func testAURLEndingInTheLastColumnEndsThereOnlyWhenTheNextRowHasNothingToContinueItOrBeginsAFreshToken() {
         let value = "https://example.test/path"
-        for (next, expected) in [(" next line", value), ("", value), ("wrapped-path", nil)] as [(String, String?)] {
+        for (next, expected) in [("", value), ("   ", value), ("<next", value), ("\"quoted\"", value)] as [(String, String?)] {
             let lines = [[span(0, value)], next.isEmpty ? [] : [span(0, next)], []]
             XCTAssertEqual(TerminalLinks.url(in: lines, line: 0, column: 6, columns: value.count)?.absoluteString, expected, next)
         }
+        XCTAssertNil(TerminalLinks.url(in: [[span(0, value)]], line: 0, column: 6, columns: value.count), "the last row cannot prove where the link ends")
         let query = [[span(0, value + "?")], [span(0, "continuation=value")], []]
-        XCTAssertNil(TerminalLinks.url(in: query, line: 0, column: 6, columns: value.count + 1), "trailing punctuation still reaches the edge before trimming")
-        XCTAssertNil(TerminalLinks.url(in: [[span(0, "https://example.test/")], [span(0, "remaining-path")]], line: 0, column: 5, columns: 21))
+        XCTAssertEqual(TerminalLinks.url(in: query, line: 0, column: 6, columns: value.count + 1)?.absoluteString, value + "?continuation=value")
+    }
+
+    func testALinkTheTerminalWrappedOpensWhole() {
+        let value = "https://artiport.example/a/abcdef0123456789/report.html?token=xyz"
+        let columns = 26
+        for indent in ["", "  "] {
+            let size = columns - indent.count
+            let rows = stride(from: 0, to: value.count, by: size).map { String(value.dropFirst($0).prefix(size)) }
+            let lines = rows.map { [span(0, indent + $0)] } + [[], []]
+            for (row, text) in rows.enumerated() {
+                for column in [0, text.count / 2, text.count - 1] {
+                    XCTAssertEqual(TerminalLinks.url(in: lines, line: row, column: indent.count + column, columns: columns)?.absoluteString, value, "row \(row) column \(column) indent '\(indent)'")
+                }
+            }
+        }
+    }
+
+    func testAWrappedLinkWithTextAroundItOpensOnlyTheLink() {
+        let lines = [[span(0, "see https://example.test/ab")], [span(0, "  cdef. Then more text")], []]
+        XCTAssertEqual(TerminalLinks.url(in: lines, line: 1, column: 5, columns: 27)?.absoluteString, "https://example.test/abcdef")
+        XCTAssertNil(TerminalLinks.url(in: lines, line: 1, column: 9, columns: 27))
+        XCTAssertNil(TerminalLinks.url(in: lines, line: 0, column: 1, columns: 27))
     }
 
     func testInconsistentWidthsGapsAndClippedDestinationsAreNotLinks() {
