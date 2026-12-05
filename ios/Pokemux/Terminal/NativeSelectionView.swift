@@ -133,5 +133,9 @@ final class NativeSelectionView: UITextView, UITextViewDelegate, UIGestureRecogn
         onSelection(present)
     }
 
-    func textViewDidChangeSelection(_ textView: UITextView) { if suspended == nil { report(selectedRange.length > 0) } }
+    /// A selection the system collapses by itself (a tap elsewhere, Copy) ends this view too, so it stops covering the terminal.
+    func textViewDidChangeSelection(_ textView: UITextView) {
+        guard suspended == nil else { return }
+        if selectedRange.length > 0 { report(true) } else if hasSelection { end() }
+    }
 }

@@ -74,6 +74,45 @@ final class SelectionTests: XCTestCase {
         try shot("nat-2-pasted")
     }
 
+    /// Once a native selection is gone (Copy, then a tap outside), the terminal scrolls again.
+    func testTheTerminalScrollsAfterTheSystemClearsANativeSelection() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        // The shell tab is shared: interrupt a program an earlier test left running and leave its alternate screen.
+        Fixture.showShortcuts(app)
+        app.buttons["key-Ctrl-C"].tap()
+        Fixture.showKeyboard(app)
+        app.typeText("printf '\\033[?1000l\\033[?1006l\\033[?1049l'; clear; seq 1 300\n")
+        Thread.sleep(forTimeInterval: 1.5)
+        Fixture.hideKeyboard(app)
+        let window = app.windows.firstMatch
+        func dragDown() {
+            let before = XCUIScreen.main.screenshot().pngRepresentation
+            window.swipeDown(velocity: .slow)
+            Thread.sleep(forTimeInterval: 1)
+            XCTAssertNotEqual(XCUIScreen.main.screenshot().pngRepresentation, before, "a swipe scrolls the terminal")
+        }
+        dragDown()
+        let handle = app.otherElements["Floating functions"].exists ? app.otherElements["Floating functions"] : app.buttons["Floating functions"]
+        handle.tap()
+        // The mode is saved on the device, so an earlier test in the run may have left it native already.
+        let toNative = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Switch to native selection'")).firstMatch
+        if toNative.waitForExistence(timeout: 3) { toNative.tap() } else { handle.tap() }
+
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.3)).press(forDuration: 0.9)
+        let copy = app.menuItems["Copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 3), "the system callout offers Copy")
+        copy.tap()
+        Thread.sleep(forTimeInterval: 1)
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.6)).tap()
+        Thread.sleep(forTimeInterval: 1)
+
+        dragDown()
+        try shot("nat-scroll-after")
+        let handle2 = app.otherElements["Floating functions"].exists ? app.otherElements["Floating functions"] : app.buttons["Floating functions"]
+        handle2.tap()
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Switch to box selection'")).firstMatch.tap()
+    }
+
     /// Selection mode is saved on the device, so a test that switched to native selection puts box selection back for the next one.
     private func restoreBoxSelection(_ app: XCUIApplication) {
         // The floating controls are hidden while a selection is open; a press outside closes it.
