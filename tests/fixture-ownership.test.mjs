@@ -20,3 +20,7 @@ test('fixture rejects every foreign reference before native mutation, including 
  ['workspace.group.rename',{group_id:'foreign'}],['surface.reorder',{workspace_id:'workspace',surface_id:'surface',before_surface_id:'foreign'}],['surface.reorder',{workspace_id:'workspace',surface_id:'surface',after_surface_id:'foreign'}],['surface.create',{workspace_id:'workspace',pane_id:'foreign'}],['terminal.input',{workspace_id:'workspace',surface_id:'foreign'}],['terminal.replay',{workspace_id:'foreign',surface_id:'foreign'}],['system.quit',{workspace_id:'workspace'}]
  ])assert.throws(()=>validate(method,params),undefined,method+' '+JSON.stringify(params));
 });
+test('fixture may pin only workspaces and groups it owns',()=>{
+ assert.doesNotThrow(()=>validate('workspace.action',{workspace_id:'workspace',action:'pin'}));assert.doesNotThrow(()=>validate('workspace.group.unpin',{window_id:'window',group_id:'group'}));
+ assert.throws(()=>validate('workspace.action',{workspace_id:'foreign',action:'pin'}));assert.throws(()=>validate('workspace.group.pin',{window_id:'window',group_id:'foreign'}));
+});
