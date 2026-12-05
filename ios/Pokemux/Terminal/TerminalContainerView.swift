@@ -427,6 +427,8 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
 
     func render() {
         guard let session else { return }
+        // A view that sits at the bottom stays there as output arrives, whatever has turned cursor following off; one scrolled up stays put.
+        let wasAtBottom = scrollView.contentSize.height > 0 && scrollView.contentOffset.y >= max(0, scrollView.contentSize.height - bounds.height) - 1
         canvas.grid = frozenGrid ?? session.grid
         let lineCount = canvas.lines.count
         let contentHeight = max(bounds.height, CGFloat(lineCount) * canvas.lineHeight + 2 * TerminalCanvasView.blockPadding)
@@ -435,7 +437,8 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         scrollView.isScrollEnabled = !session.grid.wheelMode
         let maxOffset = max(0, contentHeight - bounds.height)
         var y = min(scrollView.contentOffset.y, maxOffset)
-        if pinToBottomOnRender { y = maxOffset; pinToBottomOnRender = false }
+        if pinToBottomOnRender || (wasAtBottom && !isSelecting && !scrollView.isDragging && !scrollView.isDecelerating) { y = maxOffset }
+        pinToBottomOnRender = false
         // The view follows the cursor only after input, never while a finger is on it or it is coasting (TERM-78, TERM-82).
         if (session.followsCursor || input.isFirstResponder), !isSelecting, !scrollView.isDragging, !scrollView.isDecelerating, let reveal = revealOffset(current: y, contentHeight: contentHeight) { y = reveal }
         if y != scrollView.contentOffset.y { scrollView.contentOffset.y = y }

@@ -27,7 +27,8 @@ final class TerminalSession: ObservableObject {
     private var leaseTask: Task<Void, Never>?
     private var active = false, foreground = true
     private var wanted: StreamFit?
-    private var fitted: StreamFit? { didSet { fitActive = fitted != nil } }
+    private var fitted: StreamFit? { didSet { fitActive = fitted != nil; if fitted != oldValue { fittedAt = Date(); announcedMismatch = false } } }
+    private var fittedAt = Date(), announcedMismatch = false
     private var fitPendingOnStream = false
     private var paused = false
     private var menuStartedFit = false
@@ -201,7 +202,10 @@ final class TerminalSession: ObservableObject {
 
     /// While a fit is active, a frame of another size is not painted: the last phone-sized frame stays until one matches (TERM-135).
     private func paintIfPhoneSized() {
-        if let fitted, live.columns != fitted.columns || live.rows != fitted.rows { return }
+        if let fitted, live.columns != fitted.columns || live.rows != fitted.rows {
+            if FrameHold.holds(columns: live.columns, rows: live.rows, fitted: fitted, fittedFor: Date().timeIntervalSince(fittedAt)) { return }
+            if !announcedMismatch { announcedMismatch = true; toast("cmux has not resized the terminal to the phone fit (\(live.columns) × \(live.rows), not \(fitted.columns) × \(fitted.rows))") }
+        }
         grid = live.snapshot()
         paintedStamp = liveStamp
         revision += 1

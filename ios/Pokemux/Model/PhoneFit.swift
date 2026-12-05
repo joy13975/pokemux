@@ -51,3 +51,14 @@ struct StreamFit: Equatable {
         [.init(name: "fit", value: "\(columns)x\(rows)"), .init(name: "client", value: clientId), .init(name: "generation", value: String(generation))]
     }
 }
+
+/// Whether a frame of another size than the fit is held back (TERM-135).
+enum FrameHold {
+    /// How long after a fit is first known a mismatched frame is held; the resize that follows a fit lands well inside it.
+    static let grace: TimeInterval = 3
+
+    static func holds(columns: Int, rows: Int, fitted: StreamFit?, fittedFor: TimeInterval) -> Bool {
+        guard let fitted else { return false }
+        return (columns != fitted.columns || rows != fitted.rows) && fittedFor < grace
+    }
+}

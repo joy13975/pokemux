@@ -53,3 +53,24 @@ final class StreamIdTests: XCTestCase {
         XCTAssertEqual(parser.feed(line: "")?.id, "1", "the last event id persists across events")
     }
 }
+
+final class FrameHoldTests: XCTestCase {
+    private let fit = StreamFit(columns: 55, rows: 30)
+
+    func testBeforeAFitEveryFramePaints() {
+        XCTAssertFalse(FrameHold.holds(columns: 99, rows: 35, fitted: nil, fittedFor: 0))
+    }
+
+    func testAFrameOfTheFitSizePaints() {
+        XCTAssertFalse(FrameHold.holds(columns: 55, rows: 30, fitted: fit, fittedFor: 0))
+    }
+
+    func testAFrameOfAnotherSizeIsHeldWhileTheResizeIsLanding() {
+        XCTAssertTrue(FrameHold.holds(columns: 55, rows: 34, fitted: fit, fittedFor: 1))
+    }
+
+    /// cmux can report a fit it never applied; the terminal's real frames then paint instead of freezing the screen.
+    func testAFrameOfAnotherSizePaintsOnceTheGraceHasPassed() {
+        XCTAssertFalse(FrameHold.holds(columns: 55, rows: 34, fitted: fit, fittedFor: 10))
+    }
+}
