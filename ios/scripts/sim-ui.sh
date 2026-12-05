@@ -21,9 +21,12 @@ xcrun simctl bootstatus "$device" -b >/dev/null
 for key in DidShowGestureKeyboardIntroduction DidShowContinuousPathIntroduction; do
   xcrun simctl spawn "$device" defaults write com.apple.keyboard.preferences "$key" -bool true
 done
-# One English keyboard: a simulator that last used a Japanese or emoji keyboard shows its keys instead and the typing tests find none.
-xcrun simctl spawn "$device" defaults write -g AppleKeyboards -array "en_US@sw=QWERTY;hw=Automatic"
+# English first, then the Japanese kana keyboard: a simulator that last used another keyboard shows its keys and the typing tests find none, and KeyboardTests switches to kana with the Next keyboard key, which a single-keyboard setup removes.
+xcrun simctl spawn "$device" defaults write -g AppleKeyboards -array "en_US@sw=QWERTY;hw=Automatic" "ja_JP-Kana@sw=Kana12Key;hw=Automatic"
 xcrun simctl spawn "$device" defaults write -g AppleLanguages -array en
+# With the Mac keyboard attached to the Simulator window, the kana keyboard shows no keys and KeyboardTests cannot type.
+[ "$(defaults read com.apple.iphonesimulator ConnectHardwareKeyboard 2>/dev/null)" = 0 ] || {
+  echo "Simulator.app has the Mac keyboard connected; run 'defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false' and restart Simulator.app" >&2; exit 1; }
 
 # Each test starts from a clear shell tab: no running program, no mouse modes, primary screen.
 cmux send --workspace "$workspace" --surface "$shell" $'\x03' >/dev/null
