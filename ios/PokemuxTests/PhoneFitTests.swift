@@ -74,3 +74,29 @@ final class FrameHoldTests: XCTestCase {
         XCTAssertFalse(FrameHold.holds(columns: 55, rows: 34, fitted: fit, fittedFor: 10))
     }
 }
+
+/// terminal.md TERM-145: a stream opens carrying the phone size, so its first frame is phone sized.
+@MainActor
+final class FirstStreamTests: XCTestCase {
+    private func session(_ sizing: PhoneSizing) -> TerminalSession {
+        TerminalSession(client: PokemuxClient(origin: URL(string: "http://localhost:1")!), sizing: sizing, workspace: "w", surface: "s", onTree: { _ in }, onSignedOut: {})
+    }
+
+    func testTheFirstStreamOfALaunchWaitsForTheLayoutSoItCarriesThePhoneSize() {
+        let tab = session(PhoneSizing())
+        tab.activate()
+        XCTAssertFalse(tab.hasStream, "the phone size is not known yet")
+        tab.setViewport(columns: 55, rows: 34)
+        XCTAssertTrue(tab.hasStream)
+        tab.deactivate()
+    }
+
+    func testATabOpenedAfterTheSizeIsKnownStreamsAtOnce() {
+        let sizing = PhoneSizing()
+        sizing.known = StreamFit(columns: 55, rows: 34)
+        let tab = session(sizing)
+        tab.activate()
+        XCTAssertTrue(tab.hasStream)
+        tab.deactivate()
+    }
+}

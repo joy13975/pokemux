@@ -84,13 +84,17 @@ final class TerminalSession: ObservableObject {
     func activate() {
         guard !active else { return }
         active = true; paused = false
-        if streamTask == nil { openStream() }
+        guard streamTask == nil else { return }
+        // The first stream of a launch waits for the layout's first measurement, so the request carries the phone size and the first frame
+        // is already phone sized instead of the Mac's.
+        if (sizing.known ?? wanted) == nil { awaitingSize = true } else { openStream() }
     }
 
     /// The tab left the screen: its stream closes and its fit is released; the grid stays (TERM-137).
     func deactivate() {
         guard active else { return }
         active = false
+        awaitingSize = false
         streamTask?.cancel(); streamTask = nil
         leaseTask?.cancel(); leaseTask = nil
         setConnected(false)
@@ -116,7 +120,12 @@ final class TerminalSession: ObservableObject {
     private struct FrameFailure: Error { let message: String }
     private struct StreamEnded: Error {}
 
+    /// The tab is on screen but has not opened its stream: the layout has not measured the phone size yet.
+    private var awaitingSize = false
+    var hasStream: Bool { streamTask != nil }
+
     private func openStream() {
+        awaitingSize = false
         streamTask?.cancel()
         fitted = nil
         fitPendingOnStream = false
@@ -221,6 +230,7 @@ final class TerminalSession: ObservableObject {
         sizing.known = fit
         guard wanted != fit else { return }
         wanted = fit
+        if awaitingSize { openStream(); return }
         restartLease(claim: true)
     }
 
