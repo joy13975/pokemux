@@ -26,8 +26,9 @@ enum MultiTouch {
         return (selector, unsafeBitCast(method_getImplementation(method), to: T.self))
     }
 
-    /// Plays the fingers together and returns when the last one has lifted.
-    static func play(_ fingers: [Finger]) throws {
+    /// Plays the fingers together and returns when the last one has lifted. `whileHeld` runs on the test thread right after the event starts, so
+    /// a test can look at the screen with the fingers down (an element query from another thread crashes xcodebuild).
+    static func play(_ fingers: [Finger], whileHeld: () -> Void = {}) throws {
         guard let pathClass = NSClassFromString("XCPointerEventPath"), let recordClass = NSClassFromString("XCSynthesizedEventRecord"),
               let device = XCUIDevice.shared.value(forKey: "eventSynthesizer") as? NSObject
         else { throw XCTSkip("XCUIAutomation no longer exposes its event synthesizer") }
@@ -51,6 +52,7 @@ enum MultiTouch {
             if !ok { failure = error ?? NSError(domain: "MultiTouch", code: 1) }
             done.fulfill()
         }
+        whileHeld()
         XCTWaiter().wait(for: [done], timeout: (fingers.map(\.lift).max() ?? 0) + 10)
         if let failure { throw failure }
     }

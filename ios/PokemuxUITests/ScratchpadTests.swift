@@ -89,6 +89,28 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertTrue(app.buttons["Keyboard"].waitForExistence(timeout: 10))
     }
 
+    private static let optionLabels = ["Prev scratch", "Next scratch", "Photo library", "Files", "Paste", "Expand scratchpad", "Send without Enter", "Send and press Enter"]
+
+    /// Rests a finger on Send until the options are up, measures each option and shoots the screen, then lifts over the terminal, because a
+    /// release over Send would send the draft (SCRATCH-63).
+    private func optionFrames(_ app: XCUIApplication, shot name: String? = nil) throws -> [String: CGRect] {
+        let send = app.buttons["scratch-send"]
+        var frames = [String: CGRect]()
+        try MultiTouch.play([MultiTouch.Finger(down: CGPoint(x: send.frame.midX, y: send.frame.midY), moves: [(CGPoint(x: 20, y: 300), 4.4)], lift: 4.5)]) {
+            Thread.sleep(forTimeInterval: 2)
+            frames = Dictionary(uniqueKeysWithValues: Self.optionLabels.map { label in let option = app.descendants(matching: .any)[label].firstMatch; return (label, option.exists ? option.frame : .zero) })
+            if let name { try? shot(name) }
+        }
+        return frames
+    }
+
+    /// Holds Send, slides onto an option and releases there.
+    private func choose(_ label: String, from frames: [String: CGRect], _ app: XCUIApplication) throws {
+        let send = app.buttons["scratch-send"], target = try XCTUnwrap(frames[label])
+        try MultiTouch.play([MultiTouch.Finger(down: CGPoint(x: send.frame.midX, y: send.frame.midY),
+                                               moves: [(CGPoint(x: send.frame.midX, y: send.frame.midY), 1.2), (CGPoint(x: target.midX, y: target.midY), 1.6)], lift: 2.2)])
+    }
+
     /// Each tab has its own Scratchpad draft: switching tabs swaps it, and switching back brings it back.
     func testEachTabHasItsOwnDraft() throws {
         let app = try Fixture.launch()
@@ -122,10 +144,12 @@ final class ScratchpadTests: XCTestCase {
     /// The editor height read while a pull is held, off the main thread because the drag call blocks it; the last reading before the finger lifts.
     private func heightWhileHeld(_ editor: XCUIElement, during drag: () -> Void) -> [CGFloat] {
         let lock = NSLock(); var heights = [CGFloat]()
-        DispatchQueue.global().async {
+        let sampled = DispatchGroup()
+        DispatchQueue.global().async(group: sampled) {
             for _ in 0..<12 { Thread.sleep(forTimeInterval: 0.25); let height = editor.frame.height; lock.lock(); heights.append(height); lock.unlock() }
         }
         drag()
+        sampled.wait()
         lock.lock(); defer { lock.unlock() }
         return heights
     }
@@ -155,41 +179,33 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertEqual(editor.frame.height, compact, accuracy: 2, "a release past 40 pt comes back to the compact size")
     }
 
-    /// With something on the clipboard the editor shows its own Paste button, so there is no hold-and-wait for the system menu.
-    func testAPasteButtonAppearsWithClipboardContentAndInsertsTextOrAttachesImages() throws {
+    /// Paste is one of the Send options: text goes into the draft at the cursor, an image becomes a thumbnail, an unreadable image gives its text.
+    func testThePasteOptionInsertsTextOrAttachesImages() throws {
         UIPasteboard.general.items = []
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         app.buttons["Scratchpad"].tap()
-        let paste = app.buttons["scratch-paste"], editor = app.textViews["scratch-text"]
+        let editor = app.textViews["scratch-text"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
-        XCTAssertTrue(paste.waitForNonExistence(timeout: 5), "an empty clipboard shows no Paste button")
+        func paste() throws {
+            // The Scratchpad grows when a thumbnail joins it, which moves Send and the options with it.
+            try choose("Paste", from: try optionFrames(app), app)
+            // The app waits on the pasteboard while iOS asks, so the answer comes from SpringBoard; a clipboard this app wrote itself needs none.
+            let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Paste"]
+            if allow.waitForExistence(timeout: 3) { allow.tap() }
+        }
 
         UIPasteboard.general.string = "from the clipboard"
-        returnToApp(app)
-        XCTAssertTrue(paste.waitForExistence(timeout: 5), "text on the clipboard shows the button")
-        let send = app.buttons["scratch-send"], attach = app.buttons["scratch-attach"]
-        for (name, button) in [("Paste", paste), ("Attach", attach)] {
-            XCTAssertFalse(button.frame.intersects(editor.frame), "\(name) takes none of the text area")
-            XCTAssertLessThanOrEqual(button.frame.maxY, send.frame.minY + 1, "\(name) sits above Send")
-            XCTAssertGreaterThanOrEqual(button.frame.minX, send.frame.minX - 1, "\(name) is in Send's column")
-        }
-        try shot("paste-0-button")
-        paste.tap()
-        XCTAssertEqual(editor.value as? String, "from the clipboard", "the tap inserts the text at once")
-        XCTAssertFalse(app.alerts.firstMatch.exists, "no Allow Paste prompt")
+        try paste()
+        XCTAssertEqual(editor.value as? String, "from the clipboard", "the option inserts the text")
 
         UIPasteboard.general.items = [[UTType.png.identifier: screenshotLike().pngData()!], [UTType.utf8PlainText.identifier: " and more"]]
-        returnToApp(app)
-        XCTAssertTrue(paste.waitForExistence(timeout: 5))
-        paste.tap()
+        try paste()
         XCTAssertTrue(app.otherElements["attachment-1"].waitForExistence(timeout: 5), "an image on the clipboard becomes a thumbnail")
         XCTAssertEqual(editor.value as? String, "from the clipboard and more", "the text item beside the image is pasted into the draft too")
         try shot("paste-1-image")
 
         UIPasteboard.general.items = [[UTType.png.identifier: Data([0, 1, 2, 3]), UTType.utf8PlainText.identifier: " plus text"]]
-        returnToApp(app)
-        XCTAssertTrue(paste.waitForExistence(timeout: 5))
-        paste.tap()
+        try paste()
         XCTAssertEqual((editor.value as? String)?.hasSuffix(" plus text"), true, "an image that cannot be read gives its text instead")
         XCTAssertFalse(app.staticTexts["That is not an image"].exists, "no wrong complaint about the clipboard")
         XCTAssertFalse(app.otherElements["attachment-2"].exists, "nothing unreadable becomes a thumbnail")
@@ -197,11 +213,43 @@ final class ScratchpadTests: XCTestCase {
 
         UIPasteboard.general.items = []
         app.buttons["attachment-remove-1"].tap()
-        send.tap()
+        app.buttons["scratch-send"].tap()
         let emptied = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == ''"), object: editor)
         XCTAssertEqual(XCTWaiter().wait(for: [emptied], timeout: 10), .completed, "sending empties the draft, so the next test starts clean")
-        returnToApp(app)
-        XCTAssertTrue(paste.waitForNonExistence(timeout: 5), "an emptied clipboard takes the button away again")
+    }
+
+    /// Photos and Files are Send options too: each opens its picker.
+    func testThePhotosAndFilesOptionsOpenTheirPickers() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        app.buttons["Scratchpad"].tap()
+        XCTAssertTrue(app.textViews["scratch-text"].waitForExistence(timeout: 5))
+        for (option, picker) in [("Photo library", "Photos picker"), ("Files", "Files picker")] {
+            try choose(option, from: try optionFrames(app), app)
+            let cancel = app.buttons["Cancel"]
+            XCTAssertTrue(cancel.waitForExistence(timeout: 10), "\(option) opens the \(picker)")
+            try shot("picker-\(option.prefix(5))")
+            cancel.tap()
+            XCTAssertTrue(app.buttons["scratch-send"].waitForExistence(timeout: 5))
+        }
+    }
+
+    /// A maximized Scratchpad leaves no room above its border, so the options stand over its editor, still wholly above Send and on screen.
+    func testMaximizedTheOptionsStandOverTheEditorAboveSend() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        app.buttons["Scratchpad"].tap()
+        let editor = app.textViews["scratch-text"], send = app.buttons["scratch-send"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        try choose("Expand scratchpad", from: try optionFrames(app), app)
+        Thread.sleep(forTimeInterval: 1)
+        let frames = try optionFrames(app, shot: "scratch-maximized-menu")
+        let screen = app.windows.firstMatch.frame
+        for label in Self.optionLabels where label != "Expand scratchpad" {
+            let frame = try XCTUnwrap(frames[label])
+            XCTAssertFalse(frame.isEmpty, "\(label) shows")
+            XCTAssertLessThanOrEqual(frame.maxY, send.frame.minY, "\(label) leaves Send uncovered")
+            XCTAssertTrue(screen.contains(frame), "\(label) is on screen")
+        }
+        XCTAssertGreaterThan(editor.frame.height, 300, "the Scratchpad is maximized")
     }
 
     func testDraftSendsWithEnterImagesGoToTheTerminalHistoryBrowsesAndStowHandsTheKeyboardOver() throws {
@@ -236,14 +284,20 @@ final class ScratchpadTests: XCTestCase {
         app.buttons["attachment-remove-1"].tap()
         XCTAssertTrue(app.otherElements["attachment-1"].waitForNonExistence(timeout: 3), "× removes it")
 
-        // Hold Send, then slide to the top option, Prev scratch: the editor shows the sent text again.
+        // Hold Send: the options stand in two columns of four, wholly above Send and above the Scratchpad's top border.
         let send = app.buttons["scratch-send"]
-        let center = send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        let shotDir = try Fixture.env("PMX_SHOT_DIR")
-        DispatchQueue.global().asyncAfter(deadline: .now() + 2.2) {
-            try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(shotDir)/scratch-4-menu.png"))
+        let frames = try optionFrames(app, shot: "scratch-4-menu")
+        XCTAssertEqual(Set(frames.keys).count, 8)
+        for (label, frame) in frames {
+            XCTAssertFalse(frame.isEmpty, "\(label) is on screen while Send is held")
+            XCTAssertLessThanOrEqual(frame.maxY, send.frame.minY, "\(label) leaves Send, under the finger, uncovered")
+            XCTAssertLessThan(frame.maxY, editor.frame.minY, "\(label) is above the Scratchpad's top border")
         }
-        center.press(forDuration: 1.2, thenDragTo: center.withOffset(CGVector(dx: 0, dy: -send.frame.height / 2 - 200)), withVelocity: .default, thenHoldForDuration: 2)
+        XCTAssertEqual(Set(frames.values.map { Int($0.minX.rounded()) }).count, 2, "two columns")
+        XCTAssertEqual(Set(frames.values.map { Int($0.minY.rounded()) }).count, 4, "four rows")
+        XCTAssertLessThan(try XCTUnwrap(frames["Prev scratch"]).minY, try XCTUnwrap(frames["Send and press Enter"]).minY, "the sends are the row nearest the finger")
+        // Slide onto the top-left option, Prev scratch: the editor shows the sent text again.
+        try choose("Prev scratch", from: frames, app)
         XCTAssertEqual(editor.value as? String, "clear; echo scratch_sent_$((6*7))", "Prev scratch shows the sent entry")
         try shot("scratch-4-prev")
 
