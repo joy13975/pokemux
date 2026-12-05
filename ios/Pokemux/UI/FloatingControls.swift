@@ -390,21 +390,12 @@ private struct WingsView: View {
     private func press(_ index: Int, _ wing: Wing) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { _ in
-                Diag.log("wing \(wing.name) changed pressed=\(String(describing: pressed)) session=\(model.activeSession != nil) connected=\(model.activeSession?.connected ?? false)")
                 guard pressed == nil, let session = model.activeSession else { return }
                 pressed = index
                 let mods = keyboard.modifiers.consume()
-                repeating = Task {
-                    var wait = 350
-                    while !Task.isCancelled {
-                        guard await deliver(wing, mods: mods, to: session) else { break }
-                        try? await Task.sleep(for: .milliseconds(wait))
-                        wait = 170
-                    }
-                }
+                repeating = Task { await KeyRepeat.run { await deliver(wing, mods: mods, to: session) } }
             }
             .onEnded { _ in
-                Diag.log("wing \(wing.name) ended pressed=\(String(describing: pressed))")
                 guard pressed == index else { return }
                 stop()
                 if !floating.latched { floating.closeWings() }
@@ -416,9 +407,7 @@ private struct WingsView: View {
     }
 
     private func deliver(_ wing: Wing, mods: [Modifier], to session: TerminalSession) async -> Bool {
-        let ok = await session.deliver(keys(wing, mods: mods))
-        Diag.log("wing \(wing.name) delivered=\(ok)")
-        return ok
+        await session.deliver(keys(wing, mods: mods))
     }
 
     private func send(_ wing: Wing, mods: [Modifier]) { keys(wing, mods: mods).forEach { model.activeSession?.send($0) } }

@@ -374,6 +374,11 @@ private struct ScratchEditor: UIViewRepresentable {
     let link: EditorLink
 
     final class TextView: UITextView {
+        override func resignFirstResponder() -> Bool {
+            let resigned = super.resignFirstResponder()
+            Diag.log("scratch editor resigned=\(resigned) from \(Thread.callStackSymbols.dropFirst().prefix(8).map { $0.split(separator: " ", omittingEmptySubsequences: true).dropFirst(3).prefix(2).joined(separator: " ") })")
+            return resigned
+        }
         var onBackspaceAtStart: () -> Void = {}
         var onEscape: () -> Void = {}
         var onImages: ([TerminalSession.Input]) -> Void = { _ in }

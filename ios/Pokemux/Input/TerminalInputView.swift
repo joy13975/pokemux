@@ -68,6 +68,7 @@ final class TerminalInputView: UIView, UITextInput {
     /// A resign that is not the view leaving the screen is the user hiding the keyboard.
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
+        Diag.log("terminal input resigned=\(resigned) leavingWindow=\(leavingWindow) from \(Thread.callStackSymbols.dropFirst().prefix(8).map { $0.split(separator: " ", omittingEmptySubsequences: true).dropFirst(3).prefix(2).joined(separator: " ") })")
         if resigned, !leavingWindow { keyboard?.wanted = false }
         return resigned
     }

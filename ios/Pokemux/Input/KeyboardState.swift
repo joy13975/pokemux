@@ -23,6 +23,7 @@ final class KeyboardState: ObservableObject {
         observers = [(UIResponder.keyboardWillShowNotification, true), (UIResponder.keyboardWillHideNotification, false)].map { name, shown in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
                 let height = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect)?.height ?? 0
+                Diag.log("keyboard \(shown ? "will show" : "will hide") height=\(height)")
                 MainActor.assumeIsolated { self?.visible = shown; if shown { self?.keyboardHeight = height } }
             }
         }

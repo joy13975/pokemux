@@ -195,6 +195,35 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertEqual(editor.frame.height, compact, accuracy: 2, "a release past 40 pt comes back to the compact size")
     }
 
+    /// With the keyboard out the pull still follows the finger one-to-one, and the grip stays under it.
+    func testPullingTheGripWithTheScratchpadKeyboardOutFollowsTheFinger() throws { try pullGripWithKeyboard(terminalKeyboard: false) }
+
+    /// The same when the terminal holds the keyboard.
+    func testPullingTheGripWithTheTerminalKeyboardOutFollowsTheFinger() throws { try pullGripWithKeyboard(terminalKeyboard: true) }
+
+    private func pullGripWithKeyboard(terminalKeyboard: Bool) throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        let grip = app.buttons["Scratchpad"], editor = app.textViews["scratch-text"]
+        if terminalKeyboard { app.buttons["Keyboard"].tap(); XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5)) }
+        grip.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 3))
+        if !terminalKeyboard { app.buttons["Keyboard"].tap() }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        let compact = editor.frame.height, gripBefore = grip.frame.midY
+        let start = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        let lock = NSLock(); var gripTops = [CGFloat](), heights = [CGFloat]()
+        let sampled = DispatchGroup()
+        DispatchQueue.global().async(group: sampled) {
+            for _ in 0..<12 { Thread.sleep(forTimeInterval: 0.25); let h = editor.frame.height, g = grip.frame.midY; lock.lock(); heights.append(h); gripTops.append(g); lock.unlock() }
+        }
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)), withVelocity: .slow, thenHoldForDuration: 1.5)
+        sampled.wait()
+        lock.lock(); defer { lock.unlock() }
+        XCTAssertTrue(heights.contains { abs($0 - (compact + 120)) < 6 }, "the editor is 120 pt taller while the finger is 120 pt up: \(heights)")
+        XCTAssertTrue(gripTops.contains { abs($0 - (gripBefore - 120)) < 6 }, "the grip stays under the finger, 120 pt up: before \(gripBefore), during \(gripTops)")
+    }
+
     /// Paste is one of the Send options: text goes into the draft at the cursor, an image becomes a thumbnail, an unreadable image gives its text.
     func testThePasteOptionInsertsTextOrAttachesImages() throws {
         UIPasteboard.general.items = []
