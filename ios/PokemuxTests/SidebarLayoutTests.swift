@@ -153,6 +153,15 @@ final class WorkspaceDropTests: XCTestCase {
         XCTAssertEqual(try WorkspaceDrop.plan(source: "g", moveGroup: true, target: .row("c", after: true), window: window)?.pinned, nil)
     }
 
+    func testAPinTheServerLeftUnchangedIsNotTaken() throws {
+        let window = try pinnedWindow()   // b is unpinned, a is pinned, group G is unpinned
+        XCTAssertFalse(WorkspaceDrop.pinApplied(WorkspaceDrop.Move(workspace: "b", group: nil, before: "g", moveGroup: false, pinned: true), in: window))
+        XCTAssertFalse(WorkspaceDrop.pinApplied(WorkspaceDrop.Move(workspace: "a", group: nil, before: "b", moveGroup: false, pinned: false), in: window))
+        XCTAssertFalse(WorkspaceDrop.pinApplied(WorkspaceDrop.Move(workspace: "g", group: nil, before: "a", moveGroup: true, pinned: true), in: window))
+        XCTAssertTrue(WorkspaceDrop.pinApplied(WorkspaceDrop.Move(workspace: "a", group: nil, before: "p", moveGroup: false, pinned: true), in: window))
+        XCTAssertTrue(WorkspaceDrop.pinApplied(WorkspaceDrop.Move(workspace: "b", group: nil, before: nil, moveGroup: false), in: window), "a move that asks for no pin has nothing to check")
+    }
+
     func testTheTreeReadsWhatIsPinned() throws {
         let window = try pinnedWindow()
         XCTAssertEqual(window.workspaces.filter(\.pinned).map(\.id), ["a", "p", "m1"])

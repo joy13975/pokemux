@@ -110,6 +110,13 @@ enum WorkspaceDrop {
         return move
     }
 
+    /// Whether the entry now has the pin the move asked for. A server that predates pinning moves it and leaves the pin as it was.
+    static func pinApplied(_ move: Move, in window: TreeWindow) -> Bool {
+        guard let asked = move.pinned else { return true }
+        let now = move.moveGroup ? window.groups.first { $0.anchor == move.workspace }?.isPinned : window.workspaces.first { $0.id == move.workspace }?.pinned
+        return now == asked
+    }
+
     private static func placement(source: String, moveGroup: Bool, target: Target, window: TreeWindow) -> Move? {
         func group(of id: String) -> TreeGroup? { window.groups.first { $0.contains(id) } }
         /// The top-level blocks in order: an ungrouped workspace, or a group's first workspace.

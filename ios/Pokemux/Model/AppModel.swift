@@ -381,6 +381,9 @@ final class AppModel: ObservableObject {
                                        "group_id": move.group as Any? ?? NSNull(), "before_workspace_id": move.before as Any? ?? NSNull(), "move_group": move.moveGroup]
             if let pinned = move.pinned { body["pinned"] = pinned }
             try await manage(body)
+            if let window = self.window, !WorkspaceDrop.pinApplied(move, in: window) {
+                toast("Moved, but the Mac's Pokemux did not change the pin. Restart it on the version that supports pinning.")
+            }
         } catch { toast(error.localizedDescription) }
     }
 
