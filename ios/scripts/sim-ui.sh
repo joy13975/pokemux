@@ -27,10 +27,17 @@ cmux send --workspace "$workspace" --surface "$shell" $'\x03' >/dev/null
 cmux send --workspace "$workspace" --surface "$shell" $'printf \'\\033[?1000l\\033[?1006l\\033[?1049l\'; clear\n' >/dev/null
 
 printf '%s' "pasted_clip_ok" | xcrun simctl pbcopy "$device"
+# A web server that records the links Safari opens, so a link test can compare the exact address.
+link_log="$(cd "$out" && pwd)/link-sink.log"; : > "$link_log"
+python3 scripts/link-sink.py 4599 "$link_log" & sink=$!
+trap 'kill $sink 2>/dev/null' EXIT
+# ONLY holds one or more space-separated Class or Class/test names, run in one xcodebuild so the app builds once.
+only=(); for name in ${ONLY:-KeyboardTests}; do only+=(-only-testing:PokemuxUITests/$name); done
+TEST_RUNNER_PMX_LINK_LOG="$link_log" TEST_RUNNER_PMX_LINK_PORT=4599 \
 TEST_RUNNER_PMX_ORIGIN="$origin" TEST_RUNNER_PMX_SESSION="$cookie" TEST_RUNNER_PMX_WORKSPACE="$workspace" TEST_RUNNER_PMX_SURFACE="$surface" \
 TEST_RUNNER_PMX_SHELL_SURFACE="$shell" TEST_RUNNER_PMX_DESKTOP_LOG="${PMX_FAKE_ENGINE_LOG:-}" \
 TEST_RUNNER_PMX_SHOT_DIR="$(cd "$out" && pwd)" \
-xcodebuild test -project Pokemux.xcodeproj -scheme PokemuxUI -only-testing:PokemuxUITests/${ONLY:-KeyboardTests} -destination "platform=iOS Simulator,id=$device" \
+xcodebuild test -project Pokemux.xcodeproj -scheme PokemuxUI "${only[@]}" -destination "platform=iOS Simulator,id=$device" \
   -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "error:|XCTAssert|TEST (SUCCEEDED|FAILED)|Test Case.*(passed|failed)" || true
 
 

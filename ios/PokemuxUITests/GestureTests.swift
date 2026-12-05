@@ -208,40 +208,53 @@ final class GestureTests: XCTestCase {
         app.typeText("printf '\\033[?1000l\\033[?1006l\\033[?1049l'\n")
     }
 
-    func testTappingALinkOpensItOnThePhone() throws {
-        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
-        let terminal = app.windows.firstMatch
-        Fixture.showKeyboard(app)
-        // Every line is the link, so the tap lands on one wherever the scroll position leaves the lines.
-        app.typeText("clear; for i in $(seq 60); do echo https://example.com/pokemux-link; done\n")
-        Thread.sleep(forTimeInterval: 2)
-        Fixture.hideKeyboard(app)
-        Thread.sleep(forTimeInterval: 1)
-        try shot("link-0-before")
-        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.4)).withOffset(CGVector(dx: 80, dy: 0)).tap()
-        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
-        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 10), "the link must open in Safari on the phone")
-        try shot("link-1-after-tap")
-        app.activate()
+    /// The paths Safari asked scripts/link-sink.py for, oldest first.
+    private func openedPaths() throws -> [String] {
+        let text = (try? String(contentsOfFile: try Fixture.env("PMX_LINK_LOG"), encoding: .utf8)) ?? ""
+        return text.split(separator: "\n").map(String.init).filter { $0.hasPrefix("/artifact/") }
     }
 
-    func testTappingTheSecondRowOfAWrappedLinkOpensTheWholeLink() throws {
+    /// Prints a link in the given shape, taps rows of it, and compares the address Safari asked for with the whole link every time.
+    private func tapsOpenTheWholeLink(shape: String, print command: String, taps: Int = 7) throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
-        let terminal = app.windows.firstMatch
+        let terminal = app.windows.firstMatch, port = try Fixture.env("PMX_LINK_PORT")
+        // 150 characters that differ from one another, so a cut, a repeat or a swap shows in the address.
+        let tail = (0..<15).map { "seg\($0)-\(String(repeating: String(UnicodeScalar(UInt8(97 + $0))), count: 4))" }.joined(separator: "/")
+        let expected = "/artifact/" + tail + "?x=1&y=2"
         Fixture.showKeyboard(app)
-        // The host is longer than a phone row, so the terminal wraps it; only the whole link has the tail label.
-        let head = String(repeating: "a", count: 60)
-        app.typeText("clear; for i in $(seq 40); do echo https://\(head).wrapped-tail.invalid/; done\n")
+        app.typeText("clear; U='http://localhost:\(port)\(expected)'; \(command)\n")
         Thread.sleep(forTimeInterval: 2)
         Fixture.hideKeyboard(app)
         Thread.sleep(forTimeInterval: 1)
-        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.4)).withOffset(CGVector(dx: 40, dy: 0)).tap()
+        try shot("link-\(shape)-0-before")
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
-        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 10), "a tap on a wrapped link must open it")
-        try shot("wrapped-link-after-tap")
-        let tail = safari.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'wrapped-tail' OR value CONTAINS 'wrapped-tail'")).firstMatch
-        XCTAssertTrue(tail.waitForExistence(timeout: 10), "Safari must show the whole link, not only its first row")
-        app.activate()
+        var seen = try openedPaths().count
+        for tap in 0..<taps {
+            terminal.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.24 + 0.043 * Double(tap))).withOffset(CGVector(dx: 24, dy: 0)).tap()
+            let deadline = Date().addingTimeInterval(20)
+            while try openedPaths().count == seen, Date() < deadline { Thread.sleep(forTimeInterval: 0.3) }
+            let paths = try openedPaths()
+            XCTAssertEqual(paths.count, seen + 1, "\(shape): tap \(tap) must open a link")
+            XCTAssertEqual(paths.last, expected, "\(shape): tap \(tap) must open the whole link")
+            seen = paths.count
+            if tap == 0 { try shot("link-\(shape)-1-after-tap") }
+            safari.terminate()
+            app.activate()
+            XCTAssertTrue(app.buttons["Keyboard"].waitForExistence(timeout: 10))
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+    }
+
+    func testTappingALinkThatTheTerminalWrapsOpensTheWholeLink() throws {
+        try tapsOpenTheWholeLink(shape: "soft", print: "for i in $(seq 14); do echo $U; done")
+    }
+
+    func testTappingALinkThatAProgramWrapsAtTheEdgeOpensTheWholeLink() throws {
+        try tapsOpenTheWholeLink(shape: "hard", print: "for i in $(seq 8); do echo $U | fold -w $COLUMNS; done")
+    }
+
+    func testTappingALinkThatAProgramWrapsAndIndentsOpensTheWholeLink() throws {
+        try tapsOpenTheWholeLink(shape: "indented", print: "for i in $(seq 8); do echo $U | fold -w $((COLUMNS-2)) | sed 's/^/  /'; done")
     }
 
     func testSymbolGlyphsDrawAsTextAndOnlyEmojiPresentationAsEmoji() throws {
