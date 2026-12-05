@@ -1,13 +1,21 @@
 import { execFile } from 'node:child_process';
 import { stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 const checkInterval = 5 * 60 * 1000;
 const observedOrigin = 'refs/pokemux/observed-origin';
+const subjectLimit = 8;
 
-export async function startUpdateChecker(cwd) {
+// npm sits next to the node that runs this server; a LaunchAgent's PATH may not hold either.
+async function npmCi(cwd) {
+  const bin = dirname(process.execPath);
+  await run(join(bin, 'npm'), ['ci'], { cwd, timeout: 10 * 60_000, killSignal: 'SIGKILL', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+}
+
+// A process whose parent is launchd is a LaunchAgent that comes back when it exits; any other has nothing to restart it.
+export async function startUpdateChecker(cwd, { supervised = process.ppid === 1, install = npmCi } = {}) {
   const git = async (...args) => {
     const { stdout } = await run('git', args, {
       cwd, timeout: 10_000, killSignal: 'SIGKILL',
@@ -63,8 +71,9 @@ export async function startUpdateChecker(cwd) {
       const [left, right] = (await git('rev-list', '--left-right', '--count',
         local + '...' + observed.revision)).split(/\s+/).map(Number);
       origin = { ...observed, commits: right, state: right ? (left ? 'diverged' : 'ahead') : 'current' };
+      if (origin.state === 'ahead') origin.subjects = (await git('log', '--format=%s', '-n', String(subjectLimit), local + '..' + observed.revision)).split('\n');
     }
-    return { running, local, origin };
+    return { running, local, origin, canRestart: supervised };
   }
 
   const listeners = new Set();
@@ -78,8 +87,28 @@ export async function startUpdateChecker(cwd) {
     }
   }
 
+  let applying = false;
+  // Brings the checkout to the origin commit the status showed and installs what changed since the running build; the caller restarts.
+  async function apply() {
+    if (!supervised) throw new Error('Pokemux cannot restart itself here; update it on the Mac.');
+    if (applying) throw new Error('Pokemux is already updating.');
+    applying = true;
+    try {
+      const { local, origin } = await check(true);
+      if (origin.state === 'diverged') throw new Error('Your Mac and origin both have commits the other is missing. Review the branches on your Mac.');
+      if (origin.state === 'ahead') await git('merge', '--ff-only', origin.revision);
+      else if (local === running) throw new Error('Pokemux is already running the latest commit.');
+      if (await git('diff', '--name-only', running, 'HEAD', '--', 'package.json', 'package-lock.json')) await install(cwd);
+    } catch (error) {
+      throw new Error(error.stderr?.trim() || error.message, { cause: error });
+    } finally {
+      applying = false;
+    }
+  }
+
   return {
     running,
+    apply,
     check: () => check(),
     // One fetch of origin every five minutes serves every open stream, and none runs while nobody listens.
     subscribe(listener) {

@@ -803,6 +803,49 @@ test('the update notice follows pushed status, honours Later per revision, and n
   assert.equal(paths.includes('/api/update-status'),false,'Foreground events no longer ask the server about updates');
  }finally{dom.window.close()}
 });
+test('the update notice offers to install and restart from the phone, shows progress, and reports a failure in the Updates dialog',async()=>{
+ const dom=terminal({},true,'r1'),w=dom.window,d=w.document,calls=[];
+ try{
+  const base=w.fetch;let failure=null,served;
+  w.fetch=async(path,options)=>{if(path==='/api/update'){calls.push(path);return failure?{ok:false,status:409,json:async()=>({error:failure})}:{ok:true,status:200,json:async()=>({restarting:true})}}if(path==='/api/update-status')return {ok:true,status:200,json:async()=>served};return base(path,options)};
+  const push=status=>{served={running:'r1',canRestart:true,...status};w.fixtureStream.handlers['update.status']({data:JSON.stringify(served)})};
+  const apply=d.getElementById('updateApply'),summary=()=>d.getElementById('updateSummary').textContent;
+
+  push({local:'r1',origin:{state:'ahead',ref:'refs/heads/main',revision:'r2',commits:2,subjects:['Fix the dock','Add paste']}});
+  assert.equal(apply.hidden,false);assert.equal(apply.textContent,'Update');assert.equal(summary(),'Update available');
+  d.getElementById('updateDetails').click();await new Promise(r=>w.setTimeout(r,0));
+  assert.match(d.getElementById('dialog').textContent,/Fix the dock[\s\S]*Add paste/,'the Updates dialog lists what is coming');
+  assert.doesNotMatch(d.getElementById('dialog').textContent,/Run these|git pull|npm ci/,'nothing is left for the user to run on the Mac');
+  d.getElementById('dialog').close();
+
+  failure='error: Your local changes would be overwritten';
+  apply.click();await new Promise(r=>w.setTimeout(r,0));
+  assert.match(d.getElementById('dialog').textContent,/Update failed[\s\S]*local changes would be overwritten/,'a failure stays on screen with its reason');
+  assert.equal(apply.disabled,false,'the update can be tried again');
+  d.getElementById('dialog').close();
+
+  failure=null;apply.click();await new Promise(r=>w.setTimeout(r,0));
+  assert.equal(summary(),'Restarting Pokemux…');assert.equal(apply.disabled,true);assert.deepEqual(calls,['/api/update','/api/update']);
+
+  push({local:'r2',canRestart:true,origin:{state:'current',ref:'refs/heads/main',revision:'r2',commits:0}});
+  push({local:'r2',running:'r1',canRestart:true,origin:{state:'current',ref:'refs/heads/main',revision:'r2',commits:0}});
+  assert.equal(summary(),'Restarting Pokemux…','a push during the restart does not undo the progress text');
+
+  const dom2=terminal({},true,'r1');
+  try{
+   const handler=dom2.window.fixtureStream.handlers['update.status'];
+   handler({data:JSON.stringify({running:'r1',local:'r2',canRestart:true,origin:{state:'current',ref:'refs/heads/main',revision:'r2',commits:0}})});
+   const doc=dom2.window.document;
+   assert.equal(doc.getElementById('updateSummary').textContent,'Restart to finish updating');assert.equal(doc.getElementById('updateApply').textContent,'Restart');
+   handler({data:JSON.stringify({running:'r1',local:'r2',canRestart:false,origin:{state:'current',ref:'refs/heads/main',revision:'r2',commits:0}})});
+   assert.equal(doc.getElementById('updateApply').hidden,true,'a process that cannot restart itself offers no button');
+   const status={running:'r1',local:'r2',canRestart:false,origin:{state:'current',ref:'refs/heads/main',revision:'r2',commits:0}};dom2.window.fetch=async()=>({ok:true,status:200,json:async()=>status});
+   doc.getElementById('updateDetails').click();await new Promise(r=>dom2.window.setTimeout(r,0));
+   assert.match(doc.getElementById('dialog').textContent,/Restart Pokemux on your Mac/,'it says what to do by hand');
+  }finally{dom2.window.close()}
+ }finally{dom.window.close()}
+});
+
 test('shared metadata updates render the received inventory without fetching it again',()=>{
  const dom=terminal(),w=dom.window,d=w.document;
  try{

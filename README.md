@@ -181,9 +181,15 @@ registration.
 ## Updates and troubleshooting
 
 - Pokemux shows an update notice when the Git origin has new commits or when
-  the Mac checkout has changed. Open **Details** for the next step, or use
-  **App menu → Updates** to check again. **Later** dismisses the current notice.
-- Update with `git pull --ff-only` and `npm ci`, then restart your LaunchAgent.
+  the Mac checkout has changed. **Update** (or **Restart**) pulls the new
+  commits, runs `npm ci` when the dependencies changed, and restarts the
+  server, all from the phone. Open the notice for the list of commits, or use
+  **App menu → Updates** to check again. The close button dismisses the
+  current notice.
+- Restarting itself needs the LaunchAgent from the setup steps: the server
+  exits and the LaunchAgent starts it again. A server started from a terminal
+  with `npm start` cannot do that; update it with `git pull --ff-only` and
+  `npm ci`, then start it again.
 - Keep `state/`: it contains your configuration, passkeys and login sessions.
   These files are private and ignored by Git.
 - If the page cannot connect, check that cmux is running, `cmux ping` succeeds,

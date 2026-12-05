@@ -3,12 +3,12 @@ import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 import { application } from '../server.mjs';
 
-async function listen(t, updates) {
+async function listen(t, updates, restart = () => {}) {
   const bridge = new EventEmitter();
   bridge.connected = true; bridge.connect = async () => {}; bridge.observeMetadata = () => {}; bridge.target = async () => {};
   bridge.watch = (_target, deliver) => { deliver({ format: 'cmux.render-grid.v1', full: true, render_epoch: 'e', render_revision: 1, rows: 1, columns: 4, row_spans: [] }); return () => {}; };
-  const auth = { require: () => ({ authenticated: true }), session: () => ({ authenticated: true }) };
-  const server = application({ bridge, auth, updates });
+  const auth = { require: () => ({ authenticated: true }), session: () => ({ authenticated: true }), sameOrigin: () => {} };
+  const server = application({ bridge, auth, updates, restart });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   auth.origin = 'http://127.0.0.1:' + server.address().port;
   t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
@@ -53,4 +53,25 @@ test('a failing update check is logged and leaves the stream open', async t => {
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.ok(errors.some(line => line.includes('origin unreachable')));
   await stream.return();
+});
+
+test('POST /api/update applies the update, answers, and only then restarts the process', async t => {
+  const order = [];
+  const updates = { running: 'a'.repeat(40), canRestart: true, check: async () => status('b'.repeat(40)), subscribe: () => () => {}, apply: async () => { order.push('apply'); } };
+  const origin = (await listen(t, updates, () => order.push('restart'))).replace(/\/api\/events.*/, '');
+  const response = await fetch(origin + '/api/update', { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: '{}' });
+  assert.deepEqual(await response.json(), { restarting: true });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.deepEqual(order, ['apply', 'restart']);
+});
+
+test('POST /api/update reports why it failed and does not restart', async t => {
+  t.mock.method(console, 'error', () => {});
+  const order = [];
+  const updates = { running: 'a'.repeat(40), canRestart: true, check: async () => status('b'.repeat(40)), subscribe: () => () => {}, apply: async () => { throw new Error('error: Your local changes would be overwritten'); } };
+  const origin = (await listen(t, updates, () => order.push('restart'))).replace(/\/api\/events.*/, '');
+  const response = await fetch(origin + '/api/update', { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: '{}' });
+  assert.equal(response.status, 409);
+  assert.match((await response.json()).error, /local changes would be overwritten/);
+  assert.deepEqual(order, []);
 });

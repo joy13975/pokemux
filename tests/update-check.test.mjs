@@ -39,7 +39,7 @@ test('checks the tracked origin branch, preserves the checkout, and detects a lo
   const revision = await commit(source, 'next', 'Improve the terminal');
   git(source, 'push', 'origin', 'testers');
   const available = await checker.check();
-  assert.deepEqual(available.origin, { state: 'ahead', ref: 'refs/heads/testers', revision, commits: 1 });
+  assert.deepEqual(available.origin, { state: 'ahead', ref: 'refs/heads/testers', revision, commits: 1, subjects: ['Improve the terminal'] });
   assert.equal(available.local, initial);
   assert.equal(git(checkout, 'rev-parse', 'HEAD'), initial);
   assert.equal(git(checkout, 'rev-parse', 'origin/testers'), initial);
@@ -81,11 +81,74 @@ test('subscribers get a fresh status every five minutes without waiting for the 
   git(source, 'push', 'origin', 'stable');
   t.mock.timers.tick(5 * 60 * 1000);
   await pending();
-  assert.deepEqual(statuses[0].origin, { state: 'ahead', ref: 'refs/heads/stable', revision, commits: 1 });
+  assert.deepEqual(statuses[0].origin, { state: 'ahead', ref: 'refs/heads/stable', revision, commits: 1, subjects: ['Improve the terminal'] });
   assert.equal(statuses[0].running, initial);
   leave();
   statuses.length = 0;
   t.mock.timers.tick(10 * 60 * 1000);
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(statuses.length, 0);
+});
+
+test('the status says whether this process would come back after a restart', async t => {
+  const { checkout } = await fixture(t);
+  assert.equal((await (await startUpdateChecker(checkout, { supervised: true })).check()).canRestart, true);
+  assert.equal((await (await startUpdateChecker(checkout, { supervised: false })).check()).canRestart, false);
+});
+
+test('applying fast-forwards to the origin commit the status showed and installs only when the dependencies changed', async t => {
+  const { source, checkout, commit } = await fixture(t);
+  const installs = [], install = async cwd => { installs.push(cwd); };
+  const checker = await startUpdateChecker(checkout, { supervised: true, install });
+  await commit(source, 'next', 'Improve the terminal');
+  git(source, 'push', 'origin', 'stable');
+  const target = await commit(source, 'more', 'Tidy the dock');
+  git(source, 'push', 'origin', 'stable');
+  await checker.apply();
+  assert.equal(git(checkout, 'rev-parse', 'HEAD'), target);
+  assert.deepEqual(installs, [], 'no dependency file changed');
+  assert.equal((await checker.check()).running, checker.running, 'the running build is still the old one until the restart');
+
+  const lock = await commit(source, 'package-lock.json', 'Add a dependency');
+  git(source, 'push', 'origin', 'stable');
+  await checker.apply();
+  assert.equal(git(checkout, 'rev-parse', 'HEAD'), lock);
+  assert.deepEqual(installs, [checkout], 'a changed lockfile since the running build is installed');
+});
+
+test('a checkout that was updated by hand is installed and restarted without another pull', async t => {
+  const { source, checkout, commit } = await fixture(t);
+  const installs = [], checker = await startUpdateChecker(checkout, { supervised: true, install: async cwd => { installs.push(cwd); } });
+  const revision = await commit(source, 'package.json', 'Add a dependency');
+  git(source, 'push', 'origin', 'stable');
+  git(checkout, 'pull', '--ff-only', 'origin', 'stable');
+  await checker.apply();
+  assert.deepEqual(installs, [checkout]);
+  assert.equal(git(checkout, 'rev-parse', 'HEAD'), revision);
+});
+
+test('applying refuses when there is nothing to apply, when the branches differ, or when the checkout has changes in the way', async t => {
+  const { source, checkout, commit } = await fixture(t);
+  const checker = await startUpdateChecker(checkout, { supervised: true, install: async () => {} });
+  await assert.rejects(checker.apply(), /already running the latest/);
+  await commit(checkout, 'mine', 'Local change');
+  await commit(source, 'theirs', 'Remote change');
+  git(source, 'push', 'origin', 'stable');
+  await assert.rejects(checker.apply(), /Your Mac and origin both have commits/);
+  git(checkout, 'reset', '--hard', 'HEAD~1');
+  const dirty = await startUpdateChecker(checkout, { supervised: true, install: async () => {} });
+  await writeFile(join(checkout, 'theirs'), 'uncommitted');
+  await assert.rejects(dirty.apply(), /theirs/, 'git says which file is in the way');
+});
+
+test('only one update runs at a time and a process that cannot be restarted refuses to start one', async t => {
+  const { source, checkout, commit } = await fixture(t);
+  let release; const held = new Promise(resolve => { release = resolve; });
+  const checker = await startUpdateChecker(checkout, { supervised: true, install: () => held });
+  await commit(source, 'package-lock.json', 'Add a dependency');
+  git(source, 'push', 'origin', 'stable');
+  const first = checker.apply();
+  await assert.rejects(checker.apply(), /already updating/);
+  release(); await first;
+  await assert.rejects((await startUpdateChecker(checkout, { supervised: false })).apply(), /cannot restart itself/);
 });

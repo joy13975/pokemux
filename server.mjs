@@ -69,7 +69,7 @@ function eventOutput(req, res) {
   return compressor;
 }
 
-export function application({ bridge, auth, updates, desktop = new DesktopEngine({ origin: auth.origin }) }) {
+export function application({ bridge, auth, updates, desktop = new DesktopEngine({ origin: auth.origin }), restart = () => process.kill(process.pid, 'SIGTERM') }) {
   const streams = new Set();
   bridge.on('event', frame => {
     for (const stream of streams) {
@@ -126,6 +126,16 @@ export function application({ bridge, auth, updates, desktop = new DesktopEngine
             console.error('Pokemux update check failed:', error.message);
             throw new RequestError(502, 'Could not check for updates on the Mac.');
           }
+        }
+        if (req.method === 'POST' && path === '/api/update') {
+          if (!updates) throw new RequestError(409, 'Pokemux is not installed from a Git clone.');
+          try { await updates.apply(); }
+          catch (error) {
+            console.error('Pokemux update failed:', error.message);
+            throw new RequestError(409, error.message);
+          }
+          res.once('finish', restart);
+          return json({ restarting: true });
         }
         if (req.method === 'POST' && path === '/api/connect') { await bridge.connect(); return json({ connected: true }); }
         if (req.method === 'GET' && path === '/api/events') { await bridge.connect(); bridge.observeMetadata(); }
