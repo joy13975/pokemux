@@ -61,7 +61,7 @@ final class ScratchpadAttachmentTests: XCTestCase {
     private func scratchpad(attaching shades: [CGFloat] = []) -> (Scratchpad, [UUID]) {
         UserDefaults.standard.removeObject(forKey: Scratchpad.defaultsKey)
         let scratchpad = Scratchpad()
-        for shade in shades { XCTAssertTrue(scratchpad.attach(png(shade), type: "image/png")) }
+        for shade in shades { XCTAssertTrue(scratchpad.attach(png(shade))) }
         return (scratchpad, scratchpad.attachments.map(\.id))
     }
 
@@ -84,7 +84,7 @@ final class ScratchpadAttachmentTests: XCTestCase {
 
     func testBytesThatAreNotAnImageAreRefused() {
         let (pad, _) = scratchpad()
-        XCTAssertFalse(pad.attach(Data("not an image".utf8), type: "image/png"))
+        XCTAssertFalse(pad.attach(Data("not an image".utf8)))
         XCTAssertTrue(pad.attachments.isEmpty)
     }
 
@@ -93,7 +93,7 @@ final class ScratchpadAttachmentTests: XCTestCase {
         let screenshot = UIGraphicsImageRenderer(size: CGSize(width: 1206, height: 2622)).pngData { context in
             UIColor.darkGray.setFill(); context.fill(CGRect(x: 0, y: 0, width: 1206, height: 2622))
         }
-        XCTAssertTrue(pad.attach(screenshot, type: "image/png"))
+        XCTAssertTrue(pad.attach(screenshot))
         let thumbnail = try XCTUnwrap(pad.attachments.first?.thumbnail)
         let pixels = CGSize(width: thumbnail.size.width * thumbnail.scale, height: thumbnail.size.height * thumbnail.scale)
         XCTAssertEqual(min(pixels.width, pixels.height), Scratchpad.thumbnailShortSide, accuracy: 1, "the tile shows the middle of the image at 4 pixels per point")
@@ -110,9 +110,28 @@ final class ScratchpadAttachmentTests: XCTestCase {
         CGImageDestinationAddImage(destination, image, nil)
         XCTAssertTrue(CGImageDestinationFinalize(destination))
         let (pad, _) = scratchpad()
-        XCTAssertTrue(pad.attach(tiff as Data, type: "image/tiff"))
+        XCTAssertTrue(pad.attach(tiff as Data))
         XCTAssertEqual(pad.attachments.first?.type, "image/png")
         XCTAssertEqual(pad.attachments.first?.data.prefix(4), Data([0x89, 0x50, 0x4E, 0x47]))
+    }
+
+    func testTheTypeSentWithAnImageIsTheOneItsBytesHaveWhateverItWasLabelled() throws {
+        let jpeg = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).jpegData(withCompressionQuality: 0.8) { $0.fill(CGRect(x: 0, y: 0, width: 8, height: 8)) })
+        let (pad, _) = scratchpad()
+        XCTAssertTrue(pad.attach(jpeg))
+        XCTAssertEqual(pad.attachments.first?.type, "image/jpeg", "the server refuses an image whose label differs from its bytes")
+        XCTAssertEqual(pad.attachments.first?.data, jpeg)
+    }
+
+    func testWhenAnImageIsRefusedNeitherTheTextNorEnterGoesAndTheDraftStays() async {
+        let target = Target()
+        target.succeeds = false
+        let (pad, _) = scratchpad(attaching: [0.2, 0.8])
+        pad.text = "look at these"
+        await pad.send(to: target, pressEnter: true, keyboard: KeyboardState())
+        XCTAssertEqual(target.delivered, [[.image(png(0.2), type: "image/png"), .image(png(0.8), type: "image/png")]])
+        XCTAssertEqual(pad.attachments.count, 2)
+        XCTAssertEqual(pad.text, "look at these")
     }
 
     func testAnAttachmentAloneCanBeSentButNothingAtAllCannot() {
@@ -131,7 +150,7 @@ final class ScratchpadAttachmentTests: XCTestCase {
         pad.move(ids[1], before: ids[0])
         pad.text = "look at these"
         await pad.send(to: target, pressEnter: true, keyboard: KeyboardState())
-        XCTAssertEqual(target.delivered, [[.image(png(0.9), type: "image/png"), .image(png(0.1), type: "image/png"), .paste("look at these"), .key("Enter")]])
+        XCTAssertEqual(target.delivered, [[.image(png(0.9), type: "image/png"), .image(png(0.1), type: "image/png")], [.paste("look at these"), .key("Enter")]])
         XCTAssertTrue(pad.attachments.isEmpty)
         XCTAssertEqual(pad.text, "")
     }
@@ -195,7 +214,7 @@ final class ScratchpadTabTests: XCTestCase {
         let target = SlowTarget(); target.releaseAtOnce = true
         pad.show(tab: "a"); pad.text = "sent in a"
         await pad.send(to: target, pressEnter: false, keyboard: KeyboardState())
-        XCTAssertTrue(pad.attach(png(), type: "image/png"))
+        XCTAssertTrue(pad.attach(png()))
         pad.show(tab: "b")
         XCTAssertEqual(pad.history, ScratchpadHistory(), "another tab's history is not browsable here")
         XCTAssertTrue(pad.attachments.isEmpty)
@@ -207,7 +226,7 @@ final class ScratchpadTabTests: XCTestCase {
     func testDraftsSurviveARestartButAttachmentsDoNot() {
         let pad = fresh()
         pad.show(tab: "a"); pad.text = "alpha"
-        XCTAssertTrue(pad.attach(png(), type: "image/png"))
+        XCTAssertTrue(pad.attach(png()))
         pad.show(tab: "b"); pad.text = "beta"
         pad.save()
         let restarted = Scratchpad()
@@ -221,10 +240,13 @@ final class ScratchpadTabTests: XCTestCase {
     func testASendThatFinishesAfterASwitchClearsTheTabItWasSentFrom() async {
         let pad = fresh(), target = SlowTarget()
         pad.show(tab: "a"); pad.text = "sent from a"
-        XCTAssertTrue(pad.attach(png(), type: "image/png"))
+        XCTAssertTrue(pad.attach(png()))
         let sending = Task { await pad.send(to: target, pressEnter: true, keyboard: KeyboardState()) }
         while target.release == nil { await Task.yield() }
         pad.show(tab: "b"); pad.text = "typed in b"
+        // The images are delivered first and the words and Enter after them: two deliveries to let go.
+        target.release?.resume(); target.release = nil
+        while target.release == nil { await Task.yield() }
         target.release?.resume()
         await sending.value
         XCTAssertEqual(pad.text, "typed in b", "the tab on screen is untouched")

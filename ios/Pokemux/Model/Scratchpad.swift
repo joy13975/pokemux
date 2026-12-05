@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Saved Scratchpad entries, the current draft included, as the web client keeps them (`{"entries":[...],"index":n}`).
 struct ScratchpadHistory: Codable, Equatable {
@@ -133,17 +134,19 @@ final class Scratchpad: ObservableObject {
     /// What the server takes for an image upload (input.md INPUT-94); anything else iOS can read, such as a HEIC photo, goes as PNG.
     private static let uploadTypes: Set<String> = ["image/png", "image/jpeg", "image/gif", "image/webp"]
 
-    /// Adds an image to the end of the strip; false when the bytes are not an image iOS can read.
-    func attach(_ data: Data, type: String) -> Bool {
+    /// Adds an image to the end of the strip; false when the bytes are not an image iOS can read. The type sent is the one the bytes
+    /// have, because the server refuses an image whose label differs from them and a label from the clipboard or a file name can.
+    func attach(_ data: Data) -> Bool {
         guard let image = UIImage(data: data) else { return false }
         let shrink = min(1, Self.thumbnailShortSide / min(image.size.width, image.size.height))
         guard let thumbnail = image.preparingThumbnail(of: CGSize(width: (image.size.width * shrink).rounded(), height: (image.size.height * shrink).rounded())) else { return false }
-        var data = data, type = type
-        if !Self.uploadTypes.contains(type) {
+        var data = data
+        var type = CGImageSourceCreateWithData(data as CFData, nil).flatMap(CGImageSourceGetType).flatMap { UTType($0 as String)?.preferredMIMEType }
+        if type.map(Self.uploadTypes.contains) != true {
             guard let png = image.pngData() else { return false }
             data = png; type = "image/png"
         }
-        attachments.append(ScratchpadAttachment(data: data, type: type, thumbnail: thumbnail))
+        attachments.append(ScratchpadAttachment(data: data, type: type!, thumbnail: thumbnail))
         return true
     }
 
@@ -190,8 +193,11 @@ final class Scratchpad: ObservableObject {
         _ = keyboard.modifiers.consume()
         let sent = text, from = history.index, sentAttachments = attachments, sentTab = tab
         sending = true
-        let inputs = sentAttachments.map { TerminalSession.Input.image($0.data, type: $0.type) } + (sent.isEmpty ? [] : [.paste(sent)]) + (pressEnter ? [.key("Enter")] : [])
-        let delivered = await session.deliver(inputs)
+        // The words and Enter go only once every image has reached the terminal, so a refused image leaves nothing half sent.
+        let words: [TerminalSession.Input] = (sent.isEmpty ? [] : [.paste(sent)]) + (pressEnter ? [.key("Enter")] : [])
+        var delivered = true
+        if !sentAttachments.isEmpty { delivered = await session.deliver(sentAttachments.map { .image($0.data, type: $0.type) }) }
+        if delivered, !words.isEmpty { delivered = await session.deliver(words) }
         sending = false
         guard delivered else { return }
         // The user may have moved to another tab while the send was running; the tab it was sent from is the one that changes.

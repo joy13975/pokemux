@@ -134,7 +134,7 @@ private struct ScratchEditorRow: View {
             Task {
                 for item in items {
                     guard let data = try? await item.loadTransferable(type: Data.self) else { model.toast("Could not read that photo"); continue }
-                    attach(data, type: item.supportedContentTypes.first { $0.conforms(to: .image) }?.preferredMIMEType ?? "image/png")
+                    attach(data)
                 }
             }
         }
@@ -143,14 +143,14 @@ private struct ScratchEditorRow: View {
                 for url in try result.get() {
                     guard url.startAccessingSecurityScopedResource() else { model.toast("Could not open \(url.lastPathComponent)"); continue }
                     defer { url.stopAccessingSecurityScopedResource() }
-                    attach(try Data(contentsOf: url), type: UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "image/png")
+                    attach(try Data(contentsOf: url))
                 }
             } catch { model.toast(error.localizedDescription) }
         }
     }
 
-    private func attach(_ data: Data, type: String) {
-        if !scratchpad.attach(data, type: type) { model.toast("That is not an image") }
+    private func attach(_ data: Data) {
+        if !scratchpad.attach(data) { model.toast("That is not an image") }
     }
 }
 
@@ -469,7 +469,7 @@ private struct ScratchEditor: UIViewRepresentable {
         view.onUnreadableImage = { [model] in model.toast("Could not read the image on the clipboard") }
         view.onImages = { [model, keyboard, scratchpad] images in
             _ = keyboard.modifiers.consume()
-            for case .image(let data, let type) in images where !scratchpad.attach(data, type: type) { model.toast("That is not an image") }
+            for case .image(let data, _) in images where !scratchpad.attach(data) { model.toast("That is not an image") }
         }
         // Focus follows the model; a stow that hands the keyboard to the terminal leaves the terminal to take first responder.
         if scratchpad.editing, !view.isFirstResponder, view.window != nil { view.becomeFirstResponder() }

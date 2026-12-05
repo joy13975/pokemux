@@ -82,6 +82,22 @@ final class ScratchpadTests: XCTestCase {
         try shot("attach-3-sent")
     }
 
+    /// A JPEG that the clipboard labels as PNG, beside a real PNG and words, sends whole: both images reach the terminal, then the words and Enter.
+    func testAMislabelledImageBesideAnotherAndWordsIsSentWhole() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        app.buttons["Scratchpad"].tap()
+        app.buttons["Keyboard"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        let jpeg = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).jpegData(withCompressionQuality: 0.8) { UIColor.red.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 40, height: 40)) }
+        UIPasteboard.general.items = [[UTType.png.identifier: jpeg], [UTType.png.identifier: solid(0.4)], [UTType.utf8PlainText.identifier: "mixed-media-words"]]
+        pasteIntoEditor(app)
+        XCTAssertTrue(app.otherElements["attachment-2"].waitForExistence(timeout: 5))
+        app.buttons["scratch-send"].tap()
+        XCTAssertTrue(app.otherElements["attachment-1"].waitForNonExistence(timeout: 20), "a delivered send clears the strip")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'matching content type'")).firstMatch.exists, "no refusal")
+        try shot("attach-4-mislabelled")
+    }
+
     /// Another app changing the clipboard is seen when the user comes back to Pokemux, so the test does the same trip.
     private func returnToApp(_ app: XCUIApplication) {
         XCUIDevice.shared.press(.home)
