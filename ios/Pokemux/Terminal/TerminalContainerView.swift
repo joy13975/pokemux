@@ -11,7 +11,6 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     private var fitTimer: Timer?
     private var pinToBottomOnRender = false
     private var keyboardWasWanted = false
-    private var restingSize: (width: CGFloat, height: CGFloat)?
     /// True while the Scratchpad is open.
     var holdFit: () -> Bool = { false }
     var onSwipe: ((Swipe, CGFloat) -> Void)?
@@ -233,6 +232,8 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
             input.keyboard?.panelOpen = false
             session?.followsCursor = false
         }
+        // A new touch drops the wheel steps still waiting to be sent (GEST-59).
+        if recognizer === tap { session?.dropQueuedScrolls() }
         // A press anywhere outside the handles and Copy closes the selection and is not also a terminal tap (TERM-118).
         if recognizer === tap, isSelecting, !(touch.view?.isDescendant(of: overlay ?? nativeSelection) ?? false) { suppressTap = true; closeSelection() }
         return true
@@ -412,13 +413,12 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     /// (TERM-126). While the Scratchpad is open it is not recomputed, except for the first measurement and a changed Text size (TERM-127).
     private func reportViewport() {
         guard let session, bounds.width > 0, bounds.height > 0 else { return }
-        let held = holdFit() && session.hasWantedSize
-        if held, fittedTextSize == textSize { return }
+        if holdFit(), session.hasWantedSize, fittedTextSize == textSize { return }
         var height = bounds.height
-        if input.keyboard?.visible == true || held {
-            if let rest = restingSize, rest.width == bounds.width { height = rest.height } else { height += input.keyboard?.keyboardHeight ?? 0 }
+        if input.keyboard?.visible == true || holdFit() {
+            if let rest = session.sizing.resting, rest.width == bounds.width { height = rest.height } else { height += input.keyboard?.keyboardHeight ?? 0 }
         } else {
-            restingSize = (bounds.width, bounds.height)
+            session.sizing.resting = bounds.size
         }
         fittedTextSize = textSize
         let base = TerminalCanvasView.metrics(forSize: textSize)

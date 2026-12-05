@@ -100,3 +100,39 @@ final class FirstStreamTests: XCTestCase {
         tab.deactivate()
     }
 }
+
+/// terminal.md TERM-126, TERM-127: a tab opened while the keyboard or the Scratchpad covers part of the terminal asks for the size the
+/// uncovered terminal has, not a size guessed from the covered area.
+@MainActor
+final class CoveredTabFitTests: XCTestCase {
+    private var windows = [UIWindow]()
+
+    private func measure(_ sizing: PhoneSizing, height: CGFloat, keyboard: KeyboardState, scratchpadOpen: Bool = false) -> StreamFit? {
+        let session = TerminalSession(client: PokemuxClient(origin: URL(string: "http://localhost:1")!), sizing: sizing, workspace: "w", surface: "s", onTree: { _ in }, onSignedOut: {})
+        let view = TerminalContainerView(frame: CGRect(x: 0, y: 0, width: 300, height: height))
+        view.session = session
+        view.input.keyboard = keyboard
+        view.holdFit = { scratchpadOpen }
+        let window = UIWindow(frame: view.frame)
+        window.addSubview(view)
+        windows.append(window)
+        sizing.known = nil
+        view.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        return sizing.known
+    }
+
+    func testATabOpenedWithTheKeyboardUpAsksForTheSizeTheUncoveredTerminalHas() throws {
+        let sizing = PhoneSizing(), keyboard = KeyboardState()
+        let resting = try XCTUnwrap(measure(sizing, height: 400, keyboard: keyboard))
+        NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil, userInfo: [UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: 0, width: 300, height: 100)])
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(measure(sizing, height: 270, keyboard: keyboard), resting, "the area above the keyboard plus the keyboard is not the resting terminal")
+    }
+
+    func testATabOpenedWithTheScratchpadOpenAsksForTheSizeTheUncoveredTerminalHas() throws {
+        let sizing = PhoneSizing(), keyboard = KeyboardState()
+        let resting = try XCTUnwrap(measure(sizing, height: 400, keyboard: keyboard))
+        XCTAssertEqual(measure(sizing, height: 200, keyboard: keyboard, scratchpadOpen: true), resting)
+    }
+}

@@ -7,6 +7,8 @@ final class PhoneSizing {
     private var generation = 0
     /// The phone size the layout last asked for, which later streams and new tabs carry (TERM-141, TERM-143).
     var known: StreamFit?
+    /// The size of the terminal area when nothing covers it, which a tab opened under the keyboard or the Scratchpad fits to (TERM-126).
+    var resting: CGSize?
 
     func next() -> Int { generation += 1; return generation }
 
