@@ -184,7 +184,7 @@ private struct AttachmentStrip: View {
     }
 
     private func thumbnail(_ attachment: ScratchpadAttachment, number: Int) -> some View {
-        Image(uiImage: attachment.thumbnail).resizable().scaledToFill()
+        Image(uiImage: attachment.thumbnail).resizable().interpolation(.high).scaledToFill()
             .frame(width: Self.tile, height: Self.tile).clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line, lineWidth: 1))
             .overlay(alignment: .topTrailing) {
@@ -339,6 +339,62 @@ private struct ScratchEditor: UIViewRepresentable {
         var onBackspaceAtStart: () -> Void = {}
         var onEscape: () -> Void = {}
         var onImages: ([TerminalSession.Input]) -> Void = { _ in }
+        var onUnreadableImage: () -> Void = {}
+
+        /// The system Paste button: its tap is the user's consent, so it never asks "Allow Paste". It is in the editor only while the clipboard holds text or an image.
+        private lazy var pasteControl: UIPasteControl = {
+            let configuration = UIPasteControl.Configuration()
+            configuration.displayMode = .iconOnly
+            configuration.cornerStyle = .capsule
+            configuration.baseBackgroundColor = UIColor(Theme.chrome)
+            configuration.baseForegroundColor = UIColor(Theme.ink)
+            let control = UIPasteControl(configuration: configuration)
+            control.target = self
+            control.accessibilityLabel = "Paste into the Scratchpad"
+            control.accessibilityIdentifier = "scratch-paste"
+            return control
+        }()
+
+        override init(frame: CGRect, textContainer: NSTextContainer?) {
+            super.init(frame: frame, textContainer: textContainer)
+            pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.image.identifier, UTType.text.identifier])
+            refreshPasteControl()
+            for name in [UIPasteboard.changedNotification, UIApplication.didBecomeActiveNotification] {
+                NotificationCenter.default.addObserver(self, selector: #selector(refreshPasteControl), name: name, object: nil)
+            }
+        }
+
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not loaded from a storyboard") }
+
+        private static let pasteSide: CGFloat = 44
+        private var clipboardHasContent = false
+
+        @objc private func refreshPasteControl() {
+            clipboardHasContent = UIPasteboard.general.hasStrings || UIPasteboard.general.hasImages
+            setNeedsLayout()
+        }
+
+        /// The button sits at the bottom of the visible editor, left of the paperclip, wherever the text has scrolled to. It is taken out of
+        /// the view tree, not hidden, while the clipboard is empty or the editor is closed: a hidden paste control still answers taps and accessibility.
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard clipboardHasContent, !bounds.isEmpty else { return pasteControl.removeFromSuperview() }
+            if pasteControl.superview !== self { addSubview(pasteControl) }
+            pasteControl.frame = CGRect(x: bounds.width - 40 - 6 - Self.pasteSide, y: contentOffset.y + bounds.height - Self.pasteSide - 2, width: Self.pasteSide, height: Self.pasteSide)
+            bringSubviewToFront(pasteControl)
+        }
+
+        override func paste(itemProviders: [NSItemProvider]) {
+            let images = itemProviders.filter { $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }
+            guard !images.isEmpty else { return super.paste(itemProviders: itemProviders) }
+            Task { @MainActor in
+                var held = [TerminalSession.Input]()
+                for provider in images {
+                    if let image = await Clipboard.image(from: provider) { held.append(image) } else { onUnreadableImage() }
+                }
+                if !held.isEmpty { onImages(held) }
+            }
+        }
 
         override func deleteBackward() {
             if selectedRange == NSRange(location: 0, length: 0), markedTextRange == nil { onBackspaceAtStart() } else { super.deleteBackward() }
@@ -401,6 +457,7 @@ private struct ScratchEditor: UIViewRepresentable {
         if view.text != scratchpad.text { view.attributedText = NSAttributedString(string: scratchpad.text, attributes: attributes) }
         view.onBackspaceAtStart = { [model, keyboard] in model.inputTarget?.send(.key(InputRouting.key("Backspace", modifiers: keyboard.modifiers.consume()))) }
         view.onEscape = { [scratchpad, keyboard] in scratchpad.stow(keyboard: keyboard) }
+        view.onUnreadableImage = { [model] in model.toast("That is not an image") }
         view.onImages = { [model, keyboard, scratchpad] images in
             _ = keyboard.modifiers.consume()
             for case .image(let data, let type) in images where !scratchpad.attach(data, type: type) { model.toast("That is not an image") }

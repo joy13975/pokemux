@@ -21,6 +21,17 @@ final class ScratchpadTests: XCTestCase {
         }
     }
 
+    /// A phone-sized picture of fine text, which shows at once whether a thumbnail was made from enough pixels.
+    private func screenshotLike() -> UIImage {
+        let format = UIGraphicsImageRendererFormat(); format.scale = 3
+        return UIGraphicsImageRenderer(size: CGSize(width: 402, height: 874), format: format).image { _ in
+            UIColor.black.setFill(); UIRectFill(CGRect(x: 0, y: 0, width: 402, height: 874))
+            for row in 0..<40 {
+                ("The quick brown fox jumps over the lazy dog" as NSString).draw(at: CGPoint(x: 4, y: 100 + CGFloat(row) * 12), withAttributes: [.font: UIFont.monospacedSystemFont(ofSize: 7, weight: .regular), .foregroundColor: UIColor.white])
+            }
+        }
+    }
+
     /// The brightness of the middle of an element, read from its screenshot.
     private func shade(_ element: XCUIElement) throws -> CGFloat {
         let image = try XCTUnwrap(element.screenshot().image.cgImage)
@@ -69,6 +80,46 @@ final class ScratchpadTests: XCTestCase {
         app.buttons["scratch-send"].tap()
         XCTAssertTrue(first.waitForNonExistence(timeout: 20), "a delivered send clears the strip")
         try shot("attach-3-sent")
+    }
+
+    /// Another app changing the clipboard is seen when the user comes back to Pokemux, so the test does the same trip.
+    private func returnToApp(_ app: XCUIApplication) {
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(app.buttons["Keyboard"].waitForExistence(timeout: 10))
+    }
+
+    /// With something on the clipboard the editor shows its own Paste button, so there is no hold-and-wait for the system menu.
+    func testAPasteButtonAppearsWithClipboardContentAndInsertsTextOrAttachesImages() throws {
+        UIPasteboard.general.items = []
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        app.buttons["Scratchpad"].tap()
+        let paste = app.buttons["scratch-paste"], editor = app.textViews["scratch-text"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertTrue(paste.waitForNonExistence(timeout: 5), "an empty clipboard shows no Paste button")
+
+        UIPasteboard.general.string = "from the clipboard"
+        returnToApp(app)
+        XCTAssertTrue(paste.waitForExistence(timeout: 5), "text on the clipboard shows the button")
+        try shot("paste-0-button")
+        paste.tap()
+        XCTAssertEqual(editor.value as? String, "from the clipboard", "the tap inserts the text at once")
+        XCTAssertFalse(app.alerts.firstMatch.exists, "no Allow Paste prompt")
+
+        UIPasteboard.general.image = screenshotLike()
+        returnToApp(app)
+        XCTAssertTrue(paste.waitForExistence(timeout: 5))
+        paste.tap()
+        XCTAssertTrue(app.otherElements["attachment-1"].waitForExistence(timeout: 5), "an image on the clipboard becomes a thumbnail")
+        XCTAssertEqual(editor.value as? String, "from the clipboard", "the draft is unchanged")
+        try shot("paste-1-image")
+
+        UIPasteboard.general.items = []
+        app.buttons["attachment-remove-1"].tap()
+        editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 18))
+        XCTAssertEqual(editor.value as? String ?? "", "", "the draft is left empty for the next test")
+        returnToApp(app)
+        XCTAssertTrue(paste.waitForNonExistence(timeout: 5), "an emptied clipboard takes the button away again")
     }
 
     func testDraftSendsWithEnterImagesGoToTheTerminalHistoryBrowsesAndStowHandsTheKeyboardOver() throws {

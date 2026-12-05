@@ -88,6 +88,21 @@ final class ScratchpadAttachmentTests: XCTestCase {
         XCTAssertTrue(pad.attachments.isEmpty)
     }
 
+    func testAThumbnailKeepsEnoughPixelsToStaySharpWhenCroppedToTheTile() throws {
+        let (pad, _) = scratchpad()
+        let screenshot = UIGraphicsImageRenderer(size: CGSize(width: 1206, height: 2622)).pngData { context in
+            UIColor.darkGray.setFill(); context.fill(CGRect(x: 0, y: 0, width: 1206, height: 2622))
+        }
+        XCTAssertTrue(pad.attach(screenshot, type: "image/png"))
+        let thumbnail = try XCTUnwrap(pad.attachments.first?.thumbnail)
+        let pixels = CGSize(width: thumbnail.size.width * thumbnail.scale, height: thumbnail.size.height * thumbnail.scale)
+        XCTAssertEqual(min(pixels.width, pixels.height), Scratchpad.thumbnailShortSide, accuracy: 1, "the tile shows the middle of the image at 4 pixels per point")
+        XCTAssertEqual(pixels.width / pixels.height, 1206.0 / 2622.0, accuracy: 0.01, "the shape is kept")
+        let small = scratchpad(attaching: [0.5]).0.attachments[0].thumbnail
+        let original = try XCTUnwrap(UIImage(data: png(0.5)))
+        XCTAssertEqual(small.size.width * small.scale, original.size.width * original.scale, "a small image is not enlarged")
+    }
+
     func testAnImageOfATypeTheServerRefusesIsHeldAsPNG() throws {
         let image = try XCTUnwrap(UIImage(data: png(0.4))?.cgImage)
         let tiff = NSMutableData()

@@ -7,12 +7,27 @@ enum Clipboard {
     static func images(from board: UIPasteboard) -> [TerminalSession.Input] {
         (0..<board.numberOfItems).compactMap { index in
             let set = IndexSet(integer: index)
-            let types = (board.types(forItemSet: set)?.first ?? []).filter { UTType($0)?.conforms(to: .image) == true }
-            guard let type = types.first(where: { $0 == UTType.png.identifier }) ?? types.first,
+            guard let type = imageType(in: board.types(forItemSet: set)?.first ?? []),
                   let data = board.data(forPasteboardType: type, inItemSet: set)?.first as? Data,
                   let mime = UTType(type)?.preferredMIMEType
             else { return nil }
             return .image(data, type: mime)
+        }
+    }
+
+    /// The image type to read from an item's types: PNG when offered, else the first image type.
+    private static func imageType(in types: [String]) -> String? {
+        let images = types.filter { UTType($0)?.conforms(to: .image) == true }
+        return images.first(where: { $0 == UTType.png.identifier }) ?? images.first
+    }
+
+    /// An image held by a paste control's item provider, nil when it holds none or cannot be read.
+    static func image(from provider: NSItemProvider) async -> TerminalSession.Input? {
+        guard let type = imageType(in: provider.registeredTypeIdentifiers), let mime = UTType(type)?.preferredMIMEType else { return nil }
+        return await withCheckedContinuation { continuation in
+            provider.loadDataRepresentation(forTypeIdentifier: type) { data, _ in
+                continuation.resume(returning: data.map { .image($0, type: mime) })
+            }
         }
     }
 

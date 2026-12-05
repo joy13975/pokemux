@@ -92,13 +92,16 @@ final class Scratchpad: ObservableObject {
 
     func canSend(to session: (any InputTarget)?) -> Bool { !sending && (!text.isEmpty || !attachments.isEmpty) && session?.connected == true }
 
-    static let thumbnailSide: CGFloat = 112
+    /// The shorter side of a thumbnail in pixels: the tile shows the middle of the image 56 pt wide, and 224 is 4 pixels per point.
+    static let thumbnailShortSide: CGFloat = 224
     /// What the server takes for an image upload (input.md INPUT-94); anything else iOS can read, such as a HEIC photo, goes as PNG.
     private static let uploadTypes: Set<String> = ["image/png", "image/jpeg", "image/gif", "image/webp"]
 
     /// Adds an image to the end of the strip; false when the bytes are not an image iOS can read.
     func attach(_ data: Data, type: String) -> Bool {
-        guard let image = UIImage(data: data), let thumbnail = image.preparingThumbnail(of: CGSize(width: Self.thumbnailSide, height: Self.thumbnailSide)) else { return false }
+        guard let image = UIImage(data: data) else { return false }
+        let shrink = min(1, Self.thumbnailShortSide / min(image.size.width, image.size.height))
+        guard let thumbnail = image.preparingThumbnail(of: CGSize(width: (image.size.width * shrink).rounded(), height: (image.size.height * shrink).rounded())) else { return false }
         var data = data, type = type
         if !Self.uploadTypes.contains(type) {
             guard let png = image.pngData() else { return false }
