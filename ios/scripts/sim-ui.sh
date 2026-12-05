@@ -21,6 +21,9 @@ xcrun simctl bootstatus "$device" -b >/dev/null
 for key in DidShowGestureKeyboardIntroduction DidShowContinuousPathIntroduction; do
   xcrun simctl spawn "$device" defaults write com.apple.keyboard.preferences "$key" -bool true
 done
+# One English keyboard: a simulator that last used a Japanese or emoji keyboard shows its keys instead and the typing tests find none.
+xcrun simctl spawn "$device" defaults write -g AppleKeyboards -array "en_US@sw=QWERTY;hw=Automatic"
+xcrun simctl spawn "$device" defaults write -g AppleLanguages -array en
 
 # Each test starts from a clear shell tab: no running program, no mouse modes, primary screen.
 cmux send --workspace "$workspace" --surface "$shell" $'\x03' >/dev/null
@@ -31,14 +34,16 @@ printf '%s' "pasted_clip_ok" | xcrun simctl pbcopy "$device"
 link_log="$(cd "$out" && pwd)/link-sink.log"; : > "$link_log"
 python3 scripts/link-sink.py 4599 "$link_log" & sink=$!
 trap 'kill $sink 2>/dev/null' EXIT
-# ONLY holds one or more space-separated Class or Class/test names, run in one xcodebuild so the app builds once.
+# ONLY holds one or more space-separated Class or Class/test names, run in one xcodebuild so the app builds once. NO_BUILD=1 runs
+# what scripts/regress.sh built already.
+action=test; [ -z "${NO_BUILD:-}" ] || action=test-without-building
 only=(); for name in ${ONLY:-KeyboardTests}; do only+=(-only-testing:PokemuxUITests/$name); done
 TEST_RUNNER_PMX_LINK_LOG="$link_log" TEST_RUNNER_PMX_LINK_PORT=4599 \
 TEST_RUNNER_PMX_ORIGIN="$origin" TEST_RUNNER_PMX_SESSION="$cookie" TEST_RUNNER_PMX_WORKSPACE="$workspace" TEST_RUNNER_PMX_SURFACE="$surface" \
 TEST_RUNNER_PMX_SHELL_SURFACE="$shell" TEST_RUNNER_PMX_DESKTOP_LOG="${PMX_FAKE_ENGINE_LOG:-}" \
 TEST_RUNNER_PMX_TEST_STATUS_FILE="${POKEMUX_TEST_STATUS_FILE:-}" \
 TEST_RUNNER_PMX_SHOT_DIR="$(cd "$out" && pwd)" \
-xcodebuild test -project Pokemux.xcodeproj -scheme PokemuxUI "${only[@]}" -destination "platform=iOS Simulator,id=$device" \
+xcodebuild "$action" -project Pokemux.xcodeproj -scheme PokemuxUI "${only[@]}" -destination "platform=iOS Simulator,id=$device" \
   -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | grep --line-buffered -E "error:|XCTAssert|TEST (SUCCEEDED|FAILED)|Test Case.*(passed|failed)" || true
 
 
