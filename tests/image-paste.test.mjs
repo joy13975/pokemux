@@ -20,7 +20,7 @@ test('authenticated binary image upload preserves bytes and target, with text li
   assert.equal(writes.length,1);assert.equal(writes[0].method,'terminal.input');
   assert.equal(writes[0].params.workspace_id,target.workspace_id);assert.equal(writes[0].params.surface_id,target.surface_id);
   const file=execFileSync('/bin/sh',['-c','printf %s '+writes[0].params.text],{encoding:'utf8'});
-  assert.equal(writes[0].params.text,file,'Paths without shell-special characters match native cmux image paste');
+  assert.equal(writes[0].params.text,file+' ','Paths without shell-special characters are typed as they are, followed by one space so a second path or typed words stay apart');
   assert.deepEqual(await readFile(file),image);assert.equal((await stat(file)).mode&0o777,0o600);
   for(const [body,headers,status] of [[image,{'Content-Type':'image/jpeg'},400],[Buffer.from('not an image'),{},400],[Buffer.alloc(10*1024*1024+1),{},413],[image,{origin:'https://attacker.invalid'},403]])assert.equal((await post(path,body,headers)).status,status);
   allowed=false;assert.equal((await post(path,image)).status,401);allowed=true;

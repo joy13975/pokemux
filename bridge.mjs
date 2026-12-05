@@ -386,7 +386,9 @@ export class CmuxBridge extends EventEmitter {
         const directory = await mkdtemp(join(tmpdir(), 'pokemux-image-')), file = join(directory, 'image.' + kind.extension);
         try {
           await writeFile(file, bytes, { mode: 0o600, flag: 'wx' });
-          const text = /[\r\n]/u.test(file) ? "'" + file.replaceAll("'", "'\\''") + "'" : file.replace(/[\\ ()[\]{}<>"'`!#$&;|*?~\t]/gu, '\\$&');
+          const path = /[\r\n]/u.test(file) ? "'" + file.replaceAll("'", "'\\''") + "'" : file.replace(/[\\ ()[\]{}<>"'`!#$&;|*?~\t]/gu, '\\$&');
+          // A space after the path keeps the next image path, or the words typed next, from running into it.
+          const text = path + ' ';
           const result = await this.rpc('terminal.input', { ...target, text });
           this.emit('input', target);
           return result;
