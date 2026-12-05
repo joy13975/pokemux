@@ -33,15 +33,17 @@ struct ModifierState: Equatable {
 /// Turns what the keyboards deliver into the inputs the Pokemux server takes.
 enum InputRouting {
     /// Newlines are the Enter key; text is sent as typed. With armed modifiers the first character becomes a key with them in front,
-    /// as typed (`Shift-a`, `Alt-b`), like the web client's `directInput`; Ctrl with c is the interrupt key `Ctrl-C`.
-    static func route(_ text: String, modifiers: [Modifier]) -> [TerminalSession.Input] {
+    /// as typed (`Shift-a`, `Alt-b`), like the web client's `directInput`; Ctrl with c is the interrupt key `Ctrl-C`. With the on-screen
+    /// keyboard's Caps Lock on, Enter is Shift-Enter: Safari reports Caps Lock as Shift on that key and the web client sends it that way.
+    static func route(_ text: String, modifiers: [Modifier], capsLock: Bool = false) -> [TerminalSession.Input] {
+        let enterModifiers = capsLock && !modifiers.contains(.shift) ? modifiers + [.shift] : modifiers
         var inputs = [TerminalSession.Input]()
         var pending = ""
         func flush() { if !pending.isEmpty { inputs.append(.text(pending)); pending = "" } }
         var first = true
         for character in text {
             defer { first = false }
-            if character == "\n" || character == "\r\n" || character == "\r" { flush(); inputs.append(.key(key("Enter", modifiers: modifiers))); continue }
+            if character == "\n" || character == "\r\n" || character == "\r" { flush(); inputs.append(.key(key("Enter", modifiers: enterModifiers))); continue }
             if first, !modifiers.isEmpty {
                 inputs.append(.key(modifiers == [.ctrl] && character.lowercased() == "c" ? "Ctrl-C" : key(character == " " ? "Space" : String(character), modifiers: modifiers)))
                 continue
@@ -84,6 +86,25 @@ enum InputRouting {
         if let name = namedKeys[code] { return held + name }
         guard modifiers.contains(.control), characters.count == 1 else { return nil }
         return held + characters.uppercased()
+    }
+}
+
+/// The on-screen keyboard's state, which UIKit keeps in its keyboard object and offers no public way to read.
+enum SoftKeyboard {
+    private static let capsLockGetter = Selector(("isShiftLocked"))
+
+    private static var active: NSObject? {
+        (NSClassFromString("UIKeyboardImpl") as? NSObject.Type)?.perform(Selector(("activeInstance")))?.takeUnretainedValue() as? NSObject
+    }
+
+    /// False means the keyboard object no longer answers, so Caps Lock cannot be read at all.
+    static var exposesCapsLock: Bool {
+        (NSClassFromString("UIKeyboardImpl") as? NSObject.Type)?.instancesRespond(to: capsLockGetter) == true
+    }
+
+    static var isCapsLockOn: Bool {
+        guard let keyboard = active else { return false }
+        return keyboard.value(forKey: "shiftLocked") as? Bool ?? false
     }
 }
 

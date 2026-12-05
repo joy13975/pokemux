@@ -22,6 +22,7 @@ final class TerminalInputView: UIView, UITextInput {
     var caretRect: () -> CGRect = { .zero }
     /// Copies an open selection; true when it did, so the key is not also sent (input.md INPUT-28).
     var copySelection: () -> Bool = { false }
+    var capsLockOn: () -> Bool = { SoftKeyboard.isCapsLockOn }
 
     var isComposing: Bool { !markedString.isEmpty }
     private(set) var markedString = "" { didSet { if markedString != oldValue { onMarkedTextChange?(markedString) } } }
@@ -86,7 +87,7 @@ final class TerminalInputView: UIView, UITextInput {
 
     private func send(_ text: String) {
         let modifiers = keyboard?.modifiers.consume() ?? []
-        for input in InputRouting.route(text, modifiers: modifiers) { session?.send(input) }
+        for input in InputRouting.route(text, modifiers: modifiers, capsLock: text.contains("\n") && capsLockOn()) { session?.send(input) }
     }
 
     // MARK: Paste (edit menu and Cmd+V); it never opens the keyboard and clears one-shot modifiers (INPUT-32, INPUT-90)

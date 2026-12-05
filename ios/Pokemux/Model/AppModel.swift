@@ -99,7 +99,8 @@ final class AppModel: ObservableObject {
         let created = TerminalSession(client: client, sizing: sizing, workspace: workspace, surface: surface,
                                       onTree: { [weak self] in self?.apply(tree: $0) }, onSignedOut: { [weak self] in self?.signOut() })
         created.onKeyDelivered = { [weak self] in self?.floating.delivered(key: $0) }
-        created.onToast = { [weak self] in self?.toast($0) }
+        // The restart this app asked for drops every stream, and their "could not connect" toasts would read as a failed update.
+        created.onToast = { [weak self] in if self?.updateProgress == nil { self?.toast($0) } }
         created.onUpdateStatus = { [weak self] in self?.applyUpdate($0) }
         created.holdsInterrupt = { [weak self, weak created] session in
             guard let self, let created, settings.record.confirmInterrupt else { return false }
@@ -157,6 +158,7 @@ final class AppModel: ObservableObject {
                 guard let status = try? await client.get("api/update-status", as: UpdateStatus.self), status.running != running else { continue }
                 updateProgress = nil
                 applyUpdate(status)
+                toast("Pokemux restarted. Now running \(status.running.prefix(8)).")
                 return
             }
             throw PokemuxError.server(status: 504, message: "Pokemux did not come back. Check its log on the Mac.")

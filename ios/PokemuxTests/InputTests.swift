@@ -47,6 +47,14 @@ final class InputRoutingTests: XCTestCase {
         XCTAssertEqual(InputRouting.route("日", modifiers: [.ctrl, .shift]), [.key("Ctrl-Shift-日")])
     }
 
+    func testEnterWithTheOnScreenCapsLockOnIsShiftEnterAsSafariReportsIt() {
+        XCTAssertEqual(InputRouting.route("ls\n", modifiers: [], capsLock: true), [.text("ls"), .key("Shift-Enter")])
+        XCTAssertEqual(InputRouting.route("\n", modifiers: [.shift], capsLock: true), [.key("Shift-Enter")], "Shift is named once")
+        XCTAssertEqual(InputRouting.route("\n", modifiers: [.ctrl], capsLock: true), [.key("Ctrl-Shift-Enter")])
+        XCTAssertEqual(InputRouting.route("Ab", modifiers: [], capsLock: true), [.text("Ab")], "Caps Lock changes only Enter")
+        XCTAssertEqual(InputRouting.route("\n", modifiers: [], capsLock: false), [.key("Enter")])
+    }
+
     func testOnlyTheFirstCharacterTakesTheModifiers() {
         XCTAssertEqual(InputRouting.route("Cx", modifiers: [.ctrl]), [.key("Ctrl-C"), .text("x")])
     }
@@ -367,5 +375,36 @@ final class WheelPacingTests: XCTestCase {
         let requests = server.requests
         XCTAssertEqual(requests.compactMap { $0.body["delta_lines"] as? Int }, [1, 1, 1, -1, -1, -1], "up three, then down three")
         XCTAssertGreaterThanOrEqual(requests[3].at - requests[2].at, .milliseconds(250), "the first step down starts after the steps up were answered")
+    }
+}
+
+@MainActor
+final class CapsLockEnterTests: XCTestCase {
+    private final class Recorder: InputTarget {
+        var connected = true
+        var onKeyDelivered: ((String) -> Void)?
+        var sent = [TerminalSession.Input]()
+        func send(_ input: TerminalSession.Input) { sent.append(input) }
+        func deliver(_ inputs: [TerminalSession.Input]) async -> Bool { true }
+        func toggleZoom() {}
+    }
+
+    private func typed(_ text: String, capsLock: Bool) -> [TerminalSession.Input] {
+        let input = TerminalInputView(), target = Recorder()
+        input.session = target
+        input.capsLockOn = { capsLock }
+        input.insertText(text)
+        return target.sent
+    }
+
+    func testReturnOnTheScreenKeyboardIsShiftEnterOnlyWhileItsCapsLockIsOn() {
+        XCTAssertEqual(typed("\n", capsLock: true), [.key("Shift-Enter")])
+        XCTAssertEqual(typed("\n", capsLock: false), [.key("Enter")])
+    }
+
+    /// Safari gets Caps Lock from UIKit's keyboard object, which is not public API; when an iOS update renames it this fails here
+    /// instead of Enter quietly losing its Shift.
+    func testUIKitStillExposesTheOnScreenKeyboardsCapsLock() {
+        XCTAssertTrue(SoftKeyboard.exposesCapsLock)
     }
 }
