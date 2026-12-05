@@ -83,4 +83,23 @@ final class FloatingTests: XCTestCase {
         XCTAssertFalse(left.waitForExistence(timeout: 1), "tapping the joystick closes latched wings")
         try shot("float-4-moved")
     }
+
+    /// A touch that starts outside the controls folds the pills and unlatched wings (FLOAT-42, FLOAT-94), and a touch on a control does not.
+    func testATouchOutsideFoldsThePillsAndUnlatchedWings() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        let handle = app.otherElements["Floating functions"].firstMatch.exists ? app.otherElements["Floating functions"] : app.buttons["Floating functions"]
+        let joystick = app.buttons["Cursor arrows"].exists ? app.buttons["Cursor arrows"] : app.otherElements["Cursor arrows"]
+        let outside = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        let paste = app.buttons["Paste"], left = app.buttons["1 character left"]
+
+        handle.tap()
+        XCTAssertTrue(paste.waitForExistence(timeout: 3), "the handle opens the pills")
+        outside.tap()
+        XCTAssertTrue(paste.waitForNonExistence(timeout: 3), "a touch outside folds the pills")
+
+        joystick.tap()
+        XCTAssertTrue(left.waitForExistence(timeout: 3), "the joystick opens the wings")
+        outside.tap()
+        XCTAssertTrue(left.waitForNonExistence(timeout: 3), "a touch outside folds unlatched wings")
+    }
 }

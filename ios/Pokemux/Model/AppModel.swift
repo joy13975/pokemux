@@ -67,6 +67,7 @@ final class AppModel: ObservableObject {
         // A second finger abandons the swipe or pull in progress: any drawer preview returns, nothing opens and no tab switches (GEST-69).
         contacts.onMultiTouch = { [weak self] in self?.endEdgePull() }
         client.onUnauthorized = { [weak self] in Task { @MainActor in self?.signOut() } }
+        login.onSignedIn = { [weak self] in await self?.start() }
     }
 
     private var noticeTask: Task<Void, Never>?
@@ -86,6 +87,7 @@ final class AppModel: ObservableObject {
             guard try await client.authenticated() else { signOut(); return }
             guard try await client.connected() else { signOut(); return }
             apply(tree: try await client.get("api/tree"))
+            locked = false
             phase = .connected
         } catch PokemuxError.unauthorized {
             signOut()
@@ -219,16 +221,24 @@ final class AppModel: ObservableObject {
         connected = activeSession?.connected ?? false
     }
 
+    /// Back to the sign-in screen, with the drawers (Lock sits in one) and anything open over the terminals closed. Sign-in starts by itself
+    /// only when the session was lost, not when the user chose Lock.
     func signOut() {
         sessions.values.forEach { $0.deactivate() }
         sessions.removeAll()
         dialog = nil
+        closeDrawers()
+        swipe = .idle
         phase = .signedOut
-        login.start()
+        if !locked { login.start() }
     }
+
+    /// The user chose Lock and has not signed in since: streams that learn the session ended must not open the sign-in sheet.
+    private var locked = false
 
     /// Lock: release phone sizing while the session is still valid, then end it (NAV-121).
     func logout() async {
+        locked = true
         for session in sessions.values { await session.releaseFit() }
         try? await client.post("api/logout", as: PokemuxClient.Empty.self)
         HTTPCookieStorage.shared.cookies(for: client.origin)?.forEach(HTTPCookieStorage.shared.deleteCookie)

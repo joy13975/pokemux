@@ -8,9 +8,11 @@ import SwiftUI
 @MainActor
 final class AppLogin: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
     @Published var failure: String?
-    @Published var signedInGeneration = 0
+    /// Runs once the session cookie is stored, and is waited for, so the sign-in screen shows progress until the terminals open.
+    var onSignedIn: (() async -> Void)?
     private let origin: URL
-    private var running = false
+    /// A sign-in is in progress, from the Safari sheet to the session cookie.
+    @Published private(set) var running = false
 
     init(origin: URL) { self.origin = origin }
 
@@ -25,7 +27,7 @@ final class AppLogin: NSObject, ObservableObject, ASWebAuthenticationPresentatio
         failure = nil
         Task {
             defer { running = false }
-            do { try await signIn(); signedInGeneration += 1 }
+            do { try await signIn(); await onSignedIn?() }
             catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin { failure = "Sign-in cancelled" }
             catch { failure = error.localizedDescription }
         }

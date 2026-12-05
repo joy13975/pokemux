@@ -118,15 +118,15 @@ struct RootView: View {
             if phase == .active { model.activeSession?.foregrounded(); model.desktop?.foregrounded() }
             else if phase == .background { model.activeSession?.backgrounded(); model.desktop?.backgrounded() }
         }
-        .onChange(of: model.login.signedInGeneration) { _, _ in Task { await model.start() } }
     }
 
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .starting:
-            ProgressView().tint(Theme.ink).frame(maxWidth: .infinity, maxHeight: .infinity)
+            progress("Opening terminals…")
         case .signedOut:
-            message("Sign in to your Mac's Pokemux", detail: model.login.failure, action: ("Sign in", model.login.start))
+            if model.login.running { progress("Signing in…") }
+            else { message("Sign in to your Mac's Pokemux", detail: model.login.failure, action: ("Sign in", model.login.start)) }
         case .failed(let reason):
             message("Can't reach Pokemux", detail: reason, action: ("Retry", { Task { await model.start() } }))
         case .connected:
@@ -165,6 +165,14 @@ struct RootView: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { paneHeight = $0 }
         .overlay { FloatingLayer(model: model, floating: model.floating, keyboard: model.keyboard, scratchpad: model.scratchpad, settings: model.settings) }
+    }
+
+    private func progress(_ title: String) -> some View {
+        VStack(spacing: 14) {
+            ProgressView().tint(Theme.ink)
+            Text(title).font(.footnote).foregroundStyle(Theme.muted)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func message(_ title: String, detail: String?, action: (String, () -> Void)) -> some View {

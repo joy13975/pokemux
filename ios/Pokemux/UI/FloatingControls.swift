@@ -26,6 +26,7 @@ struct FloatingLayer: View {
                 HandleAndPills(model: model, floating: floating, keyboard: keyboard, scratchpad: scratchpad, settings: settings, space: space, center: handle).zIndex(3)
             }
             .opacity(scratchpad.menuOpen ? 0 : 1).allowsHitTesting(!scratchpad.menuOpen)
+            .opacity(scratchpad.menuOpen ? 0 : 1).allowsHitTesting(!scratchpad.menuOpen)
             .coordinateSpace(name: Self.space)
             .background(OutsideTouches(floating: floating))
         }
@@ -76,7 +77,7 @@ private struct OutsideTouches: UIViewRepresentable {
 }
 
 private extension View {
-    /// Records where a control is on screen for `OutsideTouches`.
+    /// Records where a control is on screen for `OutsideTouches`. It must come before `.position`, which makes a view as large as its container.
     func tracked(_ floating: FloatingState, as key: String) -> some View {
         onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { floating.frames[key] = $0 }
             .onDisappear { floating.frames[key] = nil }
@@ -162,8 +163,8 @@ private struct HandleAndPills: View {
                         .overlay(Capsule().stroke(armed ? Color(hex: 0x80aaff).opacity(0.145) : .clear, lineWidth: 4).padding(-4))
                         .shadow(color: .black.opacity(armed ? 0.73 : 0.53), radius: armed ? 8 : 6, y: armed ? 3 : 2)
                         .opacity(pill.enabled ? 1 : 0.45)
-                        .position(centers[index])
                         .tracked(floating, as: "pill\(index)")
+                        .position(centers[index])
                         .onTapGesture { run(pill) }
                         .accessibilityElement().accessibilityLabel(pill.label).accessibilityAddTraits(.isButton)
                         .accessibilityAction { run(pill) }
@@ -288,8 +289,8 @@ private struct Joystick: View {
             .overlay(RoundedRectangle(cornerRadius: 13).stroke(held && !moving ? Theme.blue : .clear, lineWidth: 2).padding(-5))
             .shadow(color: .black.opacity(0.53), radius: 6, y: 2)
             .contentShape(RoundedRectangle(cornerRadius: 13))
-            .position(center)
             .tracked(floating, as: "joystick")
+            .position(center)
             .gesture(drag.trackingTouch($joystickTouch, completed: $joystickDone))
             .onTouchCancelled(joystickTouch, completed: $joystickDone) {
                 // A hold or move cut short neither latches nor moves (FLOAT-97).
@@ -371,8 +372,8 @@ private struct WingsView: View {
                     }
                     .shadow(color: .black.opacity(0.53), radius: 6, y: 2)
                     .contentShape(RoundedRectangle(cornerRadius: 10))
-                    .position(x: center.x + wing.dx * wing.distance * wings.stride, y: center.y + wing.dy * wing.distance * wings.stride)
                     .tracked(floating, as: "wing\(index)")
+                    .position(x: center.x + wing.dx * wing.distance * wings.stride, y: center.y + wing.dy * wing.distance * wings.stride)
                     .gesture(press(index, wing).trackingTouch($wingTouch, completed: $wingDone))
                     .onTouchCancelled(wingTouch, completed: $wingDone) { stop() }
                     .accessibilityElement().accessibilityLabel(wing.name).accessibilityAddTraits(.isButton)
