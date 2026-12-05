@@ -33,7 +33,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var swipe = SwipeZones.State.idle { didSet { stowKeyboardForDrawers(); haptics.play(swipeHaptics.events(for: swipe)) } }
     private var swipeHaptics = SwipeHaptics()
     private let haptics = HapticPlayer()
-    /// The newest iOS test run on the Mac, refreshed every `testStatusPoll` while signed in (NAV-8a).
+    /// The newest iOS test run on the Mac, refreshed every `testStatusPoll` while signed in (NAV-9a).
     @Published private(set) var testStatus: TestStatus?
     let client: PokemuxClient
     let login: AppLogin

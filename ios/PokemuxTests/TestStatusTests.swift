@@ -1,7 +1,7 @@
 import XCTest
 @testable import Pokemux
 
-/// The dot on the sidebar logo that shows how the newest iOS test run went (navigation.md NAV-8a).
+/// The dot on the sidebar logo that shows how the newest iOS test run went (navigation.md NAV-9a).
 final class TestStatusTests: XCTestCase {
     private func status(_ json: String) throws -> TestStatus? {
         try JSONDecoder().decode(TestStatus?.self, from: Data(json.utf8))

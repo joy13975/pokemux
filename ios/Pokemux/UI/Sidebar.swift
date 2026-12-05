@@ -283,7 +283,7 @@ private struct WorkspaceDropDelegate: DropDelegate {
     }
 }
 
-/// The newest iOS test run as a dot on the logo: green passed, red failed, amber running, none before the first run (NAV-8a).
+/// The newest iOS test run as a dot on the logo: green passed, red failed, amber running, none before the first run (NAV-9a).
 private struct TestStatusDot: View {
     let status: TestStatus?
 
@@ -292,7 +292,7 @@ private struct TestStatusDot: View {
             Circle().fill(color(status.state)).frame(width: 10, height: 10)
                 .overlay(Circle().stroke(Theme.chrome, lineWidth: 2))
                 .offset(x: 4, y: 4)
-                .accessibilityElement().accessibilityLabel(status.summary).accessibilityIdentifier("test-status")
+                .accessibilityElement().accessibilityLabel(status.summary)
         }
     }
 

@@ -1,6 +1,6 @@
 import XCTest
 
-/// The dot on the sidebar logo follows the status file the Mac serves, and a later run replaces it without relaunching (NAV-8a).
+/// The dot on the sidebar logo follows the status file the Mac serves, and a later run replaces it without relaunching (NAV-9a).
 final class TestStatusDotTests: XCTestCase {
     private func shot(_ name: String) throws {
         try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(try Fixture.env("PMX_SHOT_DIR"))/\(name).png"))
@@ -15,7 +15,8 @@ final class TestStatusDotTests: XCTestCase {
         try record("failed", failed: ["ScratchpadTests.testA", "KeysPanelTests.testB"])
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         Fixture.openSidebar(app)
-        let dot = app.descendants(matching: .any)["test-status"]
+        // The sidebar's own identifier replaces its children's, so the dot is found by its label.
+        let dot = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Tests ")).firstMatch
         XCTAssertTrue(dot.waitForExistence(timeout: 5), "a recorded run shows a dot")
         XCTAssertEqual(dot.label, "Tests failed on abc12345: ScratchpadTests.testA, KeysPanelTests.testB")
         try shot("status-dot-failed")
