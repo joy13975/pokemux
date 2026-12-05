@@ -275,7 +275,7 @@ final class AppModel: ObservableObject {
         var pulling = pulledEdge != nil
         if case .drawer = swipe { pulling = true }
         let covering = sidebarOpen || menuOpen || pulling
-        if covering, stowedKeyboard == nil, keyboard.active {
+        if covering, stowedKeyboard == nil, keyboard.active || scratchpad.editing {
             stowedKeyboard = (keyboard.wanted, scratchpad.editing)
             keyboard.wanted = false
             scratchpad.editing = false

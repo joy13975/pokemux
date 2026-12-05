@@ -99,6 +99,35 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "and comes back when the sidebar is gone")
     }
 
+    /// The keyboard goes whichever way the sidebar comes out and whichever field had it.
+    func testTheKeyboardStepsAsideForASidebarOpenedByALongSwipeWithTheTerminalOrTheScratchpadTyping() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        let window = app.windows.firstMatch
+        let plus = app.buttons["Create workspace or group"]
+        func openByLongSwipe() {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.45)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.45)))
+            XCTAssertTrue(plus.waitForExistence(timeout: 3), "the sidebar opens")
+        }
+        func closeByScrim() {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.3)).tap()
+            XCTAssertTrue(plus.waitForNonExistence(timeout: 3))
+        }
+        Fixture.showKeyboard(app)
+        openByLongSwipe()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3), "the terminal's keyboard steps aside for a long swipe")
+        closeByScrim()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        Fixture.hideKeyboard(app)
+
+        app.buttons["Scratchpad"].tap()
+        Fixture.showKeyboard(app)
+        openByLongSwipe()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3), "the Scratchpad's keyboard steps aside too")
+        try shot("drawer-scratch-open")
+        closeByScrim()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "and comes back")
+    }
+
     /// gestures.md GEST-43: dragging an open drawer toward its edge follows the finger; half or more out keeps it, less closes it.
     func testDraggingAnOpenSidebarClosedOnlyPastHalfWayAndTheScrimClosesIt() throws {
         let app = try Fixture.launch()
