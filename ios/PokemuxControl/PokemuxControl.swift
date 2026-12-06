@@ -18,8 +18,10 @@ private struct Provider: TimelineProvider {
 struct OpenPokemuxWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "OpenPokemuxWidget", provider: Provider()) { _ in
-            Image(systemName: "terminal")
-                .font(.title2)
+            Image("PocketMark")
+                .resizable()
+                .scaledToFit()
+                .padding(6)
                 .widgetURL(URL(string: "pokemux://open"))
                 .containerBackground(for: .widget) { AccessoryWidgetBackground() }
         }
