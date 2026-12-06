@@ -12,18 +12,18 @@ enum Fixture {
                                // Drafts persist on the device between launches; an empty saved set (the bytes of "{}") starts each test without another's.
                                "-pokemux-scratchpad-tabs", "<7b7d>"]
         app.launch()
-        XCTAssertTrue(app.buttons["Keyboard"].waitForExistence(timeout: 30), "the app did not reach the connected screen")
+        XCTAssertTrue(app.buttons["dock-action"].waitForExistence(timeout: 30), "the app did not reach the connected screen")
         return app
     }
 
     /// Only the dock's keyboard toggle opens the keyboard; a tap on the terminal does not (input.md INPUT-3, INPUT-5).
     static func showKeyboard(_ app: XCUIApplication) {
-        app.buttons["Keyboard"].tap()
+        app.buttons["dock-action"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the Keyboard toggle must open the keyboard")
     }
 
     static func hideKeyboard(_ app: XCUIApplication) {
-        app.buttons["Keyboard"].tap()
+        app.buttons["dock-action"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the Keyboard toggle must hide the keyboard")
     }
 

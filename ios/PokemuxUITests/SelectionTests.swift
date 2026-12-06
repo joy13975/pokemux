@@ -205,6 +205,6 @@ final class SelectionTests: XCTestCase {
         XCTAssertFalse(app.buttons["Copy"].exists, "typing closes the selection")
         try shot("ctrlc-0-after")
         app.typeText(XCUIKeyboardKey.delete.rawValue)
-        app.buttons["Keyboard"].tap()
+        app.buttons["dock-action"].tap()
     }
 }

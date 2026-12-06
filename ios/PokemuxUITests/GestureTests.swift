@@ -240,7 +240,7 @@ final class GestureTests: XCTestCase {
             if tap == 0 { try shot("link-\(shape)-1-after-tap") }
             safari.terminate()
             app.activate()
-            XCTAssertTrue(app.buttons["Keyboard"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["dock-action"].waitForExistence(timeout: 10))
             Thread.sleep(forTimeInterval: 0.5)
         }
     }

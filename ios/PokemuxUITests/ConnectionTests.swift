@@ -14,7 +14,7 @@ final class ConnectionTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Output paused · connection lost. Input disabled."].waitForExistence(timeout: 90), "the pane says output is paused")
         try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(shotDir)/lost.png"))
         XCTAssertFalse(app.buttons["key-Esc"].isEnabled, "shortcut keys are disabled")
-        XCTAssertFalse(app.buttons["Keyboard"].isEnabled, "the keyboard toggle is disabled")
+        XCTAssertFalse(app.buttons["dock-action"].isEnabled, "the keyboard toggle is disabled")
         let window = app.windows.firstMatch
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
         XCTAssertTrue(app.buttons["Create workspace or group"].waitForExistence(timeout: 3), "navigation keeps working")

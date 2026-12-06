@@ -49,7 +49,7 @@ final class ScratchpadTests: XCTestCase {
     func testTappingAThumbnailShowsItLargerAndOnlyTheCrossRemovesIt() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         app.buttons["Scratchpad"].tap()
-        app.buttons["Keyboard"].tap()
+        app.buttons["dock-action"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         UIPasteboard.general.items = [0.2, 0.6].map { [UTType.png.identifier: solid($0)] }
         pasteIntoEditor(app)
@@ -75,7 +75,7 @@ final class ScratchpadTests: XCTestCase {
     func testPastedImagesWaitAsThumbnailsThatRemoveReorderScrollAndSend() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         app.buttons["Scratchpad"].tap()
-        app.buttons["Keyboard"].tap()
+        app.buttons["dock-action"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         let shades: [CGFloat] = [0.1, 0.25, 0.4, 0.55, 0.7, 0.85, 1.0, 0.0]
         UIPasteboard.general.items = shades.map { [UTType.png.identifier: solid($0)] }
@@ -106,7 +106,7 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertTrue(last.waitForNonExistence(timeout: 3), "removing one leaves seven")
         XCTAssertEqual(try shade(first), after[1] * 1, accuracy: 0.03, "the second moved up to lead")
 
-        app.buttons["scratch-send"].tap()
+        app.buttons["dock-action"].tap()
         XCTAssertTrue(first.waitForNonExistence(timeout: 20), "a delivered send clears the strip")
         try shot("attach-3-sent")
     }
@@ -115,13 +115,13 @@ final class ScratchpadTests: XCTestCase {
     func testAMislabelledImageBesideAnotherAndWordsIsSentWhole() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         app.buttons["Scratchpad"].tap()
-        app.buttons["Keyboard"].tap()
+        app.buttons["dock-action"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         let jpeg = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).jpegData(withCompressionQuality: 0.8) { UIColor.red.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 40, height: 40)) }
         UIPasteboard.general.items = [[UTType.png.identifier: jpeg], [UTType.png.identifier: solid(0.4)], [UTType.utf8PlainText.identifier: "mixed-media-words"]]
         pasteIntoEditor(app)
         XCTAssertTrue(app.descendants(matching: .any)["attachment-2"].waitForExistence(timeout: 5))
-        app.buttons["scratch-send"].tap()
+        app.buttons["dock-action"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["attachment-1"].waitForNonExistence(timeout: 20), "a delivered send clears the strip")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'matching content type'")).firstMatch.exists, "no refusal")
         try shot("attach-4-mislabelled")
@@ -131,7 +131,35 @@ final class ScratchpadTests: XCTestCase {
     private func returnToApp(_ app: XCUIApplication) {
         XCUIDevice.shared.press(.home)
         app.activate()
-        XCTAssertTrue(app.buttons["Keyboard"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["dock-action"].waitForExistence(timeout: 10))
+    }
+
+    /// The one button in the dock's right column names what it will do: show the keyboard, hide it, or send what is written.
+    func testTheActionButtonShowsTheKeyboardHidesItOrSendsWhatIsWritten() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        let action = app.buttons["dock-action"]
+        XCTAssertEqual(action.label, "Show keyboard", "nothing is out and nothing is written")
+        action.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(action.label, "Hide keyboard", "the keyboard is out")
+        try shot("action-0-hide")
+        action.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the button put the keyboard away")
+        XCTAssertEqual(action.label, "Show keyboard")
+
+        app.buttons["Scratchpad"].tap()
+        let editor = app.textViews["scratch-text"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertEqual(action.label, "Show keyboard", "an open Scratchpad with nothing written still offers the keyboard")
+        action.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "with the Scratchpad open the button brings the keyboard up for its editor")
+        Thread.sleep(forTimeInterval: 1); editor.typeText("echo action_$((6*7))")
+        XCTAssertEqual(action.label, "Send", "written text is what the button sends, keyboard out or not")
+        let open = action.frame, keyboardSlot = app.buttons["Scratchpad"].frame
+        XCTAssertLessThan(open.minY, keyboardSlot.minY, "the button reaches up beside both grips to where the keyboard button was")
+        try shot("action-1-send")
+        editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20))
+        XCTAssertEqual(action.label, "Hide keyboard", "the text is gone and the keyboard is still out")
     }
 
     private static let optionLabels = ["Prev scratch", "Next scratch", "Photo library", "Files", "Paste", "Expand scratchpad", "Send without Enter", "Send and press Enter"]
@@ -139,7 +167,7 @@ final class ScratchpadTests: XCTestCase {
     /// Rests a finger on Send until the options are up, measures each option and shoots the screen, then lifts over the terminal, because a
     /// release over Send would send the draft (SCRATCH-63).
     private func optionFrames(_ app: XCUIApplication, shot name: String? = nil) throws -> [String: CGRect] {
-        let send = app.buttons["scratch-send"]
+        let send = app.buttons["dock-action"]
         var frames = [String: CGRect]()
         try MultiTouch.play([MultiTouch.Finger(down: CGPoint(x: send.frame.midX, y: send.frame.midY), moves: [(CGPoint(x: 20, y: 300), 4.4)], lift: 4.5)]) {
             Thread.sleep(forTimeInterval: 2)
@@ -151,7 +179,7 @@ final class ScratchpadTests: XCTestCase {
 
     /// Holds Send, slides onto an option and releases there.
     private func choose(_ label: String, from frames: [String: CGRect], _ app: XCUIApplication) throws {
-        let send = app.buttons["scratch-send"], target = try XCTUnwrap(frames[label])
+        let send = app.buttons["dock-action"], target = try XCTUnwrap(frames[label])
         try MultiTouch.play([MultiTouch.Finger(down: CGPoint(x: send.frame.midX, y: send.frame.midY),
                                                moves: [(CGPoint(x: send.frame.midX, y: send.frame.midY), 1.2), (CGPoint(x: target.midX, y: target.midY), 1.6)], lift: 2.2)])
     }
@@ -295,10 +323,10 @@ final class ScratchpadTests: XCTestCase {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         app.buttons["Scratchpad"].tap()
         XCTAssertTrue(app.textViews["scratch-text"].waitForExistence(timeout: 3))
-        app.buttons["Keyboard"].tap()
+        app.buttons["dock-action"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
-        let send = app.buttons["scratch-send"], chip = app.descendants(matching: .any).matching(identifier: "keyboard-pull-chip").firstMatch
+        let send = app.buttons["dock-action"], chip = app.descendants(matching: .any).matching(identifier: "keyboard-pull-chip").firstMatch
         func drag(_ dy: CGFloat, hold: TimeInterval, during: () throws -> Void) rethrows {
             let start = send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
             start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)), withVelocity: .slow, thenHoldForDuration: hold)
@@ -336,10 +364,10 @@ final class ScratchpadTests: XCTestCase {
     private func pullGripWithKeyboard(terminalKeyboard: Bool) throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         let grip = app.buttons["Scratchpad"], editor = app.textViews["scratch-text"]
-        if terminalKeyboard { app.buttons["Keyboard"].tap(); XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5)) }
+        if terminalKeyboard { app.buttons["dock-action"].tap(); XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5)) }
         grip.tap()
         XCTAssertTrue(editor.waitForExistence(timeout: 3))
-        if !terminalKeyboard { app.buttons["Keyboard"].tap() }
+        if !terminalKeyboard { app.buttons["dock-action"].tap() }
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         let compact = editor.frame.height, gripBefore = grip.frame.midY
@@ -390,7 +418,7 @@ final class ScratchpadTests: XCTestCase {
 
         UIPasteboard.general.items = []
         app.buttons["attachment-remove-1"].tap()
-        app.buttons["scratch-send"].tap()
+        app.buttons["dock-action"].tap()
         let emptied = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == ''"), object: editor)
         XCTAssertEqual(XCTWaiter().wait(for: [emptied], timeout: 10), .completed, "sending empties the draft, so the next test starts clean")
     }
@@ -406,15 +434,15 @@ final class ScratchpadTests: XCTestCase {
             XCTAssertTrue(cancel.waitForExistence(timeout: 10), "\(option) opens the \(picker)")
             try shot("picker-\(option.prefix(5))")
             cancel.tap()
-            XCTAssertTrue(app.buttons["scratch-send"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["dock-action"].waitForExistence(timeout: 5))
         }
     }
 
-    /// A maximized Scratchpad leaves no room above its border, so the options stand over its editor, still wholly above Send and on screen.
-    func testMaximizedTheOptionsStandOverTheEditorAboveSend() throws {
+    /// A maximized Scratchpad leaves no room above the action button, so the options stand over its editor, wholly beside the button and on screen.
+    func testMaximizedTheOptionsStandOverTheEditorBesideTheActionButton() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         app.buttons["Scratchpad"].tap()
-        let editor = app.textViews["scratch-text"], send = app.buttons["scratch-send"]
+        let editor = app.textViews["scratch-text"], send = app.buttons["dock-action"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         try choose("Expand scratchpad", from: try optionFrames(app), app)
         Thread.sleep(forTimeInterval: 1)
@@ -423,7 +451,7 @@ final class ScratchpadTests: XCTestCase {
         for label in Self.optionLabels where label != "Expand scratchpad" {
             let frame = try XCTUnwrap(frames[label])
             XCTAssertFalse(frame.isEmpty, "\(label) shows")
-            XCTAssertLessThanOrEqual(frame.maxY, send.frame.minY, "\(label) leaves Send uncovered")
+            XCTAssertLessThanOrEqual(frame.maxX, send.frame.minX, "\(label) leaves the button uncovered")
             XCTAssertTrue(screen.contains(frame), "\(label) is on screen")
         }
         XCTAssertGreaterThan(editor.frame.height, 300, "the Scratchpad is maximized")
@@ -437,13 +465,13 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertTrue(editor.waitForExistence(timeout: 3) && editor.isHittable, "the grip opens the Scratchpad")
         XCTAssertFalse(app.keyboards.firstMatch.exists, "opening the Scratchpad does not open the keyboard")
 
-        app.buttons["Keyboard"].tap()
+        app.buttons["dock-action"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "with the Scratchpad open the toggle focuses its editor")
         UIPasteboard.general.string = "clear; echo scratch_sent_$((6*7))"
         pasteIntoEditor(app)
         XCTAssertEqual(editor.value as? String, "clear; echo scratch_sent_$((6*7))", "text paste stays in the draft")
         try shot("scratch-1-draft")
-        app.buttons["scratch-send"].tap()
+        app.buttons["dock-action"].tap()
         Thread.sleep(forTimeInterval: 2)
         XCTAssertEqual(editor.value as? String, "", "a delivered send leaves an empty draft")
         XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard stays open after Send")
@@ -461,8 +489,8 @@ final class ScratchpadTests: XCTestCase {
         app.buttons["attachment-remove-1"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["attachment-1"].waitForNonExistence(timeout: 3), "× removes it")
 
-        // Hold Send: the options stand in two columns of four, wholly above Send and above the Scratchpad's top border.
-        let send = app.buttons["scratch-send"]
+        // Hold Send: the options stand in two columns of four, wholly above the action button and the Scratchpad's top border.
+        let send = app.buttons["dock-action"]
         let frames = try optionFrames(app, shot: "scratch-4-menu")
         XCTAssertEqual(Set(frames.keys).count, 8)
         for (label, frame) in frames {

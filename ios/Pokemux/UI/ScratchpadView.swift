@@ -13,6 +13,9 @@ struct ScratchpadLayer: View {
     /// The shortcut dock's height above the Scratchpad.
     let dockAbove: CGFloat
     @State private var pull: CGFloat?
+    @State private var editorLink = EditorLink()
+    @State private var choosingPhotos = false
+    @State private var choosingFiles = false
     @GestureState private var gripTouch = false
     @State private var gripDone = false
 
@@ -27,12 +30,12 @@ struct ScratchpadLayer: View {
     }
 
     var body: some View {
-        // The open Send options rise above the keyboard toggle (SCRATCH-31).
+        // The open options rise above the action button's top (SCRATCH-31).
         let _ = scratchpad.stops = (compact, maximized)
         ZStack(alignment: .topTrailing) {
-            // The toggle is taller than the grip beside it; it takes no layout height, so the dock is only as tall as its grips.
-            keyboardToggle.frame(height: 0, alignment: .top).zIndex(0.5)
-            layer.zIndex(scratchpad.menuOpen ? 1 : 0)
+            // The button is taller than the grip beside it; it takes no layout height, so the dock is only as tall as its grips.
+            actionButton.frame(height: 0, alignment: .top).zIndex(scratchpad.menuOpen ? 1 : 0.5)
+            layer
         }
     }
 
@@ -43,7 +46,8 @@ struct ScratchpadLayer: View {
                 .onTapGesture { if scratchpad.isOpen { scratchpad.stow(keyboard: keyboard) } else { scratchpad.size = .compact } }
                 .gesture(gripDrag.trackingTouch($gripTouch, completed: $gripDone))
                 .onTouchCancelled(gripTouch, completed: $gripDone) { withAnimation(Motion.settle) { pull = nil } }
-            ScratchEditorRow(model: model, keyboard: keyboard, scratchpad: scratchpad, fontSize: fontSize, menuItemHeight: min(40, (space - 69) / 5),
+            ScratchEditorRow(model: model, keyboard: keyboard, scratchpad: scratchpad, fontSize: fontSize, link: editorLink,
+                             choosingPhotos: $choosingPhotos, choosingFiles: $choosingFiles,
                              onSwipe: { switch $0 { case .moved(let up): pulled(up: up, vertical: true); case .ended(let up): released(up: up) } })
                 .frame(height: pull ?? scratchpad.pushedHeight ?? restingHeight, alignment: .top)
                 .clipShape(PullClip(clips: pull != nil || scratchpad.pushedHeight != nil || !scratchpad.isOpen))
@@ -54,21 +58,15 @@ struct ScratchpadLayer: View {
         .background(Theme.chrome)
     }
 
-    /// `.dock-keyboard`: across both grip rows at the right, its top 30 above the Scratchpad (STYLE-104).
-    private var keyboardToggle: some View {
-        Button { keyboard.toggle(scratchpad: scratchpad) } label: {
-            WebIcon(name: .keyboard, size: 21)
-                .frame(width: DockMetrics.actionWidth, height: 2 * DockMetrics.gripHeight)
-                .foregroundStyle(keyboard.active ? Theme.blue : Theme.ink)
-                .background(keyboard.active ? Theme.wash : Theme.raised, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line, lineWidth: 1))
-        }
-        .buttonStyle(.plain).disabled(!model.connected).opacity(model.connected ? 1 : 0.45)
-        .padding(.trailing, DockMetrics.padding)
-        .offset(y: -(DockMetrics.gripHeight + DockMetrics.padding))
-        .accessibilityLabel("Keyboard")
-        .accessibilityHint(keyboard.active ? "Hide keyboard" : "Show keyboard")
-        .accessibilityAddTraits(keyboard.active ? .isSelected : [])
+    /// The action button: from the old keyboard toggle's top (30 above the Scratchpad, STYLE-104) down to the editor's bottom, so it is as tall
+    /// as the two grip rows plus the editor.
+    private var actionButton: some View {
+        let height = 2 * DockMetrics.gripHeight + (pull ?? scratchpad.pushedHeight ?? restingHeight)
+        return ActionButton(model: model, keyboard: keyboard, scratchpad: scratchpad, itemHeight: min(40, (space - 69) / 5), thumbZone: 2 * DockMetrics.gripHeight + compact,
+                            pastes: { editorLink.view?.paste(nil) }, choosesPhotos: { choosingPhotos = true }, choosesFiles: { choosingFiles = true })
+            .frame(width: DockMetrics.actionWidth, height: height)
+            .padding(.trailing, DockMetrics.padding)
+            .offset(y: -(DockMetrics.gripHeight + DockMetrics.padding))
     }
 
     /// SCRATCH-9 to SCRATCH-14: the editor follows the finger within its start state's range and moves one step on a 40 release. The
@@ -100,41 +98,39 @@ struct PullClip: Shape {
     func path(in rect: CGRect) -> Path { Path(clips ? rect : rect.insetBy(dx: -1000, dy: -1000)) }
 }
 
-/// `.scratch-editor`: the text box and the 69 wide Send column on paper, with a top border that turns blue while editing.
+/// `.scratch-editor`: the text box and the 69 wide action column on paper, with a top border that turns blue while editing.
 private struct ScratchEditorRow: View {
     @ObservedObject var model: AppModel
     @ObservedObject var keyboard: KeyboardState
     @ObservedObject var scratchpad: Scratchpad
     let fontSize: CGFloat
-    let menuItemHeight: CGFloat
+    let link: EditorLink
+    @Binding var choosingPhotos: Bool
+    @Binding var choosingFiles: Bool
     let onSwipe: (EditorSwipe.Phase) -> Void
 
-    @State private var choosingPhotos = false
-    @State private var choosingFiles = false
     @State private var photos = [PhotosPickerItem]()
-    @State private var editorLink = EditorLink()
-    @State private var rowTop: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 0) {
-            if !scratchpad.attachments.isEmpty { AttachmentStrip(scratchpad: scratchpad, onFailure: { model.toast($0) }) }
+            // The action button stands over this column, so the strip stops short of it.
+            if !scratchpad.attachments.isEmpty {
+                AttachmentStrip(scratchpad: scratchpad, onFailure: { model.toast($0) }).padding(.trailing, DockMetrics.actionWidth + DockMetrics.gap)
+            }
             HStack(spacing: DockMetrics.gap) {
-                ScratchEditor(model: model, keyboard: keyboard, scratchpad: scratchpad, fontSize: fontSize, link: editorLink, onSwipe: onSwipe)
+                ScratchEditor(model: model, keyboard: keyboard, scratchpad: scratchpad, fontSize: fontSize, link: link, onSwipe: onSwipe)
                     .overlay(alignment: .topLeading) {
                         if scratchpad.text.isEmpty {
                             Text("Write here…").font(.mono(fontSize)).foregroundStyle(Theme.muted)
                                 .padding(.vertical, 3 + fontSize * (TerminalCanvasView.leading - 1) / 2).padding(.horizontal, 9).allowsHitTesting(false)
                         }
                     }
-                SendButton(model: model, keyboard: keyboard, scratchpad: scratchpad, itemHeight: menuItemHeight, rowTop: rowTop,
-                           pastes: { editorLink.view?.paste(nil) }, choosesPhotos: { choosingPhotos = true }, choosesFiles: { choosingFiles = true })
-                    .frame(width: DockMetrics.actionWidth)
+                Color.clear.frame(width: DockMetrics.actionWidth)
             }
             .padding(.vertical, DockMetrics.padding)
         }
         .background(Theme.paper)
         .overlay(alignment: .top) { (scratchpad.editing ? Theme.blue : Theme.line).frame(height: 1) }
-        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { rowTop = $0 }
         .photosPicker(isPresented: $choosingPhotos, selection: $photos, maxSelectionCount: 10, matching: .images)
         .onChange(of: photos) { _, items in
             guard !items.isEmpty else { return }
@@ -258,15 +254,16 @@ private struct AttachmentDrop: DropDelegate {
     func performDrop(info: DropInfo) -> Bool { dragging = nil; return true }
 }
 
-/// `#scratchSend`: a tap sends with Enter; holding 1 s or dragging 6 opens the options, and the release picks one (SCRATCH-57 to SCRATCH-68).
-/// The options are a grid of two columns that stands entirely above Send, so the finger resting on Send hides none of them.
-private struct SendButton: View {
+/// The dock's action button (`DockAction`): a tap sends, hides the keyboard or shows it, whichever the moment calls for. With the Scratchpad open,
+/// holding 1 s or dragging 6 opens the options, and the release picks one (SCRATCH-57 to SCRATCH-68). The options are a grid of two columns
+/// that stands entirely above the button, so the finger resting on it hides none of them.
+private struct ActionButton: View {
     @ObservedObject var model: AppModel
     @ObservedObject var keyboard: KeyboardState
     @ObservedObject var scratchpad: Scratchpad
     let itemHeight: CGFloat
-    /// Where the Scratchpad's top border is on screen.
-    let rowTop: CGFloat
+    /// The button's height when the Scratchpad is compact. A taller button keeps its icon or label inside this much of its bottom, within the thumb's reach.
+    let thumbZone: CGFloat
     let pastes: () -> Void
     let choosesPhotos: () -> Void
     let choosesFiles: () -> Void
@@ -278,7 +275,7 @@ private struct SendButton: View {
     @State private var sendDone = false
     @State private var itemFrames = [Int: CGRect]()
     @State private var sendFrame = CGRect.zero
-    @State private var sendTop: CGFloat = 0
+    @State private var buttonTop: CGFloat = 0
 
     private static let columns = 2, gap: CGFloat = 4, cellWidth: CGFloat = 136, clearance: CGFloat = 6
 
@@ -304,43 +301,68 @@ private struct SendButton: View {
         ]
     }
 
+    private var action: DockAction {
+        DockAction.current(hasInput: !scratchpad.text.isEmpty || !scratchpad.attachments.isEmpty, scratchpadOpen: scratchpad.isOpen, keyboardActive: keyboard.active)
+    }
+
+    private var label: String {
+        switch action { case .send: "Send"; case .hideKeyboard: "Hide keyboard"; case .showKeyboard: "Show keyboard" }
+    }
+
     var body: some View {
-        let canSend = scratchpad.canSend(to: model.inputTarget)
-        Text("Send").font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(canSend ? Color.white : Theme.muted)
-            .frame(width: DockMetrics.actionWidth).frame(maxHeight: .infinity)
-            .background(canSend ? Theme.action : Theme.wash, in: RoundedRectangle(cornerRadius: 8))
-            .opacity(scratchpad.sending ? 0.45 : 1)
+        let canSend = scratchpad.canSend(to: model.inputTarget), send = action == .send, shown = action == .hideKeyboard
+        Color.clear
+            .overlay(alignment: .bottom) { content(send: send, canSend: canSend, keyboardShown: shown).frame(maxWidth: .infinity, maxHeight: thumbZone) }
+            .background(send ? (canSend ? Theme.action : Theme.wash) : shown ? Theme.wash : Theme.raised, in: RoundedRectangle(cornerRadius: 8))
+            .overlay { if !send { RoundedRectangle(cornerRadius: 8).stroke(Theme.line, lineWidth: 1) } }
+            .animation(Motion.settle, value: action)
+            .opacity(scratchpad.sending || (!model.connected && !send) ? 0.45 : 1)
             .contentShape(Rectangle())
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("scratch-send")) } action: { sendFrame = $0 }
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { sendTop = $0 }
-            // A zero-height frame on Send's top edge, with the options hanging upward from it (SCRATCH-60).
-            .overlay(alignment: .topTrailing) { if scratchpad.menuOpen { menu.frame(height: 0, alignment: .bottomTrailing).offset(y: -lift) } }
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { buttonTop = $0 }
+            .overlay(alignment: .topTrailing) { if scratchpad.menuOpen && roomAbove { menu.frame(height: 0, alignment: .bottomTrailing).offset(y: -Self.clearance) } }
+            .overlay(alignment: .bottomLeading) {
+                if scratchpad.menuOpen && !roomAbove { menu.offset(x: -(menuWidth + Self.clearance), y: -Self.clearance) }
+            }
             .gesture(press.trackingTouch($sendTouch, completed: $sendDone))
             .onTouchCancelled(sendTouch, completed: $sendDone) {
-                // A cancelled press closes the menu and sends nothing, and a later release over Send sends nothing either (SCRATCH-64).
+                // A cancelled press closes the menu and acts on nothing, and a later release over the button does nothing either (SCRATCH-64).
                 holding?.cancel(); scratchpad.menuOpen = false; armed = nil; pressed = false; pullingDown = false; keyboard.sendPull = nil
             }
             .coordinateSpace(name: "scratch-send")
             .accessibilityElement()
-            .accessibilityLabel("Send")
+            .accessibilityLabel(label)
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { send(pressEnter: true) }
+            .accessibilityAction { perform() }
             .accessibilityActions { ForEach(items.indices, id: \.self) { index in Button(items[index].label) { if items[index].enabled { items[index].run() } } } }
-            .accessibilityIdentifier("scratch-send")
-            .disabled(scratchpad.sending)
+            .accessibilityIdentifier("dock-action")
+            .disabled(scratchpad.sending || (!model.connected && !scratchpad.isOpen))
     }
+
+    @ViewBuilder private func content(send: Bool, canSend: Bool, keyboardShown: Bool) -> some View {
+        if send {
+            Text("Send").font(.system(size: 12, weight: .semibold)).foregroundStyle(canSend ? Color.white : Theme.muted)
+        } else {
+            if keyboardShown {
+                Image(systemName: "keyboard.chevron.compact.down").font(.system(size: 21)).foregroundStyle(Theme.blue)
+            } else {
+                WebIcon(name: .keyboard, size: 21).foregroundStyle(Theme.ink)
+            }
+        }
+    }
+
+    private var menuWidth: CGFloat { CGFloat(Self.columns) * Self.cellWidth + CGFloat(Self.columns - 1) * Self.gap + 8 }
 
     private var menuHeight: CGFloat {
         let rows = CGFloat((items.count + Self.columns - 1) / Self.columns)
         return rows * itemHeight + (rows - 1) * Self.gap + 8
     }
 
-    /// How far the options rise above Send's top edge: past the Scratchpad's top border when the screen has room for them there, else just
-    /// above Send, over the editor, which a maximized Scratchpad leaves no room above for.
-    private var lift: CGFloat {
+    /// Whether the options fit above the button's top edge. A maximized Scratchpad leaves no room there, so they stand over its editor, beside
+    /// the button, still clear of the finger on it.
+    private var roomAbove: Bool {
         let topLimit = (UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top ?? 0) + 44
-        return rowTop - Self.clearance - menuHeight >= topLimit ? sendTop - rowTop + Self.clearance : Self.clearance
+        return buttonTop - Self.clearance - menuHeight >= topLimit
     }
 
     private var menu: some View {
@@ -380,12 +402,12 @@ private struct SendButton: View {
             .onChanged { value in
                 if !pressed {
                     pressed = true
-                    holding = Task { try? await Task.sleep(for: .seconds(1)); if !Task.isCancelled { scratchpad.menuOpen = true } }
+                    holding = Task { try? await Task.sleep(for: .seconds(1)); if !Task.isCancelled, scratchpad.isOpen { scratchpad.menuOpen = true } }
                 }
                 // A drag down with the keyboard out pulls it away; once begun it never turns into the options.
                 if !pullingDown, !scratchpad.menuOpen, keyboard.visible, SendPull.isDownward(value.translation) { pullingDown = true; holding?.cancel() }
                 if pullingDown { keyboard.sendPull = SendPull.state(value.translation.height); return }
-                if !scratchpad.menuOpen, hypot(value.translation.width, value.translation.height) >= 6 { holding?.cancel(); scratchpad.menuOpen = true }
+                if !scratchpad.menuOpen, scratchpad.isOpen, hypot(value.translation.width, value.translation.height) >= 6 { holding?.cancel(); scratchpad.menuOpen = true }
                 if scratchpad.menuOpen { armed = item(at: value.location) }
             }
             .onEnded { value in
@@ -397,12 +419,20 @@ private struct SendButton: View {
                 }
                 let wasOpen = scratchpad.menuOpen, chosen = item(at: value.location)
                 scratchpad.menuOpen = false; armed = nil; pressed = false
-                if wasOpen, let chosen { items[chosen].run() } else if sendFrame.contains(value.location) { send(pressEnter: true) }
+                if wasOpen, let chosen { items[chosen].run() } else if sendFrame.contains(value.location) { perform() }
             }
     }
 
     private func item(at point: CGPoint) -> Int? {
         itemFrames.first { $0.value.contains(point) && items[$0.key].enabled }?.key
+    }
+
+    /// A tap, or the accessibility default action.
+    private func perform() {
+        switch action {
+        case .send: send(pressEnter: true)
+        case .hideKeyboard, .showKeyboard: if model.connected { keyboard.toggle(scratchpad: scratchpad) }
+        }
     }
 
     private func send(pressEnter: Bool) {

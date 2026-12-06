@@ -15,7 +15,7 @@ enum DockMetrics {
     }
 }
 
-/// The dock under a terminal: the shortcut strip with its grip, then the Scratchpad with its grip and the keyboard toggle beside both
+/// The dock under a terminal: the shortcut strip with its grip, then the Scratchpad with its grip and the action button beside both
 /// grips (input.md "Dock layout", scratchpad.md "Layout").
 struct InputDock: View {
     @ObservedObject var model: AppModel

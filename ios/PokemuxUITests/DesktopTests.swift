@@ -194,7 +194,7 @@ final class DesktopTests: XCTestCase {
         waitUntilReady(app)
         let seen = try told().count
         app.buttons["Back to terminals"].tap()
-        XCTAssertTrue(app.buttons["Keyboard"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["dock-action"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.otherElements["desktop-stage"].exists, "the stage is gone")
         XCTAssertTrue(app.buttons["Terminal"].firstMatch.exists || app.staticTexts["Terminal"].firstMatch.exists, "the tab strip is back")
         let entries = try told(after: seen, atLeast: 1)
