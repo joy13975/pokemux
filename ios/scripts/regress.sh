@@ -3,7 +3,8 @@
 # GET /api/test-status, which the app shows as a dot on the sidebar logo. Usage: scripts/regress.sh
 # Not run: DesktopTests, which needs a server with the fake relay engine. LoginTests and ConnectionTests are special: see below.
 # Unit tests always run. UI classes run only when a commit since the last passing run can break them (scripts/affected-ui-classes.sh);
-# `--full` runs every class. The run records its scope in the status file, and a pass moves state/ios-verified-commit to this commit.
+# `--full` runs every class. The run records its scope in the status file. A run in which every class reported moves state/ios-verified-commit to
+# this commit; the classes that failed are listed in state/ios-failing-classes and run again next time until they pass.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
@@ -97,6 +98,8 @@ if [ "${#failed[@]}" = 0 ]; then
 else
   record failed "$total" "${failed[@]}"
   printf '%s\n' "${failed[@]}" | cut -d. -f1 | grep -xE "$(echo $all_classes ConnectionTests | tr ' ' '|')" | sort -u > "$root/state/ios-failing-classes" || true
+  # Every class ran, so all but the failed ones are verified at this commit and the failed ones run again until they pass.
+  if [ "${#missing[@]}" = 0 ] && [ "${failed[0]}" != "an error with no failing case; see $work/results.log" ]; then git rev-parse HEAD > "$verified"; fi
 fi
 finished=1
 echo "recorded $(node -e 'console.log(require(process.argv[1]).state)' "$status") for $commit: $total tests, ${#failed[@]} failed; logs in $work"
