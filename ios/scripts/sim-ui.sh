@@ -24,6 +24,10 @@ done
 # English first, then the Japanese kana keyboard: a simulator that last used another keyboard shows its keys and the typing tests find none, and KeyboardTests switches to kana with the Next keyboard key, which a single-keyboard setup removes.
 xcrun simctl spawn "$device" defaults write -g AppleKeyboards -array "en_US@sw=QWERTY;hw=Automatic" "ja_JP-Kana@sw=Kana12Key;hw=Automatic"
 xcrun simctl spawn "$device" defaults write -g AppleLanguages -array en
+# KeyboardTests leaves the kana keyboard as the last one used, and the next launch would open on it, which the typing tests cannot use.
+for key in KeyboardLastUsed KeyboardLastUsedForLanguage HardwareKeyboardLastSeen KeyboardHardwareKeyboardsSeen; do
+  xcrun simctl spawn "$device" defaults delete com.apple.keyboard.preferences "$key" 2>/dev/null || true
+done
 # With the Mac keyboard attached to the Simulator window, the kana keyboard shows no keys and KeyboardTests cannot type.
 [ "$(defaults read com.apple.iphonesimulator ConnectHardwareKeyboard 2>/dev/null)" = 0 ] || {
   echo "Simulator.app has the Mac keyboard connected; run 'defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false' and restart Simulator.app" >&2; exit 1; }

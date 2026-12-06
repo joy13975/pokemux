@@ -298,7 +298,7 @@ final class ScratchpadTests: XCTestCase {
         app.buttons["Keyboard"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
-        let send = app.buttons["scratch-send"], chip = app.descendants(matching: .any)["keyboard-pull-chip"]
+        let send = app.buttons["scratch-send"], chip = app.descendants(matching: .any).matching(identifier: "keyboard-pull-chip").firstMatch
         func drag(_ dy: CGFloat, hold: TimeInterval, during: () throws -> Void) rethrows {
             let start = send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
             start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)), withVelocity: .slow, thenHoldForDuration: hold)
@@ -310,16 +310,18 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertFalse(app.otherElements["scratch-options"].exists || app.staticTexts["Paste"].exists, "a drag down never opens the options")
 
         // A long one: while held the chip is there and armed; released, the keyboard goes.
-        let shotDuringHold = DispatchGroup(); var sawChip = false, shot = false
+        let keyboardTop = app.textViews["scratch-text"].frame.maxY  // the Scratchpad row ends where the keyboard (with its suggestion bar) begins
+        let shotDuringHold = DispatchGroup(); var sawChip = false, shot = false, chipFrames = [CGRect]()
         DispatchQueue.global().async(group: shotDuringHold) {
-            for _ in 0..<24 {
+            for i in 0..<24 {
                 Thread.sleep(forTimeInterval: 0.25)
-                if chip.exists { sawChip = true; if !shot { shot = true; try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "/tmp/pmx/sendpull-held.png")) } }
+                if (try? chip.snapshot()) != nil { sawChip = true; if let label = try? app.staticTexts["Hide keyboard"].snapshot() { chipFrames.append(label.frame) }; if !shot { shot = true; try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "/tmp/pmx/sendpull-held.png")) } }
             }
         }
         drag(70, hold: 2.0) {}
         shotDuringHold.wait()
         XCTAssertTrue(sawChip, "the chip shows while the pull is held")
+        XCTAssertTrue(chipFrames.contains { $0.maxY <= keyboardTop && $0.minY >= keyboardTop - 56 }, "the chip's label lies in the 56 pt on the keyboard's top edge (\(keyboardTop)): \(chipFrames)")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "a pull past 40 pt puts the keyboard away")
         XCTAssertFalse(chip.exists, "the chip goes with the release")
         XCTAssertEqual(app.textViews["scratch-text"].value as? String, "", "nothing was sent or typed")

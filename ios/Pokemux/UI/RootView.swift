@@ -104,7 +104,7 @@ struct RootView: View {
                 SwipeChip(title: tab.title.isEmpty ? "Terminal" : tab.title, progress: progress, armed: armed, pull: pull, edge: direction < 0 ? .leading : .trailing)
                     .frame(maxWidth: .infinity, alignment: direction < 0 ? .leading : .trailing)
             }
-            SendPullChip(keyboard: model.keyboard, floating: model.floating)
+            SendPullChip(keyboard: model.keyboard)
             DialogLayer(model: model)
             if let notice = model.notice {
                 Toast(text: notice).frame(maxHeight: .infinity, alignment: .bottom)
@@ -295,16 +295,15 @@ struct Toast: View {
     }
 }
 
-/// The chip above the keyboard while a pull down on Send is in progress (scratchpad.md SCRATCH-61a).
+/// The chip on the keyboard's top edge while a pull down on Send is in progress (scratchpad.md SCRATCH-61a). The system keyboard draws over every
+/// window of the app, so the chip cannot cover it; it stands on it instead and points down at it.
 private struct SendPullChip: View {
     @ObservedObject var keyboard: KeyboardState
-    @ObservedObject var floating: FloatingState
 
     var body: some View {
         if let pull = keyboard.sendPull {
             SwipeChip(title: "Hide keyboard", progress: pull.progress, armed: pull.armed, pull: pull.progress, edge: .bottom, showsGaugeOnlyWhenArmed: false, identifier: "keyboard-pull-chip")
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                .padding(.bottom, floating.dockHeight)
         }
     }
 }
