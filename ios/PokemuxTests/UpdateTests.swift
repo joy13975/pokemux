@@ -45,23 +45,23 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(try result("unreachable").title, "Couldn’t reach origin")
         XCTAssertEqual(try result("unconfigured").title, "No Git origin configured")
         XCTAssertNil(try result("unreachable").kind)
-        XCTAssertEqual(try result("current").title, "Pokemux is up to date")
+        XCTAssertEqual(try result("current").title, "The Mac server is up to date")
         XCTAssertEqual(try result("current").body, "Running commit 01234567.")
     }
 
     func testAServerThatCanRestartItselfOffersAnActionInsteadOfCommands() throws {
         let restart = UpdateResult(try status(#"{"running":"\#(other)","local":"\#(sha)","canRestart":true,"origin":{"state":"current","ref":"main","revision":"r","commits":0}}"#))
         XCTAssertEqual(restart.kind, .restart)
-        XCTAssertEqual(restart.title, "Restart to finish updating")
+        XCTAssertEqual(restart.title, "Restart the Mac server")
         XCTAssertEqual(restart.action, "Restart")
         XCTAssertEqual(restart.running, other)
-        XCTAssertEqual(restart.body, "Commit 01234567 is checked out, but Pokemux is still running the old build. Pokemux installs what changed and restarts itself.")
+        XCTAssertEqual(restart.body, "The Pokemux server on your Mac runs an older build than commit 01234567. Restarting it changes the server only; this app stays as it is.")
 
         let update = UpdateResult(try status(#"{"running":"\#(sha)","local":"\#(sha)","canRestart":true,"origin":{"state":"ahead","ref":"main","revision":"rev","commits":2,"subjects":["Fix the dock","Add paste"]}}"#))
-        XCTAssertEqual(update.title, "Update available")
+        XCTAssertEqual(update.title, "Update the Mac server")
         XCTAssertEqual(update.action, "Update")
         XCTAssertEqual(update.subjects, ["Fix the dock", "Add paste"])
-        XCTAssertEqual(update.body, "2 new commits are available from origin. Pokemux installs them and restarts itself.")
+        XCTAssertEqual(update.body, "2 new commits are available from origin. Pokemux installs them and restarts the Mac server; this app stays as it is.")
         XCTAssertNil(update.commands, "nothing is left to run on the Mac")
         XCTAssertEqual(update.dismissKey, "origin:rev")
     }

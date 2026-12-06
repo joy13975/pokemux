@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { startUpdateChecker } from '../update-check.mjs';
 
@@ -172,4 +172,23 @@ test('commits that only touch the iOS app are not an update for the server', asy
   assert.deepEqual([available.origin.state, available.origin.commits, available.origin.subjects], ['ahead', 1, ['Change the server']]);
   git(checkout, 'merge', '--ff-only', server);
   assert.equal((await later.check()).local, server);
+});
+
+test('commits that only touch files the server never loads are not an update for the server', async t => {
+  const { source, checkout, initial, commit } = await fixture(t);
+  const checker = await startUpdateChecker(checkout);
+  await mkdir(join(source, 'tests'));
+  await mkdir(join(source, 'docs'));
+  for (const file of ['CLAUDE.md', 'README.md', 'docs/notes.md', 'tests/some.test.mjs']) await commit(source, file, 'Change ' + file);
+  git(source, 'push', 'origin', 'stable');
+  assert.equal((await checker.check()).origin.state, 'current', 'nothing the server runs is waiting on origin');
+  git(checkout, 'pull', '--ff-only', 'origin', 'stable');
+  assert.equal((await checker.check()).local, initial, 'a restart would run the same server');
+  for (const file of ['bridge.mjs', 'index.html', 'package-lock.json', 'vendor/kana/wanakana.js']) {
+    await mkdir(dirname(join(source, file)), { recursive: true });
+    const revision = await commit(source, file, 'Change ' + file);
+    git(source, 'push', 'origin', 'stable');
+    git(checkout, 'pull', '--ff-only', 'origin', 'stable');
+    assert.equal((await checker.check()).local, revision, file + ' is loaded by the server');
+  }
 });

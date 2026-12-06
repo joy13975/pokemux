@@ -170,11 +170,11 @@ final class AppModel: ObservableObject {
     /// Has the Mac pull, install and restart, then waits until the server answers with a different running build (NAV-111).
     func installUpdate(replacing running: String) async {
         guard updateProgress == nil else { return }
-        updateFailure = nil; updateProgress = "Updating Pokemux…"
+        updateFailure = nil; updateProgress = "Updating the Mac server…"
         defer { updateProgress = nil }
         do {
             _ = try await client.post("api/update", as: Restarting.self)
-            updateProgress = "Restarting Pokemux…"
+            updateProgress = "Restarting the Mac server…"
             let clock = ContinuousClock(), deadline = clock.now + Self.restartPoll.limit
             while clock.now < deadline {
                 try await Task.sleep(for: Self.restartPoll.every)
@@ -182,7 +182,7 @@ final class AppModel: ObservableObject {
                 guard let status = try? await client.get("api/update-status", as: UpdateStatus.self), status.running != running else { continue }
                 updateProgress = nil
                 applyUpdate(status)
-                toast("Pokemux restarted. Now running \(status.running.prefix(8)).")
+                toast("Mac server restarted. Now running \(status.running.prefix(8)).")
                 return
             }
             throw PokemuxError.server(status: 504, message: "Pokemux did not come back. Check its log on the Mac.")

@@ -49,7 +49,7 @@ struct UpdateResult: Equatable {
         let origin = status.origin, canRestart = status.canRestart == true
         if status.local != status.running {
             if canRestart {
-                self.init(title: "Restart to finish updating", body: "Commit \(status.local.prefix(8)) is checked out, but Pokemux is still running the old build. Pokemux installs what changed and restarts itself.")
+                self.init(title: "Restart the Mac server", body: "The Pokemux server on your Mac runs an older build than commit \(status.local.prefix(8)). Restarting it changes the server only; this app stays as it is.")
                 action = "Restart"; running = status.running
             } else {
                 self.init(title: "Restart on the Mac", body: "Commit \(status.local.prefix(8)) is checked out. Run npm ci in the Pokemux checkout if you haven’t already. \(byHand)")
@@ -58,7 +58,7 @@ struct UpdateResult: Equatable {
         } else if origin.state == "ahead" {
             let commits = origin.commits ?? 0, count = "\(commits) new \(commits == 1 ? "commit is" : "commits are") available from origin."
             if canRestart {
-                self.init(title: "Update available", body: "\(count) Pokemux installs them and restarts itself.")
+                self.init(title: "Update the Mac server", body: "\(count) Pokemux installs them and restarts the Mac server; this app stays as it is.")
                 action = "Update"; running = status.running; subjects = origin.subjects ?? []
             } else {
                 let ref = (origin.ref ?? "").replacingOccurrences(of: "'", with: "'\\''")
@@ -74,7 +74,7 @@ struct UpdateResult: Equatable {
         } else if origin.state == "unconfigured" {
             self.init(title: "No Git origin configured", body: "Add an origin to the Pokemux checkout on your Mac to check for updates.")
         } else {
-            self.init(title: "Pokemux is up to date", body: "Running commit \(status.running.prefix(8)).")
+            self.init(title: "The Mac server is up to date", body: "Running commit \(status.running.prefix(8)).")
         }
     }
 }

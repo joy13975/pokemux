@@ -7,8 +7,9 @@ const run = promisify(execFile);
 const checkInterval = 5 * 60 * 1000;
 const observedOrigin = 'refs/pokemux/observed-origin';
 const subjectLimit = 8;
-// The iOS app lives in this repository but the server never runs it, so a commit touching only ios/ is no update for the server.
-const serverPaths = ['--', '.', ':(exclude)ios'];
+// The iOS app, documentation, tests and tooling live in this repository but the server never loads them, so a commit touching only those is
+// no update for the server. A file listed nowhere here counts, because a notice nobody needed is visible and a missed restart is not.
+const serverPaths = ['--', '.', ':(exclude)ios', ':(exclude)docs', ':(exclude)tests', ':(exclude)scripts', ':(exclude)tools', ':(exclude,glob)*.md', ':(exclude)LICENSE'];
 
 // npm sits next to the node that runs this server; a LaunchAgent's PATH may not hold either.
 async function npmCi(cwd) {

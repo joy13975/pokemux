@@ -367,7 +367,7 @@ private struct UpdatesDialog: View {
                     }
                     if let action = result.action {
                         Button { Task { await model.installUpdate(replacing: result.running ?? "") } } label: {
-                            Text(model.updateProgress ?? (action == "Restart" ? "Restart Pokemux" : "Update and restart")).font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                            Text(model.updateProgress ?? (action == "Restart" ? "Restart the Mac server" : "Update and restart")).font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
                                 .frame(maxWidth: .infinity, minHeight: 44)
                                 .background(Theme.action.opacity(model.updateProgress == nil ? 1 : 0.6), in: RoundedRectangle(cornerRadius: 9))
                         }
