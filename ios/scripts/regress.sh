@@ -17,12 +17,12 @@ scope=full; classes="$all_classes"; connection=1
 if [ "${1:-}" != --full ] && [ -f "$verified" ] && git merge-base --is-ancestor "$(cat "$verified")" HEAD 2>/dev/null; then
   picked="$(bash scripts/affected-ui-classes.sh "$(cat "$verified")")"
   if [ "$picked" != ALL ]; then
-    scope="affected since $(cut -c1-8 "$verified"): ${picked:-no UI class}$(cat "$root/state/ios-failing-classes" 2>/dev/null | sed 's/^/ /' | tr -d '\n')"
     classes=""; connection=0
     # A class that failed last time runs again until it passes, whatever changed since.
     for class in $picked $(cat "$root/state/ios-failing-classes" 2>/dev/null); do
       if [ "$class" = ConnectionTests ]; then connection=1; elif [[ " $classes " == *" $class "* ]]; then :; elif [[ " $all_classes " == *" $class "* ]]; then classes+="$class "; else echo "unknown UI test class '$class' in a Tests: line or the map" >&2; exit 1; fi
     done
+    scope="affected since $(cut -c1-8 "$verified"): $(echo ${classes}$([ "$connection" = 1 ] && echo ConnectionTests) | sed 's/^$/unit tests only/')"
   fi
 fi
 echo "scope: $scope"
