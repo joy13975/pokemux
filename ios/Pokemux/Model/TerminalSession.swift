@@ -122,6 +122,7 @@ final class TerminalSession: ObservableObject {
 
     private struct FrameFailure: Error { let message: String }
     private struct StreamEnded: Error {}
+    private var badFrameShown = false
 
     /// The tab is on screen but has not opened its stream: the layout has not measured the phone size yet.
     private var awaitingSize = false
@@ -147,15 +148,16 @@ final class TerminalSession: ObservableObject {
             do {
                 for try await event in client.events(workspace: workspace, surface: surface, fit: fit, lastEventId: lastEventId) {
                     if let id = event.id { lastEventId = id }
-                    delay = 0.5
+                    delay = 0.5; badFrameShown = false
                     do { try handle(event) } catch let ended as StreamEnded { throw ended } catch { throw FrameFailure(message: error.localizedDescription) }
                 }
                 throw StreamEnded()
             } catch let failure as FrameFailure {
-                // A bad frame closes the stream and is not retried on a timer; the next tab render, foreground or failed input reopens it.
+                // The web reopens on the next tab render (TERM-37). Native has none, and a lost tab disables the inputs that would reopen it
+                // (TERM-39), so a bad frame retries like a transport error, with its message shown once until a frame applies.
                 guard !Task.isCancelled else { return }
-                setConnected(false, lost: true); dropQueue(); toast(failure.message); streamTask = nil
-                return
+                setConnected(false, lost: true); dropQueue()
+                if !badFrameShown { toast(failure.message); badFrameShown = true }
             } catch PokemuxError.unauthorized {
                 onSignedOut(); return
             } catch {
