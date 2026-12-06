@@ -38,7 +38,7 @@ for dir in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME
   for profile in "$dir"/*.mobileprovision; do
     [ -e "$profile" ] || continue
     appid="$(security cms -D -i "$profile" | plutil -extract Entitlements.application-identifier raw -o - -)"
-    case "$appid" in *".$BUNDLE_ID") mv "$profile" "$aside/$(date +%s)-$(basename "$profile")"; log "moved aside $(basename "$profile")" ;; esac
+    case "$appid" in *".$BUNDLE_ID"|*".$BUNDLE_ID.control") mv "$profile" "$aside/$(date +%s)-$(basename "$profile")"; log "moved aside $(basename "$profile")" ;; esac
   done
 done
 
