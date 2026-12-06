@@ -24,8 +24,13 @@ final class SelectionTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(floating).firstMatch.waitForNonExistence(timeout: 3), "the floating controls are hidden while selecting")
         try shot("sel-1-box")
         copy.tap()
-        Thread.sleep(forTimeInterval: 1)
+        // A toast is centered on the screen and has a 1 pt accent border (STYLE-155).
+        let toast = app.staticTexts["Copied"]
+        XCTAssertTrue(toast.waitForExistence(timeout: 2), "Copy shows a toast")
+        let toastFrame = try XCTUnwrap(try? toast.snapshot().frame)
+        XCTAssertEqual(toastFrame.midX, window.frame.midX, accuracy: 1, "the toast is centered horizontally")
         try shot("sel-2-copied")
+        Thread.sleep(forTimeInterval: 1)
 
         // A press outside closes the selection and brings the floating controls back.
         // What was copied is pasted at the prompt through the Paste pill, so the caller reads it back from the shell.

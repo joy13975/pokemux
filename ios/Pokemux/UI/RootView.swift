@@ -287,10 +287,12 @@ struct Toast: View {
     let text: String
 
     var body: some View {
-        Text(text).font(.system(size: 11)).foregroundStyle(Theme.ink)
+        Text(text).font(.system(size: 11)).foregroundStyle(Theme.ink).multilineTextAlignment(.center)
             .padding(.horizontal, 17).padding(.vertical, 11)
-            .background(Theme.raised, in: RoundedRectangle(cornerRadius: 9)).padding(.bottom, 180).padding(.horizontal, 12)
-            .frame(maxHeight: .infinity, alignment: .bottom)
+            .background(Theme.raised, in: RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.blue, lineWidth: 1))
+            .padding(.bottom, 180).padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .allowsHitTesting(false)
     }
 }
