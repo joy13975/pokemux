@@ -1,30 +1,30 @@
-import AppIntents
 import SwiftUI
 import WidgetKit
 
-/// A Lock Screen or Control Center button that opens Pokemux. It holds no connection and no data: the app opens on the tab it left.
+/// A Lock Screen widget that opens Pokemux. It holds no connection and no data: the app opens on the tab it left.
 @main
-struct PokemuxControls: WidgetBundle {
-    var body: some Widget { OpenPokemuxControl() }
+struct PokemuxWidgets: WidgetBundle {
+    var body: some Widget { OpenPokemuxWidget() }
 }
 
-struct OpenPokemuxControl: ControlWidget {
-    static let kind = "OpenPokemux"
+private struct Entry: TimelineEntry { let date = Date() }
 
-    var body: some ControlWidgetConfiguration {
-        StaticControlConfiguration(kind: Self.kind) {
-            ControlWidgetButton(action: OpenPokemuxIntent()) {
-                Label("Pokemux", systemImage: "terminal")
-            }
+private struct Provider: TimelineProvider {
+    func placeholder(in context: Context) -> Entry { Entry() }
+    func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) { completion(Entry()) }
+    func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) { completion(Timeline(entries: [Entry()], policy: .never)) }
+}
+
+struct OpenPokemuxWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "OpenPokemuxWidget", provider: Provider()) { _ in
+            Image(systemName: "terminal")
+                .font(.title2)
+                .widgetURL(URL(string: "pokemux://open"))
+                .containerBackground(for: .widget) { AccessoryWidgetBackground() }
         }
-        .displayName("Open Pokemux")
+        .configurationDisplayName("Open Pokemux")
         .description("Opens Pokemux.")
+        .supportedFamilies([.accessoryCircular])
     }
-}
-
-struct OpenPokemuxIntent: AppIntent {
-    static let title: LocalizedStringResource = "Open Pokemux"
-    static let openAppWhenRun = true
-
-    func perform() async throws -> some IntentResult { .result() }
 }
