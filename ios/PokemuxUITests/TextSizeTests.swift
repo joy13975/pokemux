@@ -25,6 +25,15 @@ final class TextSizeTests: XCTestCase {
         app.buttons["Settings"].tap()
         let slider = app.sliders["Text size"]
         XCTAssertTrue(slider.waitForExistence(timeout: 3))
+        // The sheet is still sliding up when the slider first exists, and a drag on a moving thumb moves nothing.
+        var frame = try XCTUnwrap(try? slider.snapshot().frame)
+        let settleDeadline = Date().addingTimeInterval(5)
+        while Date() < settleDeadline {
+            Thread.sleep(forTimeInterval: 0.3)
+            let next = try XCTUnwrap(try? slider.snapshot().frame)
+            if next == frame { break }
+            frame = next
+        }
         slider.adjust(toNormalizedSliderPosition: 0)
         XCTAssertEqual(slider.value as? String, "10px")
         app.buttons["Close"].tap()
