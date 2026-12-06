@@ -4,6 +4,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# The Simulator copies the Mac's clipboard into the phone, so anything copied while a test runs replaces what its paste step pastes.
+[ "$(defaults read com.apple.iphonesimulator PasteboardAutomaticSync 2>/dev/null)" = 0 ] || {
+  echo "Simulator syncs its pasteboard with the Mac; turn it off and restart Simulator.app: defaults write com.apple.iphonesimulator PasteboardAutomaticSync -bool false" >&2; exit 1; }
+
 out="${1:?usage: sim-keyboard.sh OUTDIR [DEVICE_UDID]}" device="${2:-EEA15E3B-87F6-4D7A-A748-C202A5D5DF30}"
 fixture="${POKEMUX_FIXTURE_INFO:-$HOME/code/pokemux/state/browser-fixture-info.json}"
 origin="$(plutil -extract origin raw -o - "$fixture")"
