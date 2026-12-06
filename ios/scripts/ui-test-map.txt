@@ -1,0 +1,24 @@
+# Which UI test classes a change can break. "path regex (relative to ios/)" TAB "classes", first match per file; the union runs.
+# A changed file under Pokemux/ that matches no line makes every class run, so a missing line costs time, never coverage.
+# ALL = every class, including ConnectionTests. NONE = the file has no UI test (its unit tests run on every regress).
+^Pokemux/Terminal/(NativeSelectionView|BlockSelection|BlockSelectionOverlay|TerminalReference|TerminalHit)\.swift$	SelectionTests GestureTests
+^Pokemux/Terminal/(TerminalCanvasView|GridModel|CellWidth|SymbolFonts|WideRanges|PlainText)\.swift$	PaintTests TextSizeTests SelectionTests GestureTests SafeAreaScreenshotTests
+^Pokemux/Terminal/TerminalContainerView\.swift$	GestureTests SelectionTests PaintTests TextSizeTests ScratchpadTests
+^Pokemux/Input/(KeyboardState|InputRouting|TerminalInputView|ShortcutKeys|KeyRepeat)\.swift$	KeyboardTests KeysPanelTests ScratchpadTests TextSizeTests
+^Pokemux/Input/(GestureMath|SwipeHaptics|ContactMonitor|HapticPlayer)\.swift$	GestureTests NavigationTests FloatingTests
+^Pokemux/Input/(SendPull|EditorSwipe|Clipboard)\.swift$	ScratchpadTests TextSizeTests
+^Pokemux/UI/ScratchpadView\.swift$	ScratchpadTests TextSizeTests
+^Pokemux/Model/Scratchpad\.swift$	ScratchpadTests
+^Pokemux/(UI/(FloatingControls|FloatingGeometry)|Model/FloatingState)\.swift$	FloatingTests GestureTests
+^Pokemux/UI/(KeysPanel|InputDock|StripPull)\.swift$	KeysPanelTests ScratchpadTests GestureTests
+^Pokemux/(UI/(Sidebar|TopBar|AppMenu|Dialogs)|Model/(SidebarLayout|AppDialog))\.swift$	NavigationTests GestureTests SettingsTests
+^Pokemux/(UI/SettingsDialog|Model/(Settings|Customizations))\.swift$	SettingsTests TextSizeTests
+^Pokemux/Model/(TestStatus|UpdateStatus)\.swift$	TestStatusTests SettingsTests
+^Pokemux/UI/FilePreview\.swift$	SelectionTests
+^Pokemux/AppLogin\.swift$	LoginTests
+^Pokemux/(Desktop/|UI/DesktopScreen\.swift$)	NONE
+^PokemuxUITests/(Fixture|Desktop[A-Za-z]*)\.swift$	ALL
+^PokemuxUITests/([A-Za-z]+Tests)\.swift$	\1
+^PokemuxTests/	NONE
+^(scripts/(regress|sim-ui)\.sh|scripts/ui-test-map\.txt)$	ALL
+^Pokemux/	ALL
