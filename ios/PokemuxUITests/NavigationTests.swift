@@ -372,4 +372,50 @@ final class NavigationTests: XCTestCase {
         try shot("nav-8-rename-tab")
         app.buttons["Cancel"].tap()
     }
+
+    /// A request to the fixture's server as the signed-in app.
+    private func api(_ method: String, _ path: String, _ body: [String: Any]? = nil) throws -> [String: Any] {
+        var request = URLRequest(url: URL(string: "\(try Fixture.env("PMX_ORIGIN"))/api/\(path)")!)
+        request.httpMethod = method
+        request.setValue("pokemux=\(try Fixture.env("PMX_SESSION"))", forHTTPHeaderField: "Cookie")
+        if let body {
+            request.setValue(try Fixture.env("PMX_ORIGIN"), forHTTPHeaderField: "Origin")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        var result: (Data?, URLResponse?, Error?) = (nil, nil, nil)
+        let done = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: request) { result = ($0, $1, $2); done.signal() }.resume()
+        done.wait()
+        let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
+        let data = try XCTUnwrap(result.0, "\(path) failed: \(String(describing: result.2))")
+        XCTAssertEqual(status, 200, "\(path): \(String(decoding: data, as: UTF8.self))")
+        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
+    /// NAV-93a: Recover last closed tab reopens the tab closed in this workspace, under its name, and a second tap finds nothing left. The tab
+    /// is made and closed through the server, since a new tab starts the Mac's own shell, whose output keeps the app from ever going idle.
+    func testRecoverLastClosedTabReopensTheTabClosedInThisWorkspace() throws {
+        let app = try Fixture.launch()
+        let window = app.windows.firstMatch
+        let workspace = try Fixture.env("PMX_WORKSPACE")
+        let tree = try api("GET", "tree")
+        let windowId = try XCTUnwrap((tree["windows"] as? [[String: Any]])?.first { ($0["workspaces"] as? [[String: Any]])?.contains { $0["id"] as? String == workspace } == true }?["id"] as? String)
+        let made = try api("POST", "manage", ["action": "new-tab", "window_id": windowId, "workspace_id": workspace, "name": "RecoverMe"])
+        let madeId = try XCTUnwrap(made["surface_id"] as? String)
+        _ = try api("POST", "action", ["action": "close", "workspace_id": workspace, "surface_id": madeId])
+
+        func openMenu() { window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))) }
+        openMenu()
+        app.buttons["Recover last closed tab"].tap()
+        XCTAssertTrue(app.buttons["RecoverMe"].waitForExistence(timeout: 10), "recovery brings the tab back under its name")
+        openMenu()
+        app.buttons["Recover last closed tab"].tap()
+        XCTAssertTrue(app.staticTexts["No closed tabs to recover in this workspace"].waitForExistence(timeout: 5), "a second recovery finds nothing left in this workspace")
+        // The recovered tab is closed again so the workspace ends as it began.
+        let after = try api("GET", "tree")
+        let recovered = (after["windows"] as? [[String: Any]])?.flatMap { $0["workspaces"] as? [[String: Any]] ?? [] }.first { $0["id"] as? String == workspace }
+        let recoveredId = try XCTUnwrap(((recovered?["panes"] as? [[String: Any]])?.flatMap { $0["surfaces"] as? [[String: Any]] ?? [] })?.first { $0["title"] as? String == "RecoverMe" }?["id"] as? String)
+        _ = try api("POST", "action", ["action": "close", "workspace_id": workspace, "surface_id": recoveredId])
+    }
 }

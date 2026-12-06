@@ -22,12 +22,78 @@ test('native recovery failures are surfaced without selecting an existing termin
 
 for(const wholeWorkspace of [false,true])test(`close waits for native ${wholeWorkspace?'workspace':'tab'} removal before reporting success`,async()=>{
  const bridge=new CmuxBridge(),target={workspace_id:'workspace',surface_id:'tab'};let reads=0,closed=false;
- const surface={id:target.surface_id,type:'terminal'},workspace={id:target.workspace_id,panes:[{surfaces:[surface]}]},window={id:'window',groups:[],workspaces:[workspace]};
+ const surface={id:target.surface_id,type:'terminal',title:'t',tty:null},workspace={id:target.workspace_id,panes:[{surfaces:[surface]}]},window={id:'window',groups:[],workspaces:[workspace]};
  bridge.tree=async()=>({windows:[window]});bridge.target=async()=>({surfaces:[surface,{id:'sibling',type:'terminal'}]});
  bridge.rpc=async method=>{
   if(method===(wholeWorkspace?'workspace.close':'surface.close')){closed=true;return target}
-  assert.equal(method,'system.tree');assert.equal(closed,true);reads++;
+  assert.equal(method,'system.tree');if(!closed)return {windows:[window]};reads++;
   return {windows:[{...window,workspaces:reads===1?[workspace]:wholeWorkspace?[]:[{...workspace,panes:[{surfaces:[{id:'sibling'}]}]}]}]};
  };
  try{if(wholeWorkspace)await bridge.manage({action:'close-workspace',window_id:'window',workspace_id:target.workspace_id,confirmed:true});else await bridge.action({action:'close',...target});assert.ok(reads>=2,'A close acknowledgement precedes the actual native removal')}finally{bridge.close()}
+});
+
+// A closed tab is remembered per workspace and recovered as a new tab with its name and working folder (NAV-93a).
+function closedTabBridge(){
+ const bridge=new CmuxBridge(),calls=[];
+ const tab=(id,title,tty)=>({id,type:'terminal',title,tty}),inWorkspace=(id,...surfaces)=>({id,panes:[{surfaces}]});
+ const window={id:'window',groups:[],workspaces:[inWorkspace('a',tab('a1','build','ttys001'),tab('a2','logs','ttys002')),inWorkspace('b',tab('b1','other','ttys003'),tab('b2','spare','ttys004'))]};
+ let closed=0;
+ bridge.tree=async()=>({windows:[window]});
+ bridge.target=async params=>({surfaces:[{id:'x',type:'terminal'},{id:params.surface_id,type:'terminal'}]});
+ bridge.workingDirectory=async tty=>({ttys001:'/work/build',ttys002:'/work/logs',ttys003:'/work/other'})[tty];
+ bridge.rpc=async(method,params)=>{
+  calls.push({method,params});
+  if(method==='system.tree'){closed++;return {windows:[{...window,workspaces:window.workspaces.map(w=>({...w,panes:[{surfaces:[...w.panes[0].surfaces.filter(s=>!bridge.gone?.has(s.id)),...(bridge.made??[]).filter(s=>s.workspace===w.id&&!bridge.gone?.has(s.id))]}]}))}]}}
+  if(method==='surface.close'){(bridge.gone??=new Set()).add(params.surface_id);return params}
+  if(method==='surface.create'){const id='new-'+params.workspace_id;(bridge.made??=[]).push({id,type:'terminal',workspace:params.workspace_id,title:undefined});return {pane_id:'pane',surface_id:id}}
+  if(method==='surface.action'){bridge.made.find(s=>s.id===params.surface_id).title=params.title;return {}}
+  throw Error(method);
+ };
+ return {bridge,calls};
+}
+
+test('recovering in a workspace reopens the tab closed last there, with its name and folder, and then the one before it',async()=>{
+ const {bridge,calls}=closedTabBridge();
+ try{
+  await bridge.action({action:'close',workspace_id:'a',surface_id:'a1'});
+  await bridge.action({action:'close',workspace_id:'a',surface_id:'a2'});
+  const first=await bridge.manage({action:'recover-tab',window_id:'window',workspace_id:'a'});
+  assert.deepEqual(first,{window_id:'window',workspace_id:'a',pane_id:'pane',surface_id:'new-a'});
+  assert.deepEqual(calls.find(c=>c.method==='surface.create').params,{workspace_id:'a',type:'terminal',focus:false,working_directory:'/work/logs'});
+  assert.deepEqual(calls.findLast(c=>c.method==='surface.action').params,{workspace_id:'a',surface_id:'new-a',action:'rename',title:'logs'});
+  await bridge.manage({action:'recover-tab',window_id:'window',workspace_id:'a'});
+  assert.equal(calls.filter(c=>c.method==='surface.create').at(-1).params.working_directory,'/work/build');
+  await assert.rejects(bridge.manage({action:'recover-tab',window_id:'window',workspace_id:'a'}),e=>e.status===409&&e.message==='No closed tabs to recover in this workspace');
+ }finally{bridge.close()}
+});
+
+test('a tab closed in one workspace is not recovered in another',async()=>{
+ const {bridge}=closedTabBridge();
+ try{
+  await bridge.action({action:'close',workspace_id:'a',surface_id:'a1'});
+  await assert.rejects(bridge.manage({action:'recover-tab',window_id:'window',workspace_id:'b'}),e=>e.status===409);
+ }finally{bridge.close()}
+});
+
+test('recovering in a workspace that is gone is a 404 and creates nothing',async()=>{
+ const {bridge,calls}=closedTabBridge();
+ try{
+  await assert.rejects(bridge.manage({action:'recover-tab',window_id:'window',workspace_id:'gone'}),e=>e.status===404);
+  assert.equal(calls.some(c=>c.method==='surface.create'),false);
+ }finally{bridge.close()}
+});
+
+test('recovery answers only after cmux lists the new tab, since the client reloads the tree as soon as it does',async()=>{
+ const {bridge}=closedTabBridge(),inner=bridge.rpc;let created=false,hiddenReads=0;
+ bridge.rpc=async(method,params)=>{
+  if(method==='surface.create')created=true;
+  const result=await inner(method,params);
+  if(method==='system.tree'&&created&&hiddenReads++<2)return {windows:result.windows.map(w=>({...w,workspaces:w.workspaces.map(x=>({...x,panes:[{surfaces:x.panes[0].surfaces.filter(s=>!s.id.startsWith('new-'))}]}))}))};
+  return result;
+ };
+ try{
+  await bridge.action({action:'close',workspace_id:'a',surface_id:'a1'});
+  await bridge.manage({action:'recover-tab',window_id:'window',workspace_id:'a'});
+  assert.ok(hiddenReads>=3,'the tab was not listed yet when recovery answered');
+ }finally{bridge.close()}
 });

@@ -72,6 +72,8 @@ export class CmuxBridge extends EventEmitter {
   queues = new Map();
   watches = new Set();
   phoneViewTimers = new Map();
+  // Tabs closed through this server, newest last, per workspace: cmux keeps one global list that cannot be asked for a workspace's tab.
+  closedTabs = new Map();
   terminalReadyTimeoutMs = 5000;
   phoneSettleMs = 2000;
   constructor({ socketPath = `${homedir()}/.local/state/cmux/cmux.sock` } = {}) {
@@ -162,6 +164,18 @@ export class CmuxBridge extends EventEmitter {
   async manage(body) {
     const tree = await this.tree(), window = tree.windows.find(w => w.id === body.window_id);
     if (!window) throw new RequestError(404, 'cmux window no longer exists');
+    if (body.action === 'recover-tab' && body.workspace_id !== undefined) {
+      const workspace = window.workspaces.find(w => w.id === body.workspace_id);
+      if (!workspace) throw new RequestError(404, 'Workspace no longer exists');
+      const closed = this.closedTabs.get(workspace.id)?.at(-1);
+      if (!closed) throw new RequestError(409, 'No closed tabs to recover in this workspace');
+      const created = await this.rpc('surface.create', { workspace_id: workspace.id, type: 'terminal', focus: false, ...(closed.workingDirectory ? { working_directory: closed.workingDirectory } : {}) });
+      this.closedTabs.get(workspace.id).pop();
+      await this.rpc('surface.action', { workspace_id: workspace.id, surface_id: created.surface_id, action: 'rename', title: closed.title });
+      // cmux lists a new surface a moment after creating it; the client reloads the tree as soon as this answers.
+      await this.waitForTree(tree => tree.windows.flatMap(w => w.workspaces).find(w => w.id === workspace.id)?.panes.some(p => p.surfaces.some(s => s.id === created.surface_id && s.title === closed.title)), 'cmux did not list the recovered tab.');
+      return { window_id: window.id, workspace_id: workspace.id, pane_id: created.pane_id, surface_id: created.surface_id };
+    }
     if (body.action === 'recover-tab') {
       const existing = new Set(tree.windows.flatMap(w => w.workspaces.flatMap(ws => ws.panes.flatMap(p => p.surfaces.map(s => s.id)))));
       await this.rpc('window.focus', { window_id: window.id });
@@ -252,6 +266,21 @@ export class CmuxBridge extends EventEmitter {
       return !workspace || params.surface_id && !workspace.panes.some(p => p.surfaces.some(s => s.id === params.surface_id));
     }, 'cmux did not finish closing the tab or workspace.');
     return result;
+  }
+  /** What a recovered tab needs from the tab about to close: its name and the folder its shell is in. */
+  async closedTab({ workspace_id, surface_id }) {
+    const tree = await this.rpc('system.tree', { all_windows: true });
+    const surface = tree.windows.flatMap(w => w.workspaces).find(w => w.id === workspace_id)?.panes.flatMap(p => p.surfaces).find(s => s.id === surface_id);
+    if (!surface) throw new RequestError(404, 'Terminal is no longer in this workspace');
+    return { title: surface.title, workingDirectory: surface.tty ? await this.workingDirectory(surface.tty) : undefined };
+  }
+  /** The folder of the first shell on a terminal device; undefined when no shell is running on it. */
+  async workingDirectory(tty) {
+    const { stdout: processes } = await promisify(execFile)('/bin/ps', ['-t', tty, '-o', 'pid=,comm=']);
+    const shell = processes.split('\n').map(line => line.trim().split(/\s+/)).find(([, command]) => /(?:^|\/)-?(?:zsh|bash|fish|sh)$/.test(command ?? ''));
+    if (!shell) return undefined;
+    const { stdout } = await promisify(execFile)('/usr/sbin/lsof', ['-a', '-d', 'cwd', '-p', shell[0], '-Fn']);
+    return stdout.split('\n').find(line => line.startsWith('n'))?.slice(1);
   }
   async reopenNativeTab() {
     try { await promisify(execFile)('/usr/bin/swift', [fileURLToPath(new URL('recover-tab.swift', import.meta.url))], { timeout: 15000, maxBuffer: 65536 }); }
@@ -417,9 +446,11 @@ export class CmuxBridge extends EventEmitter {
         return result;
       }
       if (body.action === 'close') {
-        return health.surfaces.length === 1
-          ? this.closeTarget('workspace.close', { workspace_id: target.workspace_id, force: true })
-          : this.closeTarget('surface.close', { ...target, force: true });
+        if (health.surfaces.length === 1) return this.closeTarget('workspace.close', { workspace_id: target.workspace_id, force: true });
+        const closed = await this.closedTab(target);
+        const result = await this.closeTarget('surface.close', { ...target, force: true });
+        this.closedTabs.set(target.workspace_id, [...(this.closedTabs.get(target.workspace_id) ?? []), closed].slice(-20));
+        return result;
       }
       if (body.action === 'rename') {
         if (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 120) throw new RequestError(400, 'A terminal name is required');

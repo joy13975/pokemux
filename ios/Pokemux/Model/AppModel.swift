@@ -513,13 +513,13 @@ final class AppModel: ObservableObject {
         })
     }
 
-    /// Reopens the tab closed last on the Mac, switching to it (NAV-93 to NAV-95).
+    /// Reopens the tab closed last in the selected workspace, switching to it (NAV-93 to NAV-95).
     func recoverClosedTab() async {
-        guard let window, !recovering else { return }
+        guard let window, let workspaceId, !recovering else { return }
         recovering = true
         defer { recovering = false }
         do {
-            let restored: RecoveredTab = try await client.post("api/manage", ["action": "recover-tab", "window_id": window.id])
+            let restored: RecoveredTab = try await client.post("api/manage", ["action": "recover-tab", "window_id": window.id, "workspace_id": workspaceId])
             try await reloadTree()
             guard let tab = tree?.windows.flatMap(\.workspaces).first(where: { $0.id == restored.workspaceId })?.panes.flatMap(\.surfaces).first(where: { $0.id == restored.surfaceId }) else {
                 toast("The recovered tab is no longer available."); return
