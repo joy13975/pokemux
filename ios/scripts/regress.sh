@@ -21,7 +21,7 @@ if [ "${1:-}" != --full ] && [ -f "$verified" ] && git merge-base --is-ancestor 
     classes=""; connection=0
     # A class that failed last time runs again until it passes, whatever changed since.
     for class in $picked $(cat "$root/state/ios-failing-classes" 2>/dev/null); do
-      if [ "$class" = ConnectionTests ]; then connection=1; elif [[ " $classes " == *" $class "* ]]; then :; elif [[ " $all_classes " == *" $class "* ]]; then classes+="$class "; else echo "unknown UI test class '$class' in a Tests: trailer or the map" >&2; exit 1; fi
+      if [ "$class" = ConnectionTests ]; then connection=1; elif [[ " $classes " == *" $class "* ]]; then :; elif [[ " $all_classes " == *" $class "* ]]; then classes+="$class "; else echo "unknown UI test class '$class' in a Tests: line or the map" >&2; exit 1; fi
     done
   fi
 fi

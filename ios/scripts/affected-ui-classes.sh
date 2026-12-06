@@ -1,7 +1,7 @@
 #!/bin/bash
 # Prints the UI test classes the commits since BASE can break, one line, space separated; "ALL" when everything must run.
 # Usage: scripts/affected-ui-classes.sh BASE_COMMIT.
-# A commit names its classes itself with a `Tests: ClassA ClassB` trailer (`Tests: NONE` when no UI test can break). Without a trailer
+# A commit names its classes itself with a `Tests: ClassA ClassB` line anywhere in its message (`Tests: NONE` when no UI test can break). Without one
 # the classes come from the files it changed, through scripts/ui-test-map.txt; a file the map does not know, and any change to the
 # server, bridge or fixture, make it ALL, so a commit that says nothing costs time, never coverage.
 set -euo pipefail
@@ -10,7 +10,7 @@ base="${1:?usage: affected-ui-classes.sh BASE_COMMIT [HEAD_COMMIT]}"; head="${2:
 root="$(git rev-parse --show-toplevel)"
 classes=()
 for commit in $(git -C "$root" rev-list --reverse "$base..$head"); do
-  declared="$(git -C "$root" log -1 --format='%(trailers:key=Tests,valueonly,separator= )' "$commit" | tr -d '\n')"
+  declared="$(git -C "$root" log -1 --format=%B "$commit" | sed -n 's/^Tests:[[:space:]]*//p' | tr '\n' ' ')"
   if [ -n "${declared// /}" ]; then
     [ "${declared// /}" = NONE ] || classes+=($declared)
     continue
