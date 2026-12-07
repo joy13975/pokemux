@@ -51,6 +51,41 @@ final class TerminalLinkTests: XCTestCase {
         }
     }
 
+    /// terminal.md TERM-98a: the text under a tap that looks like a file path, for the server to confirm.
+    private func path(_ text: String, column: Int, columns: Int = 200) -> String? {
+        TerminalLinks.path(in: [[span(0, text)], []], line: 0, column: column, columns: columns)
+    }
+
+    func testPathsOfEveryShapeAreCandidatesAndTheirPunctuationIsNot() {
+        let text = "wrote manuals/ao-app/images/source-mode.png, then /tmp/a b.txt and ~/notes.md; see (src/App.swift:12:5). Done."
+        XCTAssertEqual(path(text, column: 10), "manuals/ao-app/images/source-mode.png")
+        XCTAssertEqual(path(text, column: 6), "manuals/ao-app/images/source-mode.png", "the first cell counts")
+        XCTAssertNil(path(text, column: 43), "the comma after the path is not part of it")
+        XCTAssertEqual(path(text, column: 52), "/tmp/a")
+        XCTAssertEqual(path(text, column: 75), "~/notes.md")
+        XCTAssertEqual(path(text, column: 90), "src/App.swift", "a trailing closing bracket, full stop and :line:column are not the file")
+        XCTAssertEqual(path("open README.md now", column: 7), "README.md", "an extension alone is enough")
+        XCTAssertEqual(path("ao-app/ao-マニュアル.pdf rebuilt", column: 12), "ao-app/ao-マニュアル.pdf", "wide characters keep their cells")
+    }
+
+    func testTextThatIsNotAPathIsNoCandidate() {
+        for text in ["plain words only", "version 1.2.3 and v2.0", "Dec 7 6:39pm", "-rf/x", "https://example.test/a/b.png", "see --verbose", "...", "3/4 done"] {
+            for column in 0..<text.count { XCTAssertNil(path(text, column: column), "\(text) column \(column)") }
+        }
+        XCTAssertNil(path("a/b c", column: 3), "the space between words is no path")
+    }
+
+    func testAPathTheTerminalWrappedIsReadWhole() {
+        let value = "manuals/ao-app/images/source-mode.png"
+        let columns = 20
+        let rows = stride(from: 0, to: value.count, by: columns).map { String(value.dropFirst($0).prefix(columns)) }
+        let lines = rows.map { [span(0, $0)] } + [[], []]
+        for (row, text) in rows.enumerated() {
+            XCTAssertEqual(TerminalLinks.path(in: lines, line: row, column: text.count / 2, columns: columns), value, "row \(row)")
+        }
+        XCTAssertNil(TerminalLinks.path(in: [[span(0, value.prefix(columns).description)]], line: 0, column: 3, columns: columns), "the last row cannot prove where a path ends")
+    }
+
     func testAWrappedLinkWithTextAroundItOpensOnlyTheLink() {
         let lines = [[span(0, "see https://example.test/ab")], [span(0, "  cdef. Then more text")], []]
         XCTAssertEqual(TerminalLinks.url(in: lines, line: 1, column: 5, columns: 27)?.absoluteString, "https://example.test/abcdef")

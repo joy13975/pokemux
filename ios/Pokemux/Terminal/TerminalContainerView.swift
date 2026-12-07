@@ -239,7 +239,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         return true
     }
 
-    /// A tap opens a link under the finger on the phone; otherwise a full-screen application that takes the mouse gets a click at that
+    /// A tap opens a link or a file path under the finger on the phone; otherwise a full-screen application that takes the mouse gets a click at that
     /// cell if the tap lasted at most 300 ms. A tap never opens the keyboard (INPUT-3).
     @objc private func tapped() {
         if suppressTap { suppressTap = false; return }
@@ -252,9 +252,18 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
             UIApplication.shared.open(url)
             return
         }
-        if grid.mouseReporting, ProcessInfo.processInfo.systemUptime - down.time <= 0.3, let cell, let row = cell.screenRow(hit) {
-            session.send(.mouse(col: cell.column, row: row))
+        let quick = ProcessInfo.processInfo.systemUptime - down.time <= 0.3
+        let click = { [weak session] in
+            if grid.mouseReporting, quick, let cell, let row = cell.screenRow(hit) {
+                session?.send(.mouse(col: cell.column, row: row))
+            }
         }
+        // Text that looks like a path opens the file when the Mac has it; otherwise the tap goes on as any other (TERM-98a).
+        if let cell, let path = TerminalLinks.path(in: canvas.lines, line: cell.line, column: cell.column, columns: grid.columns) {
+            session.openTapped(path: path, notAFile: click)
+            return
+        }
+        click()
     }
 
     // MARK: Block selection (terminal.md TERM-105 to TERM-122)

@@ -63,7 +63,8 @@ struct ScratchpadLayer: View {
     private var actionButton: some View {
         let height = 2 * DockMetrics.gripHeight + (pull ?? scratchpad.pushedHeight ?? restingHeight)
         return ActionButton(model: model, keyboard: keyboard, scratchpad: scratchpad, itemHeight: min(40, (space - 69) / 5), thumbZone: 2 * DockMetrics.gripHeight + compact,
-                            pastes: { editorLink.view?.paste(nil) }, choosesPhotos: { choosingPhotos = true }, choosesFiles: { choosingFiles = true })
+                            pastes: { editorLink.view?.paste(nil) }, choosesPhotos: { choosingPhotos = true }, choosesFiles: { choosingFiles = true },
+                            pulled: { pulled(up: $0, vertical: $1) }, released: { released(up: $0) })
             .frame(width: DockMetrics.actionWidth, height: height)
             .padding(.trailing, DockMetrics.padding)
             .offset(y: -(DockMetrics.gripHeight + DockMetrics.padding))
@@ -267,10 +268,15 @@ private struct ActionButton: View {
     let pastes: () -> Void
     let choosesPhotos: () -> Void
     let choosesFiles: () -> Void
+    /// The Scratchpad grip's pull, which a drag up from the stowed button carries on (SCRATCH-39a).
+    let pulled: (_ up: CGFloat, _ vertical: Bool) -> Void
+    let released: (_ up: CGFloat) -> Void
     @State private var armed: Int?
     @State private var holding: Task<Void, Never>?
     @State private var pressed = false
     @State private var pullingDown = false
+    /// A drag up from the stowed button opened the Scratchpad; the release that follows is not a tap.
+    @State private var pulledUp = false
     @GestureState private var sendTouch = false
     @State private var sendDone = false
     @State private var itemFrames = [Int: CGRect]()
@@ -325,9 +331,11 @@ private struct ActionButton: View {
                 if scratchpad.menuOpen && !roomAbove { menu.offset(x: -(menuWidth + Self.clearance), y: -Self.clearance) }
             }
             .gesture(press.trackingTouch($sendTouch, completed: $sendDone))
+            .simultaneousGesture(stowedPull)
             .onTouchCancelled(sendTouch, completed: $sendDone) {
                 // A cancelled press closes the menu and acts on nothing, and a later release over the button does nothing either (SCRATCH-64).
                 holding?.cancel(); scratchpad.menuOpen = false; armed = nil; pressed = false; pullingDown = false; keyboard.sendPull = nil
+                if pulledUp { released(0) }
             }
             .coordinateSpace(name: "scratch-send")
             .accessibilityElement()
@@ -401,7 +409,7 @@ private struct ActionButton: View {
         DragGesture(minimumDistance: 0, coordinateSpace: .named("scratch-send"))
             .onChanged { value in
                 if !pressed {
-                    pressed = true
+                    pressed = true; pulledUp = false
                     holding = Task { try? await Task.sleep(for: .seconds(1)); if !Task.isCancelled, scratchpad.isOpen { scratchpad.menuOpen = true } }
                 }
                 // A drag down with the keyboard out pulls it away; once begun it never turns into the options.
@@ -419,7 +427,22 @@ private struct ActionButton: View {
                 }
                 let wasOpen = scratchpad.menuOpen, chosen = item(at: value.location)
                 scratchpad.menuOpen = false; armed = nil; pressed = false
-                if wasOpen, let chosen { items[chosen].run() } else if sendFrame.contains(value.location) { perform() }
+                if wasOpen, let chosen { items[chosen].run() } else if !pulledUp, sendFrame.contains(value.location) { perform() }
+            }
+    }
+
+    /// With the Scratchpad stowed, the grip's pull continues from the button: measured on screen, because the button moves up with the editor.
+    private var stowedPull: some Gesture {
+        DragGesture(minimumDistance: DockMetrics.slop, coordinateSpace: .global)
+            .onChanged { value in
+                guard scratchpad.size == .stowed || pulledUp else { return }
+                let vertical = abs(value.translation.height) >= abs(value.translation.width)
+                if !pulledUp, value.translation.height < 0, vertical { pulledUp = true; holding?.cancel() }
+                if pulledUp { pulled(-value.translation.height, true) }
+            }
+            .onEnded { value in
+                guard pulledUp else { return }
+                released(-value.translation.height)
             }
     }
 

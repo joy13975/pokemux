@@ -53,7 +53,11 @@ enum TerminalLinks {
         return Row(text: text, cells: cells)
     }
 
-    static func url(in lines: [[Span]], line: Int, column: Int, columns: Int) -> URL? {
+    /// The row under a tap joined with the rows the terminal wrapped it with (TERM-91): their text, the cells it was made from, the index of the
+    /// tapped cell in it, and the last row used.
+    private struct Joined { let text: String, cells: [Cell], hit: Int, lastRow: Int }
+
+    private static func joined(_ lines: [[Span]], line: Int, column: Int, columns: Int) -> Joined? {
         guard lines.indices.contains(line), let tapped = row(lines[line]) else { return nil }
         var rows = [tapped], first = line
         while first > 0, let above = row(lines[first - 1]), above.reaches(columns), !rows[0].content.isEmpty { rows.insert(above, at: 0); first -= 1 }
@@ -71,22 +75,71 @@ enum TerminalLinks {
             }
             text += (row.text as NSString).substring(from: head.index)
         }
-        let string = text as NSString, lastRow = first + rows.count - 1
+        return Joined(text: text, cells: cells, hit: hit, lastRow: first + rows.count - 1)
+    }
+
+    /// Whether the candidate ends inside the painted columns and not ambiguously at the last one of the last row (TERM-91).
+    private static func ends(_ joined: Joined, at end: Int, columns: Int, lines: [[Span]]) -> Bool {
+        guard let last = joined.cells.last(where: { $0.index < end }), last.end <= columns else { return false }
+        return !(end == (joined.text as NSString).length && last.end == columns && !lines.indices.contains(joined.lastRow + 1))
+    }
+
+    static func url(in lines: [[Span]], line: Int, column: Int, columns: Int) -> URL? {
+        guard let joined = joined(lines, line: line, column: column, columns: columns) else { return nil }
+        let text = joined.text, string = text as NSString
         for match in pattern.matches(in: text, range: NSRange(location: 0, length: string.length)) {
             let range = match.range
             if range.location > 0, matches(glued, string.substring(with: NSRange(location: range.location - 1, length: 1))) { continue }
             if range.upperBound < string.length, string.substring(with: NSRange(location: range.upperBound, length: 1)) == "\\" { continue }
             var value = string.substring(with: range)
             while let last = value.last, ".,;:!?".contains(last) { value.removeLast() }
-            for (open, close) in [("(", ")"), ("[", "]"), ("{", "}")] as [(Character, Character)] {
+            for (open, close) in brackets {
                 while value.last == close, value.filter({ $0 == close }).count > value.filter({ $0 == open }).count { value.removeLast() }
             }
-            guard hit >= range.location, hit < range.location + value.utf16.count,
-                  let last = cells.last(where: { $0.index < range.upperBound }), last.end <= columns else { continue }
-            if range.upperBound == string.length, last.end == columns, !lines.indices.contains(lastRow + 1) { continue }
+            guard joined.hit >= range.location, joined.hit < range.location + value.utf16.count, ends(joined, at: range.upperBound, columns: columns, lines: lines) else { continue }
             if let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased()), url.host?.isEmpty == false { return url }
         }
         return nil
+    }
+
+    private static let brackets: [(Character, Character)] = [("(", ")"), ("[", "]"), ("{", "}")]
+    private static let pathBreak = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "<>\"'`\\"))
+    private static let location = try! NSRegularExpression(pattern: #":\d+(:\d+)?$"#)
+    private static let extensionPattern = try! NSRegularExpression(pattern: #"\.[A-Za-z0-9]{1,8}$"#)
+
+    /// The file path under a cell for the server to confirm (terminal.md TERM-98a): the run of characters around it without whitespace or
+    /// quotes, less its closing punctuation, surrounding or unbalanced brackets and `:line:column`, when it has a slash or an extension.
+    static func path(in lines: [[Span]], line: Int, column: Int, columns: Int) -> String? {
+        guard let joined = joined(lines, line: line, column: column, columns: columns), joined.hit >= 0 else { return nil }
+        let string = joined.text as NSString
+        func breaks(_ index: Int) -> Bool { string.substring(with: NSRange(location: index, length: 1)).unicodeScalars.allSatisfy(pathBreak.contains) }
+        guard joined.hit < string.length, !breaks(joined.hit) else { return nil }
+        var start = joined.hit, end = joined.hit + 1
+        while start > 0, !breaks(start - 1) { start -= 1 }
+        while end < string.length, !breaks(end) { end += 1 }
+        var value = string.substring(with: NSRange(location: start, length: end - start))
+
+        func unbalanced(_ open: Character, _ close: Character) -> Bool { value.filter { $0 == open }.count > value.filter { $0 == close }.count }
+        var changed = true
+        while changed {
+            changed = false
+            if let last = value.last, ".,;:!?".contains(last) { value.removeLast(); changed = true }
+            for (open, close) in brackets {
+                if value.count > 2, value.first == open, value.last == close { value.removeFirst(); value.removeLast(); start += 1; changed = true }
+                if value.last == close, value.filter({ $0 == close }).count > value.filter({ $0 == open }).count { value.removeLast(); changed = true }
+                if value.first == open, unbalanced(open, close) { value.removeFirst(); start += 1; changed = true }
+            }
+            if let found = location.firstMatch(in: value, range: NSRange(location: 0, length: (value as NSString).length)) {
+                value = (value as NSString).substring(to: found.range.location); changed = true
+            }
+        }
+        let length = (value as NSString).length
+        guard length > 0, joined.hit >= start, joined.hit < start + length, ends(joined, at: start + length, columns: columns, lines: lines) else { return nil }
+        guard !value.contains("://"), !value.hasPrefix("-"), value.unicodeScalars.contains(where: CharacterSet.letters.contains) else { return nil }
+        let hasExtension = extensionPattern.firstMatch(in: value, range: NSRange(location: 0, length: length)).map { match in
+            (value as NSString).substring(with: match.range).contains { $0.isLetter }
+        } ?? false
+        return value.contains("/") || hasExtension ? value : nil
     }
 
     private static func matches(_ expression: NSRegularExpression, _ text: String) -> Bool {

@@ -64,16 +64,30 @@ final class TerminalSession: ObservableObject {
     /// Opens a held selection: a web address in the default browser app, a Mac file in Quick Look. A refusal shows as a toast (TERM-97).
     func open(_ reference: TerminalReference) {
         switch reference {
-        case .url(let url):
-            UIApplication.shared.open(url)
-        case .path(let path):
-            Task { @MainActor in
-                do {
-                    let data = try await client.file(workspace: workspace, surface: surface, path: path)
-                    try FilePreview.show(data, named: URL(fileURLWithPath: path).lastPathComponent, onPresent: { [weak self] in self?.view?.suspendSelection() }, onDismiss: { [weak self] in self?.view?.resumeSelection() })
-                } catch {
-                    toast(error.localizedDescription)
-                }
+        case .url(let url): UIApplication.shared.open(url)
+        case .path(let path): showFile(path, notAFile: nil)
+        }
+    }
+
+    /// A tap on text that looks like a path (TERM-98a): the file opens when the Mac has it, and otherwise `notAFile` runs, the tap's ordinary effect.
+    func openTapped(path: String, notAFile: @escaping () -> Void) {
+        guard !showingFile else { return }
+        showFile(path, notAFile: notAFile)
+    }
+
+    private var showingFile = false
+
+    private func showFile(_ path: String, notAFile: (() -> Void)?) {
+        showingFile = true
+        Task { @MainActor in
+            defer { showingFile = false }
+            do {
+                let data = try await client.file(workspace: workspace, surface: surface, path: path)
+                try FilePreview.show(data, named: URL(fileURLWithPath: path).lastPathComponent, onPresent: { [weak self] in self?.view?.suspendSelection() }, onDismiss: { [weak self] in self?.view?.resumeSelection() })
+            } catch PokemuxError.server(let status, _) where notAFile != nil && (status == 400 || status == 404) {
+                notAFile?()
+            } catch {
+                toast(error.localizedDescription)
             }
         }
     }
