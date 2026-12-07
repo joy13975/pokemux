@@ -16,6 +16,8 @@ final class AppModel: ObservableObject {
     @Published var menuOpen = false { didSet { stowKeyboardForDrawers() } }
     /// The one toast: a new message replaces it and it hides 2500 ms after the latest (NAV-133).
     @Published private(set) var notice: String?
+    @Published private(set) var toastHistory: [ToastEntry] = []
+    static let toastHistoryLimit = 50
     @Published var dialog: AppDialog?
     /// Collapsed groups, kept in memory only (NAV-25).
     @Published var collapsedGroups = Set<String>()
@@ -79,6 +81,7 @@ final class AppModel: ObservableObject {
 
     func toast(_ text: String) {
         notice = text
+        toastHistory = Array(([ToastEntry(text: text, date: Date())] + toastHistory).prefix(Self.toastHistoryLimit))
         noticeTask?.cancel()
         noticeTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(2500))

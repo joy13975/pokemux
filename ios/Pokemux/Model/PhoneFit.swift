@@ -24,7 +24,7 @@ struct ViewportAnswer: Decodable {
 
 /// What a viewport answer or failure means for the lease (TERM-129 to TERM-133).
 enum LeaseStep: Equatable {
-    case fitted(columns: Int?, rows: Int?), pending, released, waiting, failed(String)
+    case fitted(columns: Int?, rows: Int?), pending, released, waiting, cancelled, failed(String)
 
     init(_ answer: ViewportAnswer) {
         if answer.released == true { self = .released }
@@ -32,9 +32,11 @@ enum LeaseStep: Equatable {
         else { self = .fitted(columns: answer.columns, rows: answer.rows) }
     }
 
-    /// A network failure or a gateway error keeps the fit and retries; anything else pauses it with the server's message.
+    /// A request this app cancelled ends the lease run quietly; any other network failure or a gateway error keeps the fit and retries;
+    /// anything else pauses it with the server's message.
     init(error: Error) {
         switch error {
+        case let error as URLError where error.code == .cancelled: self = .cancelled
         case is URLError: self = .waiting
         case PokemuxError.server(let status, _) where [502, 503, 504].contains(status): self = .waiting
         default: self = .failed(error.localizedDescription)
@@ -56,7 +58,7 @@ struct StreamFit: Equatable {
 
 /// Whether a frame of another size than the fit is held back (TERM-135).
 enum FrameHold {
-    /// How long after a fit is first known a mismatched frame is held; the resize that follows a fit lands well inside it.
+    /// How long after a fit becomes known, or the phone asks for another size, a mismatched frame is held; the resize that follows lands well inside it.
     static let grace: TimeInterval = 3
 
     static func holds(columns: Int, rows: Int, fitted: StreamFit?, fittedFor: TimeInterval) -> Bool {

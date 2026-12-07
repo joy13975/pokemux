@@ -21,7 +21,7 @@ enum AppDialog: Identifiable {
     case shortcutForm(id: String?)
     case snippetForm(id: String?)
     case interrupt(session: TerminalSession, tab: String, workspace: String)
-    case inbox, host, updates, review, settings, about
+    case inbox, host, updates, review, settings, about, toasts
 
     var id: String {
         switch self {
@@ -39,6 +39,7 @@ enum AppDialog: Identifiable {
         case .review: "review"
         case .settings: "settings"
         case .about: "about"
+        case .toasts: "toasts"
         }
     }
 }

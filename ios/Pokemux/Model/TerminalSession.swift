@@ -28,7 +28,8 @@ final class TerminalSession: ObservableObject {
     private var active = false, foreground = true
     private var wanted: StreamFit?
     private var fitted: StreamFit? { didSet { fitActive = fitted != nil; if fitted != oldValue { fittedAt = Date(); announcedMismatch = false } } }
-    private var fittedAt = Date(), announcedMismatch = false
+    /// The grace of TERM-135 runs from the later of the fit becoming known and the phone asking for another size.
+    private var fittedAt = Date(), wantedAt = Date(), announcedMismatch = false
     private var fitPendingOnStream = false
     private var paused = false
     private var menuStartedFit = false
@@ -231,7 +232,7 @@ final class TerminalSession: ObservableObject {
     /// While a fit is active, a frame of another size is not painted: the last phone-sized frame stays until one matches (TERM-135).
     private func paintIfPhoneSized() {
         if let fitted, live.columns != fitted.columns || live.rows != fitted.rows {
-            if FrameHold.holds(columns: live.columns, rows: live.rows, fitted: fitted, fittedFor: Date().timeIntervalSince(fittedAt)) { return }
+            if FrameHold.holds(columns: live.columns, rows: live.rows, fitted: fitted, fittedFor: Date().timeIntervalSince(max(fittedAt, wantedAt))) { return }
             if !announcedMismatch { announcedMismatch = true; toast("cmux has not resized the terminal to the phone fit (\(live.columns) × \(live.rows), not \(fitted.columns) × \(fitted.rows))") }
         }
         grid = live.snapshot()
@@ -249,6 +250,7 @@ final class TerminalSession: ObservableObject {
         sizing.known = fit
         guard wanted != fit else { return }
         wanted = fit
+        wantedAt = Date()
         if awaitingSize { openStream(); return }
         restartLease(claim: true)
     }
@@ -291,7 +293,7 @@ final class TerminalSession: ObservableObject {
                         if menuStartedFit { menuStartedFit = false; toast("Phone fit · \(fitted!.columns) × \(fitted!.rows)") }
                     }
                     try await Task.sleep(for: .milliseconds(2000))
-                case .waiting, .failed:
+                case .waiting, .cancelled, .failed:
                     break
                 }
             } catch is CancellationError {
@@ -300,6 +302,7 @@ final class TerminalSession: ObservableObject {
                 onSignedOut(); return
             } catch {
                 switch LeaseStep(error: error) {
+                case .cancelled: return
                 case .failed(let message): pause(); toast(message); return
                 default:
                     if !announcedWaiting { announcedWaiting = true; toast("Waiting for cmux to refit the phone terminal…") }

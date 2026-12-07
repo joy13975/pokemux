@@ -18,6 +18,7 @@ struct AppMenu: View {
                     action("Settings") { close(); model.dialog = .settings }
                     action("Updates") { close(); model.dialog = .updates }
                     action("Review changes") { close(); model.dialog = .review }
+                    action("Toast history") { close(); model.dialog = .toasts }
                 }
             }
             .padding(18)

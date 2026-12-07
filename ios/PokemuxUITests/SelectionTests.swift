@@ -43,6 +43,14 @@ final class SelectionTests: XCTestCase {
         (app.buttons["Paste"].exists ? app.buttons["Paste"] : app.otherElements["Paste"]).tap()
         Thread.sleep(forTimeInterval: 1.5)
         try shot("sel-4-pasted")
+
+        // The toast is gone by now, and the App menu's Toast history still shows it with the time it appeared (NAV-87a).
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
+        app.buttons["Toast history"].tap()
+        let entry = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", "\\d\\d:\\d\\d:\\d\\d.*Copied")).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 3), "the Copied toast is in the history with its time")
+        XCTAssertFalse(app.staticTexts["No toasts yet."].exists)
+        try shot("sel-5-toast-history")
     }
 
     func testTheSelectionPillSwitchesToNativeSelectionWhichSelectsAWordAndCopies() throws {

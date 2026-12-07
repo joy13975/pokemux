@@ -156,6 +156,8 @@ private struct DialogContent: View {
             SettingsDialog(model: model, settings: model.settings)
         case .about:
             AboutDialog(model: model)
+        case .toasts:
+            ToastHistoryDialog(model: model)
         }
     }
 }
@@ -407,6 +409,30 @@ private struct AboutDialog: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// The 50 newest toasts with the time each was shown (navigation.md NAV-87a).
+private struct ToastHistoryDialog: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        DialogFrame(title: "Toast history", close: { model.dialog = nil }) {
+            if model.toastHistory.isEmpty {
+                Text("No toasts yet.").font(.system(size: 12)).foregroundStyle(Theme.muted)
+            } else {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(model.toastHistory) { entry in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(entry.time(now: Date())).font(.mono(11)).foregroundStyle(Theme.muted)
+                            Text(entry.text).font(.system(size: 12)).foregroundStyle(Theme.ink).lineSpacing(3).textSelection(.enabled)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
         }
     }
 }

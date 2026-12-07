@@ -16,6 +16,7 @@ final class PhoneFitTests: XCTestCase {
 
     func testNetworkFailuresAndGatewayErrorsKeepTheFitAndOtherErrorsPauseIt() {
         XCTAssertEqual(LeaseStep(error: URLError(.notConnectedToInternet)), .waiting)
+        XCTAssertEqual(LeaseStep(error: URLError(.cancelled)), .cancelled, "the request this app cancelled itself is no network failure")
         XCTAssertEqual(LeaseStep(error: PokemuxError.server(status: 503, message: "bridge down")), .waiting)
         XCTAssertEqual(LeaseStep(error: PokemuxError.server(status: 400, message: "Choose Last Active first")), .failed("Choose Last Active first"))
     }
@@ -134,5 +135,44 @@ final class CoveredTabFitTests: XCTestCase {
         let sizing = PhoneSizing(), keyboard = KeyboardState()
         let resting = try XCTUnwrap(measure(sizing, height: 400, keyboard: keyboard))
         XCTAssertEqual(measure(sizing, height: 200, keyboard: keyboard, scratchpadOpen: true), resting)
+    }
+}
+
+/// terminal.md TERM-135: the toast that cmux has not resized is for a fit cmux never applied, not for a resize still on its way.
+@MainActor
+final class FrameHoldSessionTests: XCTestCase {
+    private func session(toasts: @escaping (String) -> Void) -> TerminalSession {
+        let tab = TerminalSession(client: PokemuxClient(origin: URL(string: "http://localhost:1")!), sizing: PhoneSizing(), workspace: "w", surface: "s", onTree: { _ in }, onSignedOut: {})
+        tab.onToast = toasts
+        return tab
+    }
+
+    private func frame(columns: Int, rows: Int) -> SSEEvent {
+        SSEEvent(name: "terminal.render_grid", data: """
+        {"format":"cmux.render-grid.v1","render_epoch":"E","render_revision":1,"full":true,"rows":\(rows),"columns":\(columns),"active_screen":"primary",
+         "cursor":{"row":0,"column":0,"visible":true,"style":"block"},"row_spans":[]}
+        """)
+    }
+
+    /// cmux applies a requested size and streams its frames before the answer to the request reaches the phone.
+    func testAFrameOfTheSizeJustAskedForIsHeldUntilTheAnswerArrivesAndIsNotToasted() async throws {
+        var toasts = [String]()
+        let tab = session { toasts.append($0) }
+        tab.adopt(fit: StreamFit(columns: 10, rows: 3))
+        try await Task.sleep(for: .seconds(FrameHold.grace + 0.2))
+        tab.setViewport(columns: 12, rows: 4)
+        try tab.handle(frame(columns: 12, rows: 4))
+        XCTAssertEqual(toasts, [], "the new size was asked for a moment ago")
+        XCTAssertEqual(tab.revision, 0, "and the frame waits for the answer instead of painting")
+    }
+
+    func testAFitCmuxNeverAppliedIsToastedOnceAfterTheGrace() async throws {
+        var toasts = [String]()
+        let tab = session { toasts.append($0) }
+        tab.adopt(fit: StreamFit(columns: 12, rows: 4))
+        try await Task.sleep(for: .seconds(FrameHold.grace + 0.2))
+        try tab.handle(frame(columns: 10, rows: 3))
+        try tab.handle(frame(columns: 10, rows: 3))
+        XCTAssertEqual(toasts, ["cmux has not resized the terminal to the phone fit (10 × 3, not 12 × 4)"])
     }
 }
