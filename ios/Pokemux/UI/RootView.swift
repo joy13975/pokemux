@@ -100,8 +100,9 @@ struct RootView: View {
             if model.phase == .connected { edgeStrips }
             drawer(.left)
             drawer(.right)
-            if case .tab(let direction, let progress, let armed, let pull) = model.swipe, let tab = model.adjacentTab(direction) {
-                SwipeChip(title: tab.title.isEmpty ? "Terminal" : tab.title, progress: progress, armed: armed, pull: pull, edge: direction < 0 ? .leading : .trailing)
+            if case .tab(let direction, let progress, let armed, let pull) = model.swipe, model.adjacentTab(direction) != nil {
+                // The same icon and the width of the longer label on both sides, whatever the neighbouring tab is called (GEST-13).
+                SwipeChip(title: direction < 0 ? "Previous tab" : "Next tab", widest: "Previous tab", icon: "rectangle.on.rectangle", progress: progress, armed: armed, pull: pull, edge: direction < 0 ? .leading : .trailing)
                     .frame(maxWidth: .infinity, alignment: direction < 0 ? .leading : .trailing)
             }
             SendPullChip(keyboard: model.keyboard)
@@ -297,15 +298,22 @@ struct Toast: View {
     }
 }
 
-/// The chip on the keyboard's top edge while a pull down on Send, which enters read mode, is in progress (scratchpad.md SCRATCH-61a). The system keyboard draws over every
-/// window of the app, so the chip cannot cover it; it stands on it instead and points down at it.
+/// The chip for a drag on the action button in progress (scratchpad.md SCRATCH-61a, SCRATCH-61b). Down enters read mode: the system keyboard draws over
+/// every window of the app, so the chip cannot cover it and stands on its top edge instead. Left sends and then enters read mode: the chip hangs
+/// from the left edge, which the finger is moving toward.
 private struct SendPullChip: View {
     @ObservedObject var keyboard: KeyboardState
 
     var body: some View {
         if let pull = keyboard.sendPull {
-            SwipeChip(title: "Read mode", progress: pull.progress, armed: pull.armed, pull: pull.progress, edge: .bottom, showsGaugeOnlyWhenArmed: false, identifier: "keyboard-pull-chip")
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            switch pull.action {
+            case .readMode:
+                SwipeChip(title: "Read mode", progress: pull.progress, armed: pull.armed, pull: pull.progress, edge: .bottom, showsGaugeOnlyWhenArmed: false, identifier: "keyboard-pull-chip")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            case .sendAndRead:
+                SwipeChip(title: "Send and read", progress: pull.progress, armed: pull.armed, pull: pull.progress, edge: .leading, showsGaugeOnlyWhenArmed: false, identifier: "send-pull-chip")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 }
@@ -343,6 +351,9 @@ struct ChipOutline: Shape {
 /// outline fills (`pull`) with the pull's progress toward that.
 struct SwipeChip: View {
     let title: String
+    /// The longest label the chip can show on any side, so the chip has one width.
+    var widest: String?
+    var icon: String?
     let progress: CGFloat
     let armed: Bool
     let pull: CGFloat
@@ -357,10 +368,11 @@ struct SwipeChip: View {
         default: UnevenRoundedRectangle(topLeadingRadius: leading ? 0 : 28, bottomLeadingRadius: leading ? 0 : 28, bottomTrailingRadius: leading ? 28 : 0, topTrailingRadius: leading ? 28 : 0)
         }
         HStack(spacing: 10) {
-            if edge == .bottom { Image(systemName: "chevron.down").font(.system(size: 20, weight: .medium)) }
-            if leading { Image(systemName: "chevron.left").font(.system(size: 20, weight: .medium)) }
-            Text(title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-            if edge == .trailing { Image(systemName: "chevron.right").font(.system(size: 20, weight: .medium)) }
+            if edge == .bottom { Image(systemName: "chevron.down").font(.system(size: 20, weight: .medium)).accessibilityHidden(true) }
+            if leading { Image(systemName: "chevron.left").font(.system(size: 20, weight: .medium)).accessibilityHidden(true) }
+            if let icon { Image(systemName: icon).font(.system(size: 16, weight: .medium)).accessibilityHidden(true) }
+            Text(widest ?? title).hidden().accessibilityHidden(true).overlay(alignment: .leading) { Text(title) }.font(.system(size: 15, weight: .semibold)).lineLimit(1)
+            if edge == .trailing { Image(systemName: "chevron.right").font(.system(size: 20, weight: .medium)).accessibilityHidden(true) }
         }
         .foregroundStyle(armed ? Color.white : Theme.ink)
         .padding(.leading, edge == .bottom ? 22 : leading ? 14 : 22).padding(.trailing, edge == .bottom ? 22 : leading ? 22 : 14)

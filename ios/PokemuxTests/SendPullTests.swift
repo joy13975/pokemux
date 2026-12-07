@@ -22,6 +22,27 @@ final class SendPullTests: XCTestCase {
     }
 }
 
+/// A drag left on Send, with something to send, sends with Enter and enters read mode (scratchpad.md SCRATCH-61b).
+final class SendSwipeTests: XCTestCase {
+    func testOnlyADragThatIsMostlyHorizontalAndLeftIsASendSwipe() {
+        XCTAssertTrue(SendPull.isLeftward(CGSize(width: -8, height: 2)))
+        XCTAssertTrue(SendPull.isLeftward(CGSize(width: -40, height: -20)), "up to a half-slope either way")
+        XCTAssertTrue(SendPull.isLeftward(CGSize(width: -40, height: 20)))
+        XCTAssertFalse(SendPull.isLeftward(CGSize(width: -5, height: 0)), "under the 6 pt slop")
+        XCTAssertFalse(SendPull.isLeftward(CGSize(width: -40, height: -30)), "a diagonal up and left reaches the options")
+        XCTAssertFalse(SendPull.isLeftward(CGSize(width: 40, height: 0)), "right is not a send")
+    }
+
+    func testTheSwipeCommitsAtAFifthOfTheShorterSideOfTheView() {
+        XCTAssertEqual(SendPull.sendDistance(shorterSide: 390), 78, accuracy: 0.001)
+        XCTAssertEqual(SendPull.progress(39, commit: 78), 0.5, accuracy: 0.001)
+        XCTAssertEqual(SendPull.progress(500, commit: 78), 1)
+        XCTAssertFalse(SendPull.isArmed(77, commit: 78))
+        XCTAssertTrue(SendPull.isArmed(78, commit: 78))
+        XCTAssertEqual(SendPull.state(60, commit: 78, action: .sendAndRead), SendPull.State(progress: 60.0 / 78, armed: false, action: .sendAndRead))
+    }
+}
+
 /// A pull down on Send enters read mode: the keyboard, the Scratchpad and the shortcuts all fold, and the draft stays (scratchpad.md SCRATCH-61a).
 @MainActor
 final class ReadModeTests: XCTestCase {

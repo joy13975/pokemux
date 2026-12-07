@@ -81,6 +81,29 @@ final class GestureTests: XCTestCase {
         try shot("plateau-4-opened")
     }
 
+    /// GEST-13 on iOS: the tab chip names the direction, never the tab, so it is the same width on both edges. A swipe toward a
+    /// neighbour shows "Previous tab" or "Next tab".
+    func testTheTabChipSaysPreviousOrNextTabAndNeverTheTabName() throws {
+        let app = try Fixture.launch()
+        let window = app.windows.firstMatch
+        var texts = Set<String>()
+        for (from, to) in [(0.9, 0.8), (0.1, 0.2)] {
+            let watcher = DispatchGroup()
+            DispatchQueue.global().async(group: watcher) {
+                Thread.sleep(forTimeInterval: 1.2)
+                // The identifier lands on each piece of the chip; its texts are what name it.
+                let labels = app.staticTexts.matching(identifier: "swipe-chip").allElementsBoundByIndex.map(\.label).filter { !$0.isEmpty }
+                texts.formUnion(labels)
+                if !labels.isEmpty { try? self.shot("tab-chip-\(from)") }
+            }
+            window.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 2)
+            watcher.wait()
+        }
+        XCTAssertFalse(texts.isEmpty, "a swipe toward the neighbour shows the chip")
+        XCTAssertTrue(texts.isSubset(of: ["Previous tab", "Next tab"]), "the chip names the direction, not the tab: \(texts)")
+    }
+
     /// GEST-69: a swipe made with a second finger down abandons itself. The same swipe with one finger breaks away into the menu. A second
     /// finger landing mid-swipe is covered by `AbandonedSwipeTests`: the synthesizer cannot land one late without a stray touch.
     func testASecondFingerAbandonsASwipeAndTheOneFingerSwipeOpensTheMenu() throws {

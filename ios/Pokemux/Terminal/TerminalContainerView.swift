@@ -258,8 +258,9 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
                 session?.send(.mouse(col: cell.column, row: row))
             }
         }
-        // Text that looks like a path opens the file when the Mac has it; otherwise the tap goes on as any other (TERM-98a).
-        if let cell, let path = TerminalLinks.path(in: canvas.lines, line: cell.line, column: cell.column, columns: grid.columns) {
+        // Text that looks like a path opens the file when the Mac has it; otherwise the tap goes on as any other (TERM-98a). A held
+        // selection owns the touch, so a tap on a selected path stays a tap on the selection (TERM-94).
+        if !nativeSelection.isActive, let cell, let path = TerminalLinks.path(in: canvas.lines, line: cell.line, column: cell.column, columns: grid.columns) {
             session.openTapped(path: path, notAFile: click)
             return
         }

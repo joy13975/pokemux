@@ -308,7 +308,7 @@ final class NavigationTests: XCTestCase {
         try shot("sbscroll-1-scrolled")
         XCTAssertLessThan(last.frame.minY, before - 40, "dragging up scrolls the list")
         // Hold a row without moving, release, then scroll again.
-        let row = app.buttons["Actions for PmxTestScroll10"]
+        let row = last  // on screen after the scroll; a row scrolled off would put the press on whatever lies at its coordinates
         row.coordinate(withNormalizedOffset: CGVector(dx: -4, dy: 0.5)).press(forDuration: 0.8)
         Thread.sleep(forTimeInterval: 0.5)
         let mid = last.frame.minY

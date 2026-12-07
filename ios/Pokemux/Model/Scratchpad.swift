@@ -216,8 +216,10 @@ final class Scratchpad: ObservableObject {
 
     /// Delivers the attachments in strip order, pastes the draft, then presses Enter if asked. Attachments and draft stay when delivery
     /// fails; history moves on only for a sent draft.
-    func send(to session: (any InputTarget)?, pressEnter: Bool, keyboard: KeyboardState) async {
-        guard canSend(to: session), let session else { return }
+    /// Whether everything reached the terminal.
+    @discardableResult
+    func send(to session: (any InputTarget)?, pressEnter: Bool, keyboard: KeyboardState) async -> Bool {
+        guard canSend(to: session), let session else { return false }
         save()
         _ = keyboard.modifiers.consume()
         let sent = text, from = history.index, sentAttachments = attachments, sentTab = tab
@@ -228,9 +230,10 @@ final class Scratchpad: ObservableObject {
         if !sentAttachments.isEmpty { delivered = await session.deliver(sentAttachments.map { .image($0.data, type: $0.type) }) }
         if delivered, !words.isEmpty { delivered = await session.deliver(words) }
         sending = false
-        guard delivered else { return }
+        guard delivered else { return false }
         // The user may have moved to another tab while the send was running; the tab it was sent from is the one that changes.
         if sentTab == tab { current.finishSend(sent, from: from, attachments: sentAttachments) } else { others[sentTab]?.finishSend(sent, from: from, attachments: sentAttachments) }
         save()
+        return true
     }
 }

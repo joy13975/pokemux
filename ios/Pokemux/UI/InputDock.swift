@@ -6,6 +6,8 @@ enum DockMetrics {
     static let actionWidth: CGFloat = 69, gripHeight: CGFloat = 26, padding: CGFloat = 4, railGutter: CGFloat = 54
     /// A drag this long commits a strip or Scratchpad step; a contact that moves less is a tap.
     static let commitDistance: CGFloat = 40, slop: CGFloat = 8
+    /// A drag left on the action button sends once it is this share of the view's shorter side (scratchpad.md SCRATCH-61b).
+    static let sendSwipeShare: CGFloat = 0.2
 
     /// Keys stretch so whole columns fill the dock's inner width (styling.md STYLE-108).
     static func keyWidth(dockWidth: CGFloat, gutter: CGFloat) -> CGFloat {

@@ -365,7 +365,7 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertFalse(app.otherElements["scratch-options"].exists || app.staticTexts["Paste"].exists, "a drag down never opens the options")
 
         // A long one: while held the chip is there and armed; released, the keyboard goes.
-        let keyboardTop = app.textViews["scratch-text"].frame.maxY  // the Scratchpad row ends where the keyboard (with its suggestion bar) begins
+        let keyboardTop = app.textViews["scratch-text"].frame.maxY  // the Scratchpad row ends 5 pt below its editor; the chip's frame is its 56 pt plus the gauge's 1 pt overhang each side
         let shotDuringHold = DispatchGroup(); var sawChip = false, shot = false, chipFrames = [CGRect]()
         DispatchQueue.global().async(group: shotDuringHold) {
             for i in 0..<24 {
@@ -376,7 +376,7 @@ final class ScratchpadTests: XCTestCase {
         drag(70, hold: 2.0) {}
         shotDuringHold.wait()
         XCTAssertTrue(sawChip, "the chip shows while the pull is held")
-        XCTAssertTrue(chipFrames.contains { $0.maxY <= keyboardTop && $0.minY >= keyboardTop - 56 }, "the chip's label lies in the 56 pt on the keyboard's top edge (\(keyboardTop)): \(chipFrames)")
+        XCTAssertTrue(chipFrames.contains { $0.maxY <= keyboardTop + 6 && $0.minY >= keyboardTop - 58 }, "the chip lies in the 56 pt on the keyboard's top edge (\(keyboardTop)): \(chipFrames)")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "a pull past 40 pt puts the keyboard away")
         XCTAssertFalse(chip.exists, "the chip goes with the release")
         XCTAssertFalse(app.textViews["scratch-text"].isHittable, "the Scratchpad folds")
@@ -384,6 +384,59 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertEqual(app.buttons["Shortcuts"].value as? String, "Collapsed", "the shortcut strip folds")
         XCTAssertFalse(app.buttons["key-Esc"].isHittable)
         try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "/tmp/pmx/readmode-after.png"))
+    }
+
+    /// SCRATCH-61b: a drag left on Send with a draft shows "Send and read" on the leading edge. Under 20% of the shorter side it sends
+    /// nothing; past it, releasing sends the draft and folds the keyboard, the Scratchpad and the shortcut strip.
+    func testADragLeftOnSendSendsTheDraftAndEntersReadModeWithAChipThatShowsTheProgress() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        Fixture.showShortcuts(app)
+        app.buttons["Scratchpad"].tap()
+        let editor = app.textViews["scratch-text"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 3))
+        let send = app.buttons["dock-action"]
+        send.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        editor.typeText("echo swipe_$((6*7))")
+        XCTAssertEqual(send.label, "Send")
+        let chip = app.descendants(matching: .any).matching(identifier: "send-pull-chip").firstMatch
+        let window = app.windows.firstMatch.frame
+        let threshold = 0.2 * min(window.width, window.height)
+        func drag(_ dx: CGFloat, hold: TimeInterval) {
+            let start = send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: -dx, dy: 0)), withVelocity: .slow, thenHoldForDuration: hold)
+        }
+
+        drag(threshold * 0.5, hold: 0.1)
+        XCTAssertEqual(editor.value as? String, "echo swipe_$((6*7))", "a drag short of the threshold sends nothing")
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["Paste"].exists, "a drag left never opens the options")
+
+        let watcher = DispatchGroup(); var sawChip = false, label: CGRect?
+        DispatchQueue.global().async(group: watcher) {
+            for _ in 0..<24 {
+                Thread.sleep(forTimeInterval: 0.25)
+                if (try? chip.snapshot()) != nil {
+                    sawChip = true
+                    if let text = try? app.staticTexts["Send and read"].snapshot(), label == nil {
+                        label = text.frame
+                        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "/tmp/pmx/send-and-read-held.png"))
+                    }
+                }
+            }
+        }
+        drag(threshold * 1.8, hold: 2.0)
+        watcher.wait()
+        XCTAssertTrue(sawChip, "the chip shows while the pull is held")
+        XCTAssertLessThan(try XCTUnwrap(label).minX, window.width / 2, "the chip stands on the leading edge")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard folds")
+        XCTAssertFalse(chip.exists, "the chip goes with the release")
+        XCTAssertFalse(editor.isHittable, "the Scratchpad folds")
+        XCTAssertEqual(app.buttons["Shortcuts"].value as? String, "Collapsed", "the shortcut strip folds")
+        app.buttons["Scratchpad"].tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 3))
+        XCTAssertEqual(editor.value as? String, "", "the delivered draft is gone")
     }
 
     /// With the keyboard out the pull still follows the finger one-to-one, and the grip stays under it.
