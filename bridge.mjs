@@ -326,6 +326,10 @@ export class CmuxBridge extends EventEmitter {
         return { pending: true };
       }
       if (!ownsSize || !participant.counts) return { released: true };
+      // cmux publishes the new size before its grid has it; frames of the old size follow until then.
+      const grid = replay.render_grid;
+      if (!grid) throw new RequestError(502, 'cmux did not return the terminal grid');
+      if (grid.columns !== state.cols || grid.rows !== state.rows) return { pending: true };
       return { columns: state.cols, rows: state.rows };
     } catch (error) {
       if (error.cmuxCode === 'viewport_transition') return { pending: true };

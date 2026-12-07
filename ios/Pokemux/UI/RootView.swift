@@ -298,22 +298,15 @@ struct Toast: View {
     }
 }
 
-/// The chip for a drag on the action button in progress (scratchpad.md SCRATCH-61a, SCRATCH-61b). Down enters read mode: the system keyboard draws over
-/// every window of the app, so the chip cannot cover it and stands on its top edge instead. Left sends and then enters read mode: the chip hangs
-/// from the left edge, which the finger is moving toward.
+/// The chip for a pull down on the action button (scratchpad.md SCRATCH-61a): the system keyboard draws over every window of the app, so
+/// the chip cannot cover it and stands on its top edge instead. The Send-and-read chip is drawn by the Scratchpad, inside its text area.
 private struct SendPullChip: View {
     @ObservedObject var keyboard: KeyboardState
 
     var body: some View {
-        if let pull = keyboard.sendPull {
-            switch pull.action {
-            case .readMode:
-                SwipeChip(title: "Read mode", progress: pull.progress, armed: pull.armed, pull: pull.progress, edge: .bottom, showsGaugeOnlyWhenArmed: false, identifier: "keyboard-pull-chip")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            case .sendAndRead:
-                SwipeChip(title: "Send and read", progress: pull.progress, armed: pull.armed, pull: pull.progress, edge: .leading, showsGaugeOnlyWhenArmed: false, identifier: "send-pull-chip")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+        if let pull = keyboard.sendPull, pull.action == .readMode {
+            SwipeChip(title: "Read mode", progress: pull.progress, armed: pull.armed, pull: pull.progress, edge: .bottom, showsGaugeOnlyWhenArmed: false, identifier: "keyboard-pull-chip")
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
     }
 }

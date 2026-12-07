@@ -101,7 +101,7 @@ test('phone sizing covers a background gap and stops after Mac reclaim, expiry o
    const owns=policy.mode==='priority'&&policy.priority[0]===phone.priority_key&&phone.counts;
    const cols=owns?params.viewport_columns:Math.min(params.viewport_columns,99);
    const rows=owns?params.viewport_rows:Math.min(params.viewport_rows,35);
-   return {size_state:state(cols,rows),self_participant_id:phone.id};
+   return {size_state:state(cols,rows),self_participant_id:phone.id,render_grid:{columns:cols,rows}};
   }
   return {size_state:state()};
  };
@@ -159,6 +159,23 @@ test('one viewport request settles the whole phone-fit handshake against cmux', 
   const result = await bridge.leasePhoneViewport({workspace_id:'w',surface_id:'s'}, body);
   assert.deepEqual(result, {columns:52,rows:28,viewport_generation:12});
   assert.deepEqual(seen, [[true,10],[true,11],[false,12]], 'A claim persists until cmux reports it claimed; every report carries a newer generation');
+  bridge.close();
+});
+
+test('a phone fit is reported applied only once the terminal grid has the requested size', async () => {
+  const bridge = new CmuxBridge();
+  const target = {workspace_id:'11111111-1111-4111-8111-111111111111',surface_id:'22222222-2222-4222-8222-222222222222'};
+  const phone = {id:'mobile',priority_key:'owner/iphone/pokemux-x',counts:true,counts_override:true};
+  let gridRows = 38;
+  bridge.rpc = async method => {
+    assert.equal(method, 'terminal.replay');
+    return {self_participant_id:'mobile', render_grid:{full:true,columns:69,rows:gridRows},
+      size_state:{cols:69,rows:43,policy:{mode:'priority',priority:[phone.priority_key]},participants:[phone]}};
+  };
+  const body = {client_id:'33333333-3333-4333-8333-333333333333',viewport_generation:1,viewport_columns:69,viewport_rows:43};
+  assert.deepEqual(await bridge.phoneViewport(target, body), {pending:true}, 'cmux sizing 43 rows while its grid still has 38 is not yet a fit');
+  gridRows = 43;
+  assert.deepEqual(await bridge.phoneViewport(target, body), {columns:69,rows:43});
   bridge.close();
 });
 

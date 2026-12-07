@@ -60,6 +60,7 @@ if(process.env.POKEMUX_CANARY_GROUP==='1'){
  const group=rpc('workspace.group.create',{window_id:window.id,name:'Pokemux owned group',child_workspace_ids:[workspaceId,groupedWorkspaceId],external_id:randomUUID()}).group;groupId=group.id;ownership.groups.add(groupId);if(!group.is_empty){assert.ok(!beforeWorkspaceIds.has(group.anchor_workspace_id));ownership.workspaces.add(group.anchor_workspace_id)}
 }
 bridge=new CmuxBridge();
+for(const id of [surfaceId,second,shellSurfaceId])if(id)ownership.surfaces.add(id);
 rememberTree(rpc('system.tree',{all_windows:true}));
 const rawRPC=bridge.rpc.bind(bridge);
 bridge.rpc=async(method,params)=>{validateFixtureRPC(method,params,ownership);const result=await rawRPC(method,params);

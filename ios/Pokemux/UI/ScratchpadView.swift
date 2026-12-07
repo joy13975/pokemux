@@ -54,6 +54,12 @@ struct ScratchpadLayer: View {
                 .clipShape(PullClip(clips: pull != nil || scratchpad.pushedHeight != nil || !scratchpad.isOpen))
                 // A layer takes the touches while pulling. Turning hit testing off would disable the text view, and a disabled first responder hides the keyboard.
                 .overlay { if pull != nil || scratchpad.pushedHeight != nil { Color.clear.contentShape(Rectangle()) } }
+                // A drag left on Send hangs its chip from the text area's leading edge, which the finger is moving toward (SCRATCH-61b).
+                .overlay(alignment: .leading) {
+                    if let sending = keyboard.sendPull, sending.action == .sendAndRead {
+                        SwipeChip(title: "Send and read", progress: sending.progress, armed: sending.armed, pull: sending.progress, edge: .leading, showsGaugeOnlyWhenArmed: false, identifier: "send-pull-chip")
+                    }
+                }
         }
         .padding(.horizontal, DockMetrics.padding)
         .background(Theme.chrome)
@@ -280,8 +286,10 @@ private struct ActionButton: View {
     @State private var pressed = false
     @State private var pullingDown = false
     @State private var pullingLeft = false
-    /// A drag up from the stowed button opened the Scratchpad; the release that follows is not a tap.
+    /// A drag up from the stowed button is pulling the Scratchpad open. It ends with that drag, so the next drag never starts from it.
     @State private var pulledUp = false
+    /// The drag that pulled the Scratchpad up ends without a tap, whichever of the two gestures sees the release first.
+    @State private var swallowsTap = false
     @GestureState private var sendTouch = false
     @State private var sendDone = false
     @State private var itemFrames = [Int: CGRect]()
@@ -340,7 +348,7 @@ private struct ActionButton: View {
             .onTouchCancelled(sendTouch, completed: $sendDone) {
                 // A cancelled press closes the menu and acts on nothing, and a later release over the button does nothing either (SCRATCH-64).
                 holding?.cancel(); scratchpad.menuOpen = false; armed = nil; pressed = false; pullingDown = false; pullingLeft = false; keyboard.sendPull = nil
-                if pulledUp { released(0) }
+                if pulledUp { pulledUp = false; released(0) }
             }
             .coordinateSpace(name: "scratch-send")
             .accessibilityElement()
@@ -414,14 +422,14 @@ private struct ActionButton: View {
         DragGesture(minimumDistance: 0, coordinateSpace: .named("scratch-send"))
             .onChanged { value in
                 if !pressed {
-                    pressed = true; pulledUp = false
+                    pressed = true; swallowsTap = false
                     holding = Task { try? await Task.sleep(for: .seconds(1)); if !Task.isCancelled, scratchpad.isOpen { scratchpad.menuOpen = true } }
                 }
-                // A drag down with the keyboard out pulls it away; once begun it never turns into the options.
-                if !pullingDown, !scratchpad.menuOpen, keyboard.visible, SendPull.isDownward(value.translation) { pullingDown = true; holding?.cancel() }
+                // A drag down with the keyboard out pulls it away; once begun it never turns into the options. A drag that is pulling the Scratchpad up is that pull to the end.
+                if !pullingDown, !pulledUp, !scratchpad.menuOpen, keyboard.visible, SendPull.isDownward(value.translation) { pullingDown = true; holding?.cancel() }
                 if pullingDown { keyboard.sendPull = SendPull.state(value.translation.height); return }
                 // With something to send, a drag mostly to the left sends with Enter and enters read mode; once begun it never turns into the options.
-                if !pullingLeft, !scratchpad.menuOpen, action == .send, scratchpad.canSend(to: model.inputTarget), SendPull.isLeftward(value.translation) { pullingLeft = true; holding?.cancel() }
+                if !pullingLeft, !pulledUp, !scratchpad.menuOpen, action == .send, scratchpad.canSend(to: model.inputTarget), SendPull.isLeftward(value.translation) { pullingLeft = true; holding?.cancel() }
                 if pullingLeft {
                     keyboard.sendPull = SendPull.state(-value.translation.width, commit: SendPull.sendDistance(shorterSide: shorterSide), action: .sendAndRead)
                     return
@@ -443,7 +451,7 @@ private struct ActionButton: View {
                 }
                 let wasOpen = scratchpad.menuOpen, chosen = item(at: value.location)
                 scratchpad.menuOpen = false; armed = nil; pressed = false
-                if wasOpen, let chosen { items[chosen].run() } else if !pulledUp, sendFrame.contains(value.location) { perform() }
+                if wasOpen, let chosen { items[chosen].run() } else if !swallowsTap, sendFrame.contains(value.location) { perform() }
             }
     }
 
@@ -453,11 +461,12 @@ private struct ActionButton: View {
             .onChanged { value in
                 guard scratchpad.size == .stowed || pulledUp else { return }
                 let vertical = abs(value.translation.height) >= abs(value.translation.width)
-                if !pulledUp, value.translation.height < 0, vertical { pulledUp = true; holding?.cancel() }
+                if !pulledUp, !pullingDown, !pullingLeft, value.translation.height < 0, vertical { pulledUp = true; swallowsTap = true; holding?.cancel() }
                 if pulledUp { pulled(-value.translation.height, true) }
             }
             .onEnded { value in
                 guard pulledUp else { return }
+                pulledUp = false
                 released(-value.translation.height)
             }
     }

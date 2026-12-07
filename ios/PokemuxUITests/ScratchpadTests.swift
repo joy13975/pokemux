@@ -159,6 +159,88 @@ final class ScratchpadTests: XCTestCase {
         try shot("action-pull-up")
     }
 
+    func testATapOnTheScratchpadTextBringsTheKeyboardUp() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        let editor = app.textViews["scratch-text"]
+        app.buttons["Scratchpad"].tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 3) && editor.isHittable)
+        Thread.sleep(forTimeInterval: 1)
+        // A coordinate tap: the element's own tap scrolls it to visible first and sometimes taps nothing for a view this near the screen's bottom edge.
+        editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "a tap on the text brings the keyboard up")
+    }
+
+    func testADragThatPullsTheScratchpadUpNeverBecomesAReadModePull() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        let action = app.buttons["dock-action"], grip = app.buttons["Scratchpad"]
+        let chip = app.descendants(matching: .any).matching(identifier: "keyboard-pull-chip").firstMatch
+        action.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(grip.value as? String, "Collapsed")
+
+        // Up all the way, then back down past where the finger started, with the keyboard out, and hold there.
+        var sawChip = false
+        let origin = CGPoint(x: action.frame.midX, y: action.frame.midY)
+        try MultiTouch.play([MultiTouch.Finger(down: origin, moves: [(CGPoint(x: origin.x, y: origin.y - 250), 1.2), (CGPoint(x: origin.x, y: origin.y + 120), 2.4)], lift: 3.4)]) {
+            Thread.sleep(forTimeInterval: 2.8)
+            sawChip = chip.exists
+        }
+        XCTAssertFalse(sawChip, "a drag that pulled the Scratchpad up shows no read-mode chip on the way back down")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "the drag did not enter read mode")
+    }
+
+    func testAPullUpOnTheActionButtonInReadModeShowsNoReadModeChipAndLeavesTheScratchpadUsable() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        let action = app.buttons["dock-action"], grip = app.buttons["Scratchpad"], editor = app.textViews["scratch-text"]
+        let chip = app.descendants(matching: .any).matching(identifier: "keyboard-pull-chip").firstMatch
+        func readMode() {
+            action.tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+            Thread.sleep(forTimeInterval: 1)
+            let start = action.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 70)), withVelocity: .slow, thenHoldForDuration: 0.3)
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "a pull down puts the keyboard away")
+            Thread.sleep(forTimeInterval: 1)
+        }
+        grip.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 3))
+        readMode()
+        XCTAssertFalse(editor.isHittable, "read mode folds the Scratchpad")
+
+        // Up all the way, then back down past where the finger started, and hold there.
+        var sawChip = false
+        let origin = CGPoint(x: action.frame.midX, y: action.frame.midY)
+        try MultiTouch.play([MultiTouch.Finger(down: origin, moves: [(CGPoint(x: origin.x, y: origin.y - 250), 1.2), (CGPoint(x: origin.x, y: origin.y + 120), 2.4)], lift: 3.4)]) {
+            Thread.sleep(forTimeInterval: 2.8)
+            sawChip = chip.exists
+        }
+        XCTAssertFalse(sawChip, "pulling up and back down shows no read-mode chip")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(grip.value as? String, "Collapsed", "the pull came back under 40 pt, so the Scratchpad stays stowed")
+
+        // Up part of the way and let go: the Scratchpad opens. Then read mode again.
+        let start = action.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -110)), withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertTrue(editor.waitForExistence(timeout: 3) && editor.isHittable, "a pull past 40 pt opens the Scratchpad")
+        readMode()
+        XCTAssertFalse(editor.isHittable, "read mode folds a Scratchpad that was pulled open")
+        XCTAssertEqual(grip.value as? String, "Collapsed")
+        try shot("action-pull-then-read")
+
+        // It is still a working Scratchpad: it opens, takes a tap on its text and typing.
+        grip.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 3) && editor.isHittable)
+        Thread.sleep(forTimeInterval: 1)
+        try shot("action-pull-then-reopened")
+        editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "a tap on the text brings the keyboard up")
+        Thread.sleep(forTimeInterval: 1)
+        editor.typeText("usable")
+        XCTAssertEqual(editor.value as? String, "usable", "the Scratchpad takes typing")
+    }
+
     /// The one button in the dock's right column names what it will do: show the keyboard, hide it, or send what is written.
     func testTheActionButtonShowsTheKeyboardHidesItOrSendsWhatIsWritten() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
@@ -401,6 +483,7 @@ final class ScratchpadTests: XCTestCase {
         editor.typeText("echo swipe_$((6*7))")
         XCTAssertEqual(send.label, "Send")
         let chip = app.descendants(matching: .any).matching(identifier: "send-pull-chip").firstMatch
+        let editorFrame = editor.frame
         let window = app.windows.firstMatch.frame
         let threshold = 0.2 * min(window.width, window.height)
         func drag(_ dx: CGFloat, hold: TimeInterval) {
@@ -429,7 +512,9 @@ final class ScratchpadTests: XCTestCase {
         drag(threshold * 1.8, hold: 2.0)
         watcher.wait()
         XCTAssertTrue(sawChip, "the chip shows while the pull is held")
-        XCTAssertLessThan(try XCTUnwrap(label).minX, window.width / 2, "the chip stands on the leading edge")
+        let chipLabel = try XCTUnwrap(label), area = editorFrame
+        XCTAssertTrue(area.insetBy(dx: -1, dy: -1).contains(chipLabel), "the chip stands inside the text area \(area), at its leading edge: \(chipLabel)")
+        XCTAssertLessThan(chipLabel.minX - area.minX, 40, "and hangs from the area's leading edge")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard folds")
         XCTAssertFalse(chip.exists, "the chip goes with the release")
         XCTAssertFalse(editor.isHittable, "the Scratchpad folds")
