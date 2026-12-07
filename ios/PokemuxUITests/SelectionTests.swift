@@ -185,6 +185,36 @@ final class SelectionTests: XCTestCase {
         try shot("ref-4-missing")
     }
 
+    /// TERM-98a: a tap on a path in the output opens the Mac file in Quick Look; a tap on a path the Mac does not have opens nothing and shows nothing.
+    func testTappingAPathOpensTheMacFileAndAPathThatIsNoFileDoesNothing() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        Fixture.showShortcuts(app)
+        app.buttons["key-Ctrl-C"].tap()
+        Fixture.showKeyboard(app)
+        app.typeText("printf '\\033[?1000l\\033[?1006l\\033[?1049l'; printf 'POKEMUX_REFERENCE_FILE_BODY\\n' > /tmp/pmxref.txt; printf '\\033[?1049h\\033[H/tmp/pmxref.txt'; read x; printf '\\033[2J\\033[H/tmp/pmx-no.txt'; cat\n")
+        Thread.sleep(forTimeInterval: 2)
+        Fixture.hideKeyboard(app)
+        let origin = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+        let onPath = origin.withOffset(CGVector(dx: 60, dy: 125))
+        let preview = app.navigationBars["pmxref"], body = app.textViews.matching(NSPredicate(format: "label == 'POKEMUX_REFERENCE_FILE_BODY'")).firstMatch
+        try shot("tap-0-path")
+        onPath.tap()
+        XCTAssertTrue(preview.waitForExistence(timeout: 5), "a tap on the path opens the Mac file in Quick Look")
+        XCTAssertTrue(body.waitForExistence(timeout: 3), "the file's own text is shown")
+        try shot("tap-1-quicklook")
+        app.buttons["close"].tap()
+        XCTAssertTrue(preview.waitForNonExistence(timeout: 3))
+
+        Fixture.showKeyboard(app)
+        app.typeText("\n")
+        Thread.sleep(forTimeInterval: 1)
+        Fixture.hideKeyboard(app)
+        onPath.tap()
+        XCTAssertFalse(preview.waitForExistence(timeout: 2), "a path the Mac does not have opens nothing")
+        XCTAssertFalse(app.staticTexts["Selected file is unavailable on the Mac"].exists, "and the tap says nothing")
+        try shot("tap-2-missing")
+    }
+
     /// input.md INPUT-28, INPUT-25: with a selection open, hardware Ctrl+C copies and does not interrupt; typing then ends the selection.
     func testCtrlCCopiesAnOpenSelectionAndTypingClosesIt() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
