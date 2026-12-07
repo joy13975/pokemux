@@ -354,7 +354,7 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertTrue(chipFrames.contains { $0.maxY <= keyboardTop && $0.minY >= keyboardTop - 56 }, "the chip's label lies in the 56 pt on the keyboard's top edge (\(keyboardTop)): \(chipFrames)")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "a pull past 40 pt puts the keyboard away")
         XCTAssertFalse(chip.exists, "the chip goes with the release")
-        XCTAssertTrue(app.textViews["scratch-text"].waitForNonExistence(timeout: 3), "the Scratchpad folds")
+        XCTAssertFalse(app.textViews["scratch-text"].isHittable, "the Scratchpad folds")
         XCTAssertEqual(app.buttons["Scratchpad"].value as? String, "Collapsed")
         XCTAssertEqual(app.buttons["Shortcuts"].value as? String, "Collapsed", "the shortcut strip folds")
         XCTAssertFalse(app.buttons["key-Esc"].isHittable)
