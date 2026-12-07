@@ -13,7 +13,7 @@
 ^Pokemux/UI/(KeysPanel|InputDock|StripPull)\.swift$	KeysPanelTests ScratchpadTests GestureTests
 ^Pokemux/(UI/(Sidebar|TopBar|AppMenu|Dialogs)|Model/(SidebarLayout|AppDialog))\.swift$	NavigationTests GestureTests SettingsTests
 ^Pokemux/(UI/SettingsDialog|Model/(Settings|Customizations))\.swift$	SettingsTests TextSizeTests
-^Pokemux/Model/(TestStatus|UpdateStatus)\.swift$	TestStatusTests SettingsTests
+^Pokemux/Model/(TestStatus|UpdateStatus)\.swift$	TestStatusDotTests SettingsTests
 ^Pokemux/UI/FilePreview\.swift$	SelectionTests
 ^Pokemux/AppLogin\.swift$	LoginTests
 ^Pokemux/(Desktop/|UI/DesktopScreen\.swift$)	NONE
