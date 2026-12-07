@@ -9,7 +9,9 @@ import { application } from '../server.mjs';
 import { validateFixtureRPC } from './fixture-ownership.mjs';
 const cli='/Applications/cmux.app/Contents/Resources/bin/cmux';
 const rpc=(method,params)=>JSON.parse(execFileSync(cli,['--socket',`${homedir()}/.local/state/cmux/cmux.sock`,'--json','--id-format','both','rpc',method,JSON.stringify(params)],{encoding:'utf8',stdio:['ignore','pipe','pipe']}));
-const before=rpc('system.tree',{all_windows:true}),window=before.windows[0],beforeWorkspaceIds=new Set(before.windows.flatMap(w=>w.workspaces.map(ws=>ws.id))),beforeGroups=rpc('workspace.group.list',{window_id:window.id}).groups;
+const before=rpc('system.tree',{all_windows:true}),userWindow=before.windows[0],beforeWorkspaceIds=new Set(before.windows.flatMap(w=>w.workspaces.map(ws=>ws.id))),beforeGroups=rpc('workspace.group.list',{window_id:userWindow.id}).groups;
+// Everything the fixture and the UI tests create lives in a window of its own, which cleanup closes, so the working window never holds test workspaces.
+const window={id:rpc('window.create',{focus:false}).window_id};
 const ownership={windowId:window.id,workspaces:new Set(),groups:new Set(),surfaces:new Set(),panes:new Set()};let metadata;
 const persistInfo=()=>privateJSON(info,{...metadata,ownedWorkspaceIds:[...ownership.workspaces],ownedGroupIds:[...ownership.groups]});
 function rememberTree(tree){for(const win of tree.windows)for(const ws of win.workspaces)if(ownership.workspaces.has(ws.id))for(const pane of ws.panes){ownership.panes.add(pane.id);for(const surface of pane.surfaces)ownership.surfaces.add(surface.id)}}
@@ -26,10 +28,12 @@ async function cleanup(){
  const liveGroups=rpc('workspace.group.list',{window_id:window.id}).groups;for(const group of liveGroups)if(ownership.groups.has(group.id)){assert.ok(group.member_workspace_ids.every(id=>ownership.workspaces.has(id)),'Owned cleanup group contains only owned workspaces');rpc('workspace.group.ungroup',{window_id:window.id,group_id:group.id})}
  const remaining=rpc('system.tree',{all_windows:true}).windows.flatMap(w=>w.workspaces).map(w=>w.id);
  for(const id of ownership.workspaces)if(remaining.includes(id))rpc('workspace.close',{workspace_id:id,force:true});
+ if(rpc('system.tree',{all_windows:true}).windows.some(w=>w.id===window.id))rpc('window.close',{window_id:window.id});
  let after;const deadline=Date.now()+10000;
- do{after=rpc('system.tree',{all_windows:true});if(!after.windows.some(w=>w.workspaces.some(ws=>ownership.workspaces.has(ws.id))))break;assert.ok(Date.now()<deadline,'Owned workspace closes');await new Promise(r=>setTimeout(r,50));}while(true);
- const shape=t=>({active:t.active,windows:t.windows.map(w=>({id:w.id,selected:w.selected_workspace_id,workspaces:w.workspaces.map(ws=>({id:ws.id,title:ws.title,selected:ws.selected,panes:ws.panes.map(p=>({id:p.id,selected:p.selected_surface_id,surfaces:p.surfaces.map(s=>({id:s.id,title:s.title}))}))}))}))});
- assert.deepEqual(shape(after),shape(before));assert.deepEqual(rpc('workspace.group.list',{window_id:window.id}).groups,beforeGroups);
+ do{after=rpc('system.tree',{all_windows:true});if(!after.windows.some(w=>w.id===window.id||w.workspaces.some(ws=>ownership.workspaces.has(ws.id))))break;assert.ok(Date.now()<deadline,'Owned window and workspaces close');await new Promise(r=>setTimeout(r,50));}while(true);
+ // What the fixture can leave behind: windows, workspaces, panes and tabs. Which of them the owner has selected is theirs and changes while a run lasts.
+ const shape=t=>({windows:t.windows.map(w=>({id:w.id,workspaces:w.workspaces.map(ws=>({id:ws.id,title:ws.title,panes:ws.panes.map(p=>({id:p.id,surfaces:p.surfaces.map(s=>({id:s.id,title:s.title}))}))}))}))});
+ assert.deepEqual(shape(after),shape(before));assert.deepEqual(rpc('workspace.group.list',{window_id:userWindow.id}).groups,beforeGroups);
  unchanged=true;
  for(const path of [log,log+'-second',...(published?[info]:[])])try{await unlink(path);}catch(error){if(error.code!=='ENOENT')throw error;}
  passed=true;console.log('Owned browser fixtures removed; existing workspace state unchanged.');
