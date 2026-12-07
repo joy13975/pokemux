@@ -39,9 +39,13 @@ final class KeyboardState: ObservableObject {
         modifiers = ModifierState()
     }
 
-    /// Puts the keyboard away, whichever of the terminal and the Scratchpad holds it.
-    func dismiss(scratchpad: Scratchpad) {
-        if wanted { hide() } else { scratchpad.editing = false }
+    /// Read mode (scratchpad.md SCRATCH-61a): the keyboard goes away, whichever of the terminal and the Scratchpad holds it, and the
+    /// Scratchpad and the shortcut strip fold. The draft stays in the stowed Scratchpad.
+    func enterReadMode(scratchpad: Scratchpad) {
+        scratchpad.stow(keyboard: self)
+        hide()
+        panelOpen = false
+        stripShown = false
     }
 
     /// The dock keyboard toggle (scratchpad.md SCRATCH-38, SCRATCH-39): with the Scratchpad open it acts on its editor.

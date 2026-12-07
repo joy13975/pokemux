@@ -297,14 +297,14 @@ struct Toast: View {
     }
 }
 
-/// The chip on the keyboard's top edge while a pull down on Send is in progress (scratchpad.md SCRATCH-61a). The system keyboard draws over every
+/// The chip on the keyboard's top edge while a pull down on Send, which enters read mode, is in progress (scratchpad.md SCRATCH-61a). The system keyboard draws over every
 /// window of the app, so the chip cannot cover it; it stands on it instead and points down at it.
 private struct SendPullChip: View {
     @ObservedObject var keyboard: KeyboardState
 
     var body: some View {
         if let pull = keyboard.sendPull {
-            SwipeChip(title: "Hide keyboard", progress: pull.progress, armed: pull.armed, pull: pull.progress, edge: .bottom, showsGaugeOnlyWhenArmed: false, identifier: "keyboard-pull-chip")
+            SwipeChip(title: "Read mode", progress: pull.progress, armed: pull.armed, pull: pull.progress, edge: .bottom, showsGaugeOnlyWhenArmed: false, identifier: "keyboard-pull-chip")
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
     }

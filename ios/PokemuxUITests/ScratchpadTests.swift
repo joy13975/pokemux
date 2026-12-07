@@ -318,9 +318,11 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertGreaterThan(editor.frame.height, compact + 150, "a release that far up lands on the large view")
     }
 
-    /// A drag down on Send with the keyboard out shows a chip that fills with the pull, and past 40 pt it puts the keyboard away.
-    func testADragDownOnSendPutsTheKeyboardAwayWithAChipThatShowsTheProgress() throws {
+    /// A drag down on Send with the keyboard out shows a chip that fills with the pull, and past 40 pt it enters read mode: the keyboard, the
+    /// Scratchpad and the shortcut strip all fold.
+    func testADragDownOnSendEntersReadModeWithAChipThatShowsTheProgress() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        Fixture.showShortcuts(app)
         app.buttons["Scratchpad"].tap()
         XCTAssertTrue(app.textViews["scratch-text"].waitForExistence(timeout: 3))
         app.buttons["dock-action"].tap()
@@ -343,7 +345,7 @@ final class ScratchpadTests: XCTestCase {
         DispatchQueue.global().async(group: shotDuringHold) {
             for i in 0..<24 {
                 Thread.sleep(forTimeInterval: 0.25)
-                if (try? chip.snapshot()) != nil { sawChip = true; if let label = try? app.staticTexts["Hide keyboard"].snapshot() { chipFrames.append(label.frame) }; if !shot { shot = true; try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "/tmp/pmx/sendpull-held.png")) } }
+                if (try? chip.snapshot()) != nil { sawChip = true; if let label = try? app.staticTexts["Read mode"].snapshot() { chipFrames.append(label.frame) }; if !shot { shot = true; try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "/tmp/pmx/sendpull-held.png")) } }
             }
         }
         drag(70, hold: 2.0) {}
@@ -352,7 +354,11 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertTrue(chipFrames.contains { $0.maxY <= keyboardTop && $0.minY >= keyboardTop - 56 }, "the chip's label lies in the 56 pt on the keyboard's top edge (\(keyboardTop)): \(chipFrames)")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "a pull past 40 pt puts the keyboard away")
         XCTAssertFalse(chip.exists, "the chip goes with the release")
-        XCTAssertEqual(app.textViews["scratch-text"].value as? String, "", "nothing was sent or typed")
+        XCTAssertTrue(app.textViews["scratch-text"].waitForNonExistence(timeout: 3), "the Scratchpad folds")
+        XCTAssertEqual(app.buttons["Scratchpad"].value as? String, "Collapsed")
+        XCTAssertEqual(app.buttons["Shortcuts"].value as? String, "Collapsed", "the shortcut strip folds")
+        XCTAssertFalse(app.buttons["key-Esc"].isHittable)
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "/tmp/pmx/readmode-after.png"))
     }
 
     /// With the keyboard out the pull still follows the finger one-to-one, and the grip stays under it.

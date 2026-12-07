@@ -414,7 +414,7 @@ private struct ActionButton: View {
                 holding?.cancel()
                 if pullingDown {
                     pullingDown = false; keyboard.sendPull = nil; pressed = false
-                    if SendPull.isArmed(value.translation.height) { keyboard.dismiss(scratchpad: scratchpad) }
+                    if SendPull.isArmed(value.translation.height) { withAnimation(Motion.settle) { keyboard.enterReadMode(scratchpad: scratchpad) } }
                     return
                 }
                 let wasOpen = scratchpad.menuOpen, chosen = item(at: value.location)
