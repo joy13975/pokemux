@@ -134,6 +134,31 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertTrue(app.buttons["dock-action"].waitForExistence(timeout: 10))
     }
 
+    /// With the Scratchpad stowed the action button shows the keyboard icon; a tap still brings the keyboard up without opening the Scratchpad,
+    /// and a pull up that starts on the button opens the Scratchpad the way the grip's pull does (SCRATCH-39a).
+    func testPullingUpTheStowedActionButtonOpensTheScratchpadAndATapDoesNot() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        let action = app.buttons["dock-action"], grip = app.buttons["Scratchpad"]
+        XCTAssertEqual(action.label, "Show keyboard")
+        XCTAssertEqual(grip.value as? String, "Collapsed")
+        action.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(grip.value as? String, "Collapsed", "a tap engages the keyboard and leaves the Scratchpad stowed")
+        action.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+
+        let start = action.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        // A short pull springs back; a long one opens the Scratchpad.
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -20)), withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertEqual(grip.value as? String, "Collapsed", "a pull under 40 pt leaves the Scratchpad stowed")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "a pull never brings the keyboard up")
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -90)), withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertTrue(app.textViews["scratch-text"].waitForExistence(timeout: 3), "a pull past 40 pt opens the Scratchpad")
+        XCTAssertEqual(grip.value as? String, "Expanded")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "opening it by a pull does not bring the keyboard up")
+        try shot("action-pull-up")
+    }
+
     /// The one button in the dock's right column names what it will do: show the keyboard, hide it, or send what is written.
     func testTheActionButtonShowsTheKeyboardHidesItOrSendsWhatIsWritten() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
