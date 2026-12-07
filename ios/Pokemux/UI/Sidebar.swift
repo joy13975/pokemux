@@ -65,9 +65,15 @@ struct Sidebar: View {
 
     private var brandBar: some View {
         HStack {
-            Image("BrandMark").resizable().frame(width: 26, height: 26).clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(alignment: .bottomTrailing) { TestStatusDot(status: model.testStatus) }
-            Text("Pokemux").font(.system(size: 18, weight: .bold)).tracking(-0.7).foregroundStyle(Theme.ink).padding(.leading, 9)
+            Button { model.dialog = .about } label: {
+                HStack(spacing: 0) {
+                    Image("BrandMark").resizable().frame(width: 26, height: 26).clipShape(RoundedRectangle(cornerRadius: 6))
+                    Text("Pokemux").font(.system(size: 18, weight: .bold)).tracking(-0.7).foregroundStyle(Theme.ink).padding(.leading, 9)
+                }
+            }
+            .buttonStyle(BrandButtonStyle()).accessibilityLabel("About Pokemux").accessibilityIdentifier("brand")
+            // The dot is its own accessibility element beside the button, so the run it names stays readable; the mark is 26 wide.
+            .overlay(alignment: .bottomLeading) { TestStatusDot(status: model.testStatus).padding(.leading, 16).allowsHitTesting(false) }
             Spacer()
             Button { model.showCreateChooser() } label: { Image(systemName: "plus") }
                 .buttonStyle(IconButtonStyle()).accessibilityLabel("Create workspace or group")
@@ -280,6 +286,17 @@ private struct WorkspaceDropDelegate: DropDelegate {
             }
         }
         return true
+    }
+}
+
+/// The logo and name open the About dialog; the raised background while pressed is `.iconbtn`'s, kept outside the layout so the bar does not move.
+private struct BrandButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(6)
+            .background(configuration.isPressed ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+            .padding(-6)
     }
 }
 

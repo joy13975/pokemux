@@ -45,7 +45,7 @@ done
 app=build/Build/Products/Debug-iphoneos/Pokemux.app
 [ ! -e "$app" ] || find "$app" -depth -delete
 xcodebuild -project Pokemux.xcodeproj -scheme Pokemux -configuration Debug \
-  -destination "id=$DEVICE_ID" -derivedDataPath build -allowProvisioningUpdates build >> state/xcodebuild.log 2>&1
+  -destination "id=$DEVICE_ID" -derivedDataPath build -allowProvisioningUpdates POKEMUX_COMMIT="$(git describe --always --dirty --abbrev=8)" build >> state/xcodebuild.log 2>&1
 
 expiry_iso="$(security cms -D -i "$app/embedded.mobileprovision" | plutil -extract ExpirationDate raw -o - -)"
 expiry_epoch="$(date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$expiry_iso" +%s)"

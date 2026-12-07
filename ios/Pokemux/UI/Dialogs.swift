@@ -154,6 +154,8 @@ private struct DialogContent: View {
             ReviewDialog(model: model)
         case .settings:
             SettingsDialog(model: model, settings: model.settings)
+        case .about:
+            AboutDialog(model: model)
         }
     }
 }
@@ -379,6 +381,33 @@ private struct UpdatesDialog: View {
             }
         }
         .task { result = await model.checkForUpdates() }
+    }
+}
+
+/// The sidebar logo's dialog: this build and the newest test run (navigation.md NAV-9b).
+private struct AboutDialog: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        DialogFrame(title: "Pokemux", close: { model.dialog = nil }) {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Version").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.ink)
+                    Text("\(BuildInfo.version) · build \(BuildInfo.commit ?? "not recorded")").font(.mono(12)).foregroundStyle(Theme.ink).textSelection(.enabled)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Tests").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.ink)
+                    if let status = model.testStatus {
+                        ForEach(Array(status.report(installed: BuildInfo.commit).enumerated()), id: \.offset) { _, line in
+                            Text(line).font(.system(size: 12)).foregroundStyle(Theme.muted).lineSpacing(3).textSelection(.enabled)
+                        }
+                    } else {
+                        Text("The Mac has recorded no test run yet.").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 
