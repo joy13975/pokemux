@@ -4,7 +4,7 @@ import Negotiator from 'negotiator';
 import { columnFormat, serializeGrid } from './grid-wire.mjs';
 import { readFile, open } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { basename, isAbsolute, join } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -153,8 +153,14 @@ export function application({ bridge, auth, updates, desktop = new DesktopEngine
         if (!bridge.connected) throw new RequestError(409, 'Connect the cmux host first');
         if (req.method === 'GET' && path === '/api/file') {
           await bridge.target({ workspace_id: url.searchParams.get('workspace'), surface_id: url.searchParams.get('surface') });
-          const requested = url.searchParams.get('path'), selected = requested?.startsWith('~/') ? join(homedir(), requested.slice(2)) : requested;
-          if (!selected || !isAbsolute(selected) || /[\0\r\n]/u.test(selected)) throw new RequestError(400, 'Select a full Mac file path');
+          const requested = url.searchParams.get('path');
+          if (!requested || /[\0\r\n]/u.test(requested)) throw new RequestError(400, 'Select a full Mac file path');
+          let selected = requested.startsWith('~/') ? join(homedir(), requested.slice(2)) : requested;
+          if (!isAbsolute(selected)) {
+            const folder = (await bridge.closedTab({ workspace_id: url.searchParams.get('workspace'), surface_id: url.searchParams.get('surface') })).workingDirectory;
+            if (!folder) throw new RequestError(404, 'Selected file is unavailable on the Mac');
+            selected = resolve(folder, selected);
+          }
           let file;
           try {
             file = await open(selected, constants.O_RDONLY | constants.O_NONBLOCK);
