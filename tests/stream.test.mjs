@@ -162,6 +162,16 @@ test('one viewport request settles the whole phone-fit handshake against cmux', 
   bridge.close();
 });
 
+test('a terminal whose workspace or tab cmux no longer has is a 404 the client can act on', async () => {
+  const bridge = new CmuxBridge();
+  const params = {workspace_id:'11111111-1111-4111-8111-111111111111',surface_id:'22222222-2222-4222-8222-222222222222'};
+  bridge.rpc = async () => { throw Object.assign(new RequestError(502, 'cmux surface.health rejected (not_found)'), {cmuxCode:'not_found'}); };
+  await assert.rejects(bridge.target(params), {status:404, message:'Terminal is no longer in this workspace'});
+  bridge.rpc = async () => { throw Object.assign(new RequestError(502, 'cmux surface.health rejected (internal)'), {cmuxCode:'internal'}); };
+  await assert.rejects(bridge.target(params), {status:502});
+  bridge.close();
+});
+
 test('a phone fit is reported applied only once the terminal grid has the requested size', async () => {
   const bridge = new CmuxBridge();
   const target = {workspace_id:'11111111-1111-4111-8111-111111111111',surface_id:'22222222-2222-4222-8222-222222222222'};

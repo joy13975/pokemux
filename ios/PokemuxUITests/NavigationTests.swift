@@ -374,6 +374,19 @@ final class NavigationTests: XCTestCase {
     }
 
     /// A request to the fixture's server as the signed-in app.
+    /// The Mac closes the tab the phone shows. The stream ends and its retry meets 404; the app must take the tree and move on, not sit on
+    /// "connection lost" retrying a tab that is gone (terminal.md TERM-34a).
+    func testATabClosedOnTheMacWhileShownMovesTheAppToAnotherTab() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        let banner = app.staticTexts["Output paused · connection lost. Input disabled."]
+        XCTAssertFalse(banner.exists)
+        _ = try api("POST", "action", ["action": "close", "workspace_id": try Fixture.env("PMX_WORKSPACE"), "surface_id": try Fixture.env("PMX_SHELL_SURFACE")])
+        Thread.sleep(forTimeInterval: 12)
+        XCTAssertFalse(banner.exists, "the app left the closed tab and shows a live one")
+        XCTAssertTrue(app.buttons["dock-action"].isEnabled)
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(try Fixture.env("PMX_SHOT_DIR"))/closed-tab-moves-on.png"))
+    }
+
     private func api(_ method: String, _ path: String, _ body: [String: Any]? = nil) throws -> [String: Any] {
         var request = URLRequest(url: URL(string: "\(try Fixture.env("PMX_ORIGIN"))/api/\(path)")!)
         request.httpMethod = method

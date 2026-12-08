@@ -26,9 +26,10 @@ final class PokemuxClient: @unchecked Sendable {
         return decoder
     }()
 
-    init(origin: URL) {
+    init(origin: URL, protocolClasses: [AnyClass] = []) {
         self.origin = origin
         let configuration = URLSessionConfiguration.default
+        if !protocolClasses.isEmpty { configuration.protocolClasses = protocolClasses }
         configuration.httpCookieStorage = .shared
         configuration.timeoutIntervalForRequest = 60
         session = URLSession(configuration: configuration)

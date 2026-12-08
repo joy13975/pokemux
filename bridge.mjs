@@ -292,9 +292,11 @@ export class CmuxBridge extends EventEmitter {
   }
   async target(params) {
     if (!uuid.test(params.workspace_id || '') || !uuid.test(params.surface_id || '')) throw new RequestError(400, 'Explicit workspace and terminal IDs required');
-    const health = await this.rpc(params.action === 'reorder' ? 'surface.list' : 'surface.health', { workspace_id: params.workspace_id, ...(params.action === 'close' ? {} : { surface_id: params.surface_id }) });
+    const gone = new RequestError(404, 'Terminal is no longer in this workspace');
+    const health = await this.rpc(params.action === 'reorder' ? 'surface.list' : 'surface.health', { workspace_id: params.workspace_id, ...(params.action === 'close' ? {} : { surface_id: params.surface_id }) })
+      .catch(error => { throw error.cmuxCode === 'not_found' ? gone : error; });
     const surface = health.surfaces.find(s => s.id === params.surface_id);
-    if (health.workspace_id !== params.workspace_id || !surface || params.action !== 'reorder' && surface.type !== 'terminal') throw new RequestError(404, 'Terminal is no longer in this workspace');
+    if (health.workspace_id !== params.workspace_id || !surface || params.action !== 'reorder' && surface.type !== 'terminal') throw gone;
     return health;
   }
   async phoneViewport(target, body, restoreCounting = true) {

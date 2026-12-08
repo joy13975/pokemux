@@ -175,6 +175,11 @@ final class TerminalSession: ObservableObject {
                 if !badFrameShown { toast(failure.message); badFrameShown = true }
             } catch PokemuxError.unauthorized {
                 onSignedOut(); return
+            } catch PokemuxError.server(let status, _) where status == 404 {
+                // The Mac no longer has this tab. Only the tree says where the selection goes next, and applying it ends this session (NAV-68).
+                guard !Task.isCancelled else { return }
+                setConnected(false, lost: true); dropQueue()
+                do { onTree(try await client.get("api/tree")) } catch PokemuxError.unauthorized { onSignedOut(); return } catch { toast(error.localizedDescription) }
             } catch {
                 guard !Task.isCancelled else { return }
                 setConnected(false, lost: true); dropQueue()
