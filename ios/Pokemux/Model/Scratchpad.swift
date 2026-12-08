@@ -83,13 +83,21 @@ final class Scratchpad: ObservableObject {
     private var tab = ""
     private var others = [String: ScratchpadDraft]()
 
+    private var saved: SavedData<[String: ScratchpadHistory]>
+    /// Where a failed save is reported; the drafts stay in memory.
+    var onProblem: ((String) -> Void)? {
+        get { saved.onProblem }
+        set { saved.onProblem = newValue }
+    }
+    /// Set when the saved drafts could not be read and were set aside.
+    let startupProblem: String?
+
     init() {
-        var saved = [String: ScratchpadHistory]()
-        if let data = UserDefaults.standard.data(forKey: Self.defaultsKey) {
-            do { saved = try JSONDecoder().decode([String: ScratchpadHistory].self, from: data) }
-            catch { fatalError("Saved Scratchpad drafts are unreadable: \(error)") }
-        }
-        others = saved.mapValues { ScratchpadDraft(history: $0, text: $0.entries[$0.index]) }
+        let store = SavedData<[String: ScratchpadHistory]>(key: Self.defaultsKey, name: "Scratchpad drafts")
+        let loaded = store.load()
+        saved = store
+        startupProblem = loaded.problem
+        others = (loaded.value ?? [:]).mapValues { ScratchpadDraft(history: $0, text: $0.entries[$0.index]) }
         history = ScratchpadHistory()
         text = ""
         current = others[tab] ?? ScratchpadDraft()
@@ -194,8 +202,7 @@ final class Scratchpad: ObservableObject {
         history.save(text)
         others[tab] = current
         let histories = others.mapValues(\.history).filter { $0.value != ScratchpadHistory() }
-        do { UserDefaults.standard.set(try JSONEncoder().encode(histories), forKey: Self.defaultsKey) }
-        catch { fatalError("Could not save the Scratchpad: \(error)") }
+        saved.save(histories)
     }
 
     private func scheduleSave() {

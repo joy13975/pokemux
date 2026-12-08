@@ -71,6 +71,9 @@ final class AppModel: ObservableObject {
         self.settings = settings
         floating = FloatingState(settings: settings)
         scratchpad.onOpenChange = { [weak self] open in self?.activeSession?.followsCursor = open }
+        for problem in [scratchpad.startupProblem, settings.startupProblem].compactMap({ $0 }) { toast(problem) }
+        scratchpad.onProblem = { [weak self] in self?.toast($0) }
+        settings.onProblem = { [weak self] in self?.toast($0) }
         // A second finger abandons the swipe or pull in progress: any drawer preview returns, nothing opens and no tab switches (GEST-69).
         contacts.onMultiTouch = { [weak self] in self?.endEdgePull() }
         client.onUnauthorized = { [weak self] in Task { @MainActor in self?.signOut() } }
