@@ -374,17 +374,23 @@ final class NavigationTests: XCTestCase {
     }
 
     /// A request to the fixture's server as the signed-in app.
-    /// The Mac closes the tab the phone shows. The stream ends and its retry meets 404; the app must take the tree and move on, not sit on
-    /// "connection lost" retrying a tab that is gone (terminal.md TERM-34a).
-    func testATabClosedOnTheMacWhileShownMovesTheAppToAnotherTab() throws {
-        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+    /// The Mac closes the workspace the phone shows, in a workspace of this test's own so the fixture's tabs and its closed-tab list stay as
+    /// they were. The stream ends and its retry meets 404; the app must take the tree and move on, not sit on "connection lost" retrying a tab
+    /// that is gone (terminal.md TERM-34a).
+    func testAWorkspaceClosedOnTheMacWhileShownMovesTheAppToAnotherOne() throws {
+        let fixtureWorkspace = try Fixture.env("PMX_WORKSPACE")
+        let tree = try api("GET", "tree")
+        let windowId = try XCTUnwrap((tree["windows"] as? [[String: Any]])?.first { ($0["workspaces"] as? [[String: Any]])?.contains { $0["id"] as? String == fixtureWorkspace } == true }?["id"] as? String)
+        let made = try api("POST", "manage", ["action": "new-workspace", "window_id": windowId, "name": "PmxGoneWorkspace"])
+        let workspace = try XCTUnwrap(made["workspace_id"] as? String), surface = try XCTUnwrap(made["surface_id"] as? String)
+        let app = try Fixture.launch(workspace: workspace, surface: surface)
         let banner = app.staticTexts["Output paused · connection lost. Input disabled."]
         XCTAssertFalse(banner.exists)
-        _ = try api("POST", "action", ["action": "close", "workspace_id": try Fixture.env("PMX_WORKSPACE"), "surface_id": try Fixture.env("PMX_SHELL_SURFACE")])
+        _ = try api("POST", "action", ["action": "close", "workspace_id": workspace, "surface_id": surface])
         Thread.sleep(forTimeInterval: 12)
-        XCTAssertFalse(banner.exists, "the app left the closed tab and shows a live one")
+        XCTAssertFalse(banner.exists, "the app left the closed workspace and shows a live tab")
         XCTAssertTrue(app.buttons["dock-action"].isEnabled)
-        try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(try Fixture.env("PMX_SHOT_DIR"))/closed-tab-moves-on.png"))
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(try Fixture.env("PMX_SHOT_DIR"))/closed-workspace-moves-on.png"))
     }
 
     private func api(_ method: String, _ path: String, _ body: [String: Any]? = nil) throws -> [String: Any] {

@@ -5,10 +5,11 @@ import XCTest
 enum Fixture {
     static func env(_ key: String) throws -> String { try XCTUnwrap(ProcessInfo.processInfo.environment[key], "\(key) is not set") }
 
-    static func launch(surfaceKey: String = "PMX_SURFACE") throws -> XCUIApplication {
+    /// `workspace` and `surface` start the app somewhere other than the fixture's own workspace, for a test that must not touch it.
+    static func launch(surfaceKey: String = "PMX_SURFACE", workspace: String? = nil, surface: String? = nil) throws -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-PokemuxOrigin", try env("PMX_ORIGIN"), "-PokemuxSession", try env("PMX_SESSION"),
-                               "-PokemuxStartWorkspace", try env("PMX_WORKSPACE"), "-PokemuxStartSurface", try env(surfaceKey),
+                               "-PokemuxStartWorkspace", try workspace ?? env("PMX_WORKSPACE"), "-PokemuxStartSurface", try surface ?? env(surfaceKey),
                                // Drafts persist on the device between launches; an empty saved set (the bytes of "{}") starts each test without another's.
                                "-pokemux-scratchpad-tabs", "<7b7d>"]
         app.launch()
