@@ -4,7 +4,7 @@ import SwiftUI
 /// grid, so the two clients show identical icons. `.icon` strokes at 1.7, keys at 1.8 and Shift at 2, with round caps and joins.
 struct WebIcon: View {
     enum Name {
-        case shortcuts, scratchpad, keyboard, command, shift, capsLock, branch, search, lock, inbox, host, pin, pinOff
+        case shortcuts, scratchpad, keyboard, command, shift, capsLock, branch, search, lock, inbox, host, pin, pinOff, tabNext, tabPrevious
         case key(String)
     }
 
@@ -42,6 +42,9 @@ struct WebIcon: View {
         case .host: rects([(3, 3, 18, 13, 2)]) + SVGPath.parse("M8 21h8M12 16v5")
         case .pin: SVGPath.parse("M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z")
         case .pinOff: SVGPath.parse("M12 17v5M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89m-5.89 0 20 20M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11")
+        // A browser window whose tab row and arrow point at the neighbouring tab (the tab swipe chip, GEST-13).
+        case .tabNext: SVGPath.parse("M3 6Q3 4 5 4H19Q21 4 21 6V18Q21 20 19 20H5Q3 20 3 18Z M3 10H5L6.5 7H11L12.5 10H21 M15.5 7H18.5 M7.5 15H17 M14.5 12.5L17 15L14.5 17.5")
+        case .tabPrevious: SVGPath.parse("M21 6Q21 4 19 4H5Q3 4 3 6V18Q3 20 5 20H19Q21 20 21 18Z M21 10H19L17.5 7H13L11.5 10H3 M8.5 7H5.5 M16.5 15H7 M9.5 12.5L7 15L9.5 17.5")
         case .key(let key):
             switch key {
             case "Shift": path(.shift)

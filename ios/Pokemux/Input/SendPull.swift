@@ -31,12 +31,30 @@ enum SendPull {
     /// What a press on Send shows at a moment: the options or one pull, never both (SCRATCH-61c).
     enum Mode: Equatable { case none, menu, pull(Zone, Action) }
 
-    /// Decided afresh at every move, so the pull follows the finger across a zone's border. A zone with no pull (`action` nil), a drag right,
-    /// or a hold opens the options while the Scratchpad is open; once open they stay for the rest of the touch, so the finger can reach them.
-    static func mode(_ translation: CGSize, held: Bool, menuOpen: Bool, menuAvailable: Bool, action: (Zone) -> Action?) -> Mode {
-        if menuOpen { return .menu }
+    /// Decided afresh at every move, so the pull follows the finger across a zone's border. A finger in the open options' reach (`inMenu`,
+    /// `optionsHold`) keeps them; otherwise a zone with no pull (`action` nil), a drag right, or a hold opens them while the Scratchpad is open.
+    static func mode(_ translation: CGSize, held: Bool, inMenu: Bool, menuAvailable: Bool, action: (Zone) -> Action?) -> Mode {
+        if inMenu { return .menu }
         if let zone = zone(translation), let chosen = action(zone) { return .pull(zone, chosen) }
         return menuAvailable && (held || hypot(translation.width, translation.height) >= 6) ? .menu : .none
+    }
+
+    /// Whether the open options keep a finger at `point`: anywhere in the smallest convex shape around them and the button, so the way from
+    /// the button to any option keeps them, and a finger that leaves it for a pull gets the pull.
+    static func optionsHold(_ point: CGPoint, options: CGRect, button: CGRect) -> Bool {
+        let corners = [options, button].flatMap { [CGPoint(x: $0.minX, y: $0.minY), CGPoint(x: $0.maxX, y: $0.minY), CGPoint(x: $0.maxX, y: $0.maxY), CGPoint(x: $0.minX, y: $0.maxY)] }
+            .sorted { ($0.x, $0.y) < ($1.x, $1.y) }
+        func cross(_ o: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat { (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x) }
+        func chain(_ points: [CGPoint]) -> [CGPoint] {
+            var hull = [CGPoint]()
+            for p in points {
+                while hull.count >= 2, cross(hull[hull.count - 2], hull[hull.count - 1], p) <= 0 { hull.removeLast() }
+                hull.append(p)
+            }
+            return hull.dropLast()
+        }
+        let hull = chain(corners) + chain(corners.reversed())
+        return hull.indices.allSatisfy { cross(hull[$0], hull[($0 + 1) % hull.count], point) >= 0 }
     }
 
     /// How far a drag to the left goes before releasing acts (scratchpad.md SCRATCH-61b).

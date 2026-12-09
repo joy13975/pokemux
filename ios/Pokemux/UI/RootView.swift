@@ -329,7 +329,7 @@ struct SwipeChip: View {
     var body: some View {
         let leading = edge == .leading
         let shape = UnevenRoundedRectangle(topLeadingRadius: leading ? 0 : 28, bottomLeadingRadius: leading ? 0 : 28, bottomTrailingRadius: leading ? 28 : 0, topTrailingRadius: leading ? 28 : 0)
-        TabArrowIcon(pointsLeft: leading)
+        WebIcon(name: leading ? .tabPrevious : .tabNext, size: 24)
             .padding(.leading, leading ? 14 : 22).padding(.trailing, leading ? 22 : 14)
             .frame(height: 56)
             .pullIndicator(shape, outline: ChipOutline(edge: edge), progress: progress, armed: armed, pull: pull, gaugeOnlyWhenArmed: true)
@@ -338,41 +338,5 @@ struct SwipeChip: View {
             .accessibilityElement()
             .accessibilityLabel(label)
             .accessibilityIdentifier("swipe-chip")
-    }
-}
-
-/// A tab bar with the neighbouring tab filled and an arrow pointing at it: the tab changes to that one.
-struct TabArrowIcon: View {
-    let pointsLeft: Bool
-
-    private struct Tab: Shape {
-        func path(in rect: CGRect) -> Path {
-            let radius: CGFloat = 4
-            var path = Path()
-            path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
-            path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.minY), tangent2End: CGPoint(x: rect.maxX, y: rect.minY), radius: radius)
-            path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.minY), tangent2End: CGPoint(x: rect.maxX, y: rect.maxY), radius: radius)
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-            return path
-        }
-    }
-
-    var body: some View {
-        let line: CGFloat = 2.5
-        VStack(spacing: 3) {
-            Image(systemName: pointsLeft ? "arrow.left" : "arrow.right").font(.system(size: 12, weight: .bold))
-            VStack(spacing: 0) {
-                HStack(alignment: .bottom, spacing: 3) {
-                    if pointsLeft { Tab().fill() }
-                    Tab().stroke(style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round)).padding(.top, line / 2)
-                    if !pointsLeft { Tab().fill() }
-                }
-                .padding(.horizontal, 2)
-                Capsule().frame(height: line)
-            }
-            .frame(height: 12)
-        }
-        .frame(width: 36, height: 26)
-        .accessibilityHidden(true)
     }
 }

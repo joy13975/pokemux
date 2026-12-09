@@ -291,6 +291,7 @@ private struct ActionButton: View {
     @GestureState private var sendTouch = false
     @State private var sendDone = false
     @State private var itemFrames = [Int: CGRect]()
+    @State private var menuFrame = CGRect.zero
     @State private var sendFrame = CGRect.zero
     @State private var buttonTop: CGFloat = 0
     @StateObject private var coveredArrow = CoveredArrow()
@@ -406,6 +407,7 @@ private struct ActionButton: View {
         .background(Theme.chrome, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line, lineWidth: 1))
         .shadow(color: .black.opacity(0.53), radius: 8, y: 4)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("scratch-send")) } action: { menuFrame = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Scratchpad options")
     }
@@ -456,7 +458,8 @@ private struct ActionButton: View {
         guard !pulledUp else { scratchpad.menuOpen = false; return }
         let drag = CGSize(width: touchNow.x - touchStart.x, height: touchNow.y - touchStart.y)
         if hypot(drag.width, drag.height) >= 6 { holding?.cancel() }
-        switch SendPull.mode(drag, held: held, menuOpen: scratchpad.menuOpen, menuAvailable: scratchpad.isOpen, action: pullAction) {
+        let inMenu = scratchpad.menuOpen && SendPull.optionsHold(touchNow, options: menuFrame, button: sendFrame)
+        switch SendPull.mode(drag, held: held, inMenu: inMenu, menuAvailable: scratchpad.isOpen, action: pullAction) {
         case .none:
             pull = nil; scratchpad.menuOpen = false; armed = nil
         case .menu:

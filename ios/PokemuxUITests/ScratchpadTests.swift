@@ -606,6 +606,23 @@ final class ScratchpadTests: XCTestCase {
         wait(for: [expectation(for: NSPredicate(format: "value == %@", ""), evaluatedWith: editor)], timeout: 5)  // Send without Enter delivered the draft
     }
 
+    /// SCRATCH-61c: a finger that leaves the open options downward gets the down pull back, with its arrow, and releasing it enters read mode.
+    func testLeavingTheOptionsDownwardGivesTheDownPullBack() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        app.buttons["Scratchpad"].tap()
+        let send = app.buttons["dock-action"]
+        XCTAssertTrue(app.textViews["scratch-text"].waitForExistence(timeout: 3))
+        send.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        let samples = sampleArrow(app) {
+            let start = send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 1.5, thenDragTo: start.withOffset(CGVector(dx: 0, dy: send.frame.height / 2 + 60)), withVelocity: .slow, thenHoldForDuration: 1.0)
+        }
+        XCTAssertTrue(samples.contains { $0.label == "Read mode" }, "below Send the down pull's arrow is back: \(samples)")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "and releasing it enters read mode")
+    }
+
     /// SCRATCH-61b: with nothing to send a drag left still enters read mode, with the read-mode icon, and sends nothing.
     func testADragLeftWithNothingToSendEntersReadMode() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
