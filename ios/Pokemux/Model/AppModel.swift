@@ -11,7 +11,7 @@ final class AppModel: ObservableObject {
     @Published var windowId: String?
     /// Switching workspace or tab releases every modifier (INPUT-35).
     @Published var workspaceId: String? { didSet { if workspaceId != oldValue { keyboard.modifiers = ModifierState(); closeDesktop() } } }
-    @Published var surfaceId: String? { didSet { if surfaceId != oldValue { keyboard.modifiers = ModifierState(); closeDesktop(); scratchpad.show(tab: surfaceId ?? "") } } }
+    @Published var surfaceId: String? { didSet { if surfaceId != oldValue { keyboard.modifiers = ModifierState(); closeDesktop(); scratchpad.show(tab: surfaceId ?? ""); readShownTab() } } }
     @Published var sidebarOpen = false { didSet { stowKeyboardForDrawers() } }
     @Published var menuOpen = false { didSet { stowKeyboardForDrawers() } }
     /// The one toast: a new message replaces it and it hides 2500 ms after the latest (NAV-133).
@@ -297,6 +297,22 @@ final class AppModel: ObservableObject {
         if surfaceId.flatMap({ id in tabs.first { $0.id == id } }) == nil {
             let pane = workspace?.panes.first { !$0.surfaces.isEmpty }
             surfaceId = pane?.selectedSurfaceId.flatMap { id in tabs.first { $0.id == id } }?.id ?? pane?.surfaces.first?.id
+        }
+        readShownTab()
+    }
+
+    /// Tabs whose `read-tab` is under way, so a tree arriving meanwhile does not ask again.
+    private var reading = Set<String>()
+
+    /// The tab on screen while the app is in front has been read: cmux marks its notices and its workspace's read, so the dots and the inbox
+    /// clear on every device (NAV-81).
+    func readShownTab() {
+        guard desktop == nil, UIApplication.shared.applicationState == .active, let window, let workspace, let tab = surfaceId,
+              !reading.contains(tab), SidebarLayout.readingClears(tab, in: workspace.id, notifications: tree?.notifications ?? []) else { return }
+        reading.insert(tab)
+        Task {
+            defer { reading.remove(tab) }
+            do { try await manage(["action": "read-tab", "window_id": window.id, "workspace_id": workspace.id, "surface_id": tab]) } catch { toast(error.localizedDescription) }
         }
     }
 

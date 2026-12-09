@@ -79,6 +79,11 @@ enum SidebarLayout {
     static func tabHasUnread(_ tab: String, in workspace: String, notifications: [TreeNotification]) -> Bool {
         notifications.contains { $0.workspaceId == workspace && $0.surfaceId == tab && !$0.isRead }
     }
+
+    /// Reading a tab clears its unread notices and its workspace's (NAV-81).
+    static func readingClears(_ tab: String, in workspace: String, notifications: [TreeNotification]) -> Bool {
+        notifications.contains { $0.workspaceId == workspace && ($0.surfaceId == tab || $0.surfaceId == nil) && !$0.isRead }
+    }
 }
 
 /// The `reorder` a dragged tab asks for: beside a tab of its own pane, after it past its midpoint (navigation.md NAV-73).

@@ -115,7 +115,7 @@ struct RootView: View {
         .preferredColorScheme(.dark)
         .task { await model.start() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { model.activeSession?.foregrounded(); model.desktop?.foregrounded() }
+            if phase == .active { model.activeSession?.foregrounded(); model.desktop?.foregrounded(); model.readShownTab() }
             else if phase == .background { model.activeSession?.backgrounded(); model.desktop?.backgrounded() }
         }
     }

@@ -72,6 +72,14 @@ final class SidebarLayoutTests: XCTestCase {
         XCTAssertTrue(SidebarLayout.needsAttention(w.workspaces[0], notifications: notes))
         XCTAssertFalse(SidebarLayout.needsAttention(w.workspaces[1], notifications: notes), "a notice for a tab it does not hold, or a read one, marks nothing")
     }
+
+    func testReadingATabClearsItsNoticesAndItsWorkspacesButNotASiblings() throws {
+        let (_, notes) = try window(workspaces: [workspace("a", "A", tabs: [("a1", "x", "terminal"), ("a2", "x", "terminal")])],
+            notifications: #"[{"workspace_id":"a","surface_id":"a2","title":"t","is_read":false},{"workspace_id":"b","surface_id":null,"title":"t","is_read":false}]"#)
+        XCTAssertTrue(SidebarLayout.readingClears("a2", in: "a", notifications: notes))
+        XCTAssertFalse(SidebarLayout.readingClears("a1", in: "a", notifications: notes), "a sibling's notice stays")
+        XCTAssertTrue(SidebarLayout.readingClears("b1", in: "b", notifications: notes), "a workspace notice clears with any of its tabs")
+    }
 }
 
 /// navigation.md NAV-50 to NAV-55: what a dropped workspace or group asks cmux to do.

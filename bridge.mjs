@@ -184,6 +184,13 @@ export class CmuxBridge extends EventEmitter {
       return Object.fromEntries(['window_id', 'workspace_id', 'pane_id', 'surface_id'].map(key => [key, active[key]]));
     }
     const workspace = window.workspaces.find(w => w.id === body.workspace_id), group = window.groups.find(g => g.id === body.group_id);
+    if (body.action === 'read-tab') {
+      // A tab on screen in Pokemux has been read: its notices and its workspace's go read in cmux, as focusing it there would (NAV-81).
+      if (!workspace?.panes.some(p => p.surfaces.some(s => s.id === body.surface_id))) throw new RequestError(404, 'Tab no longer exists');
+      const unread = tree.notifications.filter(n => !n.is_read && n.workspace_id === workspace.id && (n.surface_id === body.surface_id || n.surface_id == null));
+      for (const notice of unread) await this.rpc('notification.mark_read', { id: notice.id });
+      return { marked_read: unread.length };
+    }
     if (body.action === 'new-group') {
       if (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 120) throw new RequestError(400, 'Group name required');
       return this.rpc('workspace.group.create', { window_id: window.id, name: body.name });
