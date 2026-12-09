@@ -276,9 +276,10 @@ final class ScratchpadTests: XCTestCase {
     private func optionFrames(_ app: XCUIApplication, shot name: String? = nil) throws -> [String: CGRect] {
         let send = app.buttons["dock-action"]
         var frames = [String: CGRect]()
-        // The finger waits on Send until the options have opened, then leaves it, so the release over Send does not act (SCRATCH-63).
+        // The finger waits on Send until the options have opened, then leaves straight up past them, which has no pull, so the release
+        // acts on nothing (SCRATCH-61c, SCRATCH-63).
         let held = CGPoint(x: send.frame.midX, y: send.frame.midY)
-        try MultiTouch.play([MultiTouch.Finger(down: held, moves: [(held, 3), (CGPoint(x: 20, y: 300), 4.4)], lift: 4.5)]) {
+        try MultiTouch.play([MultiTouch.Finger(down: held, moves: [(held, 3), (CGPoint(x: held.x, y: 60), 4.4)], lift: 4.5)]) {
             Thread.sleep(forTimeInterval: 2)
             frames = Dictionary(uniqueKeysWithValues: Self.optionLabels.map { label in let option = app.descendants(matching: .any)[label].firstMatch; return (label, option.exists ? option.frame : .zero) })
             if let name { try? shot(name) }
