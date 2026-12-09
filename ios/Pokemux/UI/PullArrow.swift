@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The pull arrow of the action button (scratchpad.md SCRATCH-61c): a tag ending in a point that comes out of the button the way the finger
-/// pulls, tilting with it, and carries the icon of what releasing will do.
+/// The pull arrow of the action button (scratchpad.md SCRATCH-61c): a tag ending in a point that comes out of the button straight along the
+/// pull's zone and carries the icon of what releasing will do, over a faint shadow arrow that points at the finger.
 enum PullArrow {
     static let thickness: CGFloat = 56, point: CGFloat = 20
     /// The icon's centre lies this far from the tip.
@@ -9,29 +9,46 @@ enum PullArrow {
     static let minLength = point + thickness
     /// The icon stays this far ahead of the contact along the pull.
     static let clearance: CGFloat = 48
+    /// The shadow arrow that follows the finger is mostly see-through, so the straight arrow stays the thing to read.
+    static let shadowOpacity = 0.15
 
     /// The arrow from its base's centre: where that is in the button's space, which way it points (a unit vector), how long it is, and how far
     /// along it the icon's centre lies.
     struct Placement: Equatable { var base: CGPoint; var direction: CGVector; var length: CGFloat; var iconDistance: CGFloat }
 
-    /// The way the finger pulls, held within the zone's 45° so a drag that wanders back never turns the arrow round.
-    static func direction(_ zone: SendPull.Zone, _ translation: CGSize) -> CGVector {
-        var tilt = atan2(translation.height, translation.width) - zone.axis
-        tilt = atan2(sin(tilt), cos(tilt))
-        let angle = zone.axis + min(max(tilt, -SendPull.coneHalfAngle), SendPull.coneHalfAngle)
-        return CGVector(dx: cos(angle), dy: sin(angle))
+    /// The arrow in the button's own space, straight along its zone, `start` being where the contact began and `finger` where it is, and
+    /// `textTop` and `textBottom` the text area's edges, which a sideways arrow's base stays inside.
+    static func placement(zone: SendPull.Zone, button: CGSize, textTop: CGFloat, textBottom: CGFloat, start: CGPoint, finger: CGPoint) -> Placement {
+        let o = origin(button: button, textTop: textTop, textBottom: textBottom, start: start)
+        let base = switch zone {
+        case .left: CGPoint(x: 0, y: o.y)
+        case .up: CGPoint(x: o.x, y: 0)
+        case .down: CGPoint(x: o.x, y: button.height)
+        }
+        return reaching(finger, from: base, along: CGVector(dx: cos(zone.axis), dy: sin(zone.axis)))
     }
 
-    /// The arrow in the button's own space, `start` being where the contact began and `finger` where it is, and `textTop` and `textBottom`
-    /// the text area's edges, which a sideways arrow's base stays inside.
-    static func placement(zone: SendPull.Zone, translation: CGSize, button: CGSize, textTop: CGFloat, textBottom: CGFloat, start: CGPoint, finger: CGPoint) -> Placement {
-        let half = thickness / 2, u = direction(zone, translation)
-        let across = min(max(start.x, half), button.width - half)
-        let base = switch zone {
-        case .left: CGPoint(x: 0, y: max(textTop + half, min(start.y, textBottom - half)))
-        case .up: CGPoint(x: across, y: 0)
-        case .down: CGPoint(x: across, y: button.height)
-        }
+    /// The shadow arrow, pointing at the finger at any angle from where that line from the contact leaves the button, so it slides round a
+    /// corner as the finger turns, and on a zone's axis it lies under the arrow. It starts half its thickness inside, where the button hides
+    /// its slanted base.
+    static func shadow(button: CGSize, textTop: CGFloat, textBottom: CGFloat, start: CGPoint, finger: CGPoint) -> Placement {
+        let o = origin(button: button, textTop: textTop, textBottom: textBottom, start: start)
+        let dx = finger.x - start.x, dy = finger.y - start.y, d = max(hypot(dx, dy), .ulpOfOne)
+        let u = CGVector(dx: dx / d, dy: dy / d)
+        func exit(_ p: CGFloat, _ v: CGFloat, _ size: CGFloat) -> CGFloat { v > 0 ? (size - p) / v : v < 0 ? -p / v : .infinity }
+        let t = min(exit(o.x, u.dx, button.width), exit(o.y, u.dy, button.height))
+        let back = t - thickness / 2
+        return reaching(finger, from: CGPoint(x: o.x + back * u.dx, y: o.y + back * u.dy), along: u)
+    }
+
+    /// The contact held inside the button's width and its text area, where a base sits level with or across from it.
+    private static func origin(button: CGSize, textTop: CGFloat, textBottom: CGFloat, start: CGPoint) -> CGPoint {
+        let half = thickness / 2
+        let y = max(textTop + half, min(start.y, textBottom - half))
+        return CGPoint(x: min(max(start.x, half), button.width - half), y: min(max(y, 0), button.height))
+    }
+
+    private static func reaching(_ finger: CGPoint, from base: CGPoint, along u: CGVector) -> Placement {
         let length = max(minLength, (finger.x - base.x) * u.dx + (finger.y - base.y) * u.dy + clearance + iconInset)
         return Placement(base: base, direction: u, length: length, iconDistance: length - iconInset)
     }
@@ -97,28 +114,37 @@ struct PullArrowView: View {
     }
 
     var body: some View {
-        let state = drawing.state
-        let placed = PullArrow.placement(zone: state.zone, translation: state.translation, button: drawing.button, textTop: drawing.textTop, textBottom: drawing.textBottom, start: drawing.start, finger: drawing.finger)
-        let angle = atan2(placed.direction.dy, placed.direction.dx), half = PullArrow.thickness / 2
-        // The frame is the arrow before it turns, its base's middle at the frame's left-middle; the outline and the icon are placed turned.
-        ZStack {
-            Group {
-                switch state.action {
-                case .readMode: Image(systemName: "keyboard.chevron.compact.down").font(.system(size: 24))
-                case .sendAndRead: Image(systemName: "paperplane").font(.system(size: 24))
-                case .openScratchpad: WebIcon(name: .scratchpad, size: 24)
+        let state = drawing.state, half = PullArrow.thickness / 2
+        let placed = PullArrow.placement(zone: state.zone, button: drawing.button, textTop: drawing.textTop, textBottom: drawing.textBottom, start: drawing.start, finger: drawing.finger)
+        let trail = PullArrow.shadow(button: drawing.button, textTop: drawing.textTop, textBottom: drawing.textBottom, start: drawing.start, finger: drawing.finger)
+        let shadowAngle = atan2(trail.direction.dy, trail.direction.dx), angle = atan2(placed.direction.dy, placed.direction.dx)
+        // Each frame is an arrow before it turns, its base's middle at the frame's left-middle; the outline and the icon are placed turned.
+        ZStack(alignment: .topLeading) {
+            PullArrowShape(angle: shadowAngle)
+                .fill(Theme.ink.opacity(PullArrow.shadowOpacity))
+                .overlay(PullArrowShape(angle: shadowAngle).stroke(Theme.ink.opacity(2 * PullArrow.shadowOpacity), lineWidth: 1))
+                .frame(width: trail.length, height: PullArrow.thickness)
+                .offset(x: trail.base.x, y: trail.base.y - half)
+                .accessibilityHidden(true)
+            ZStack {
+                Group {
+                    switch state.action {
+                    case .readMode: Image(systemName: "keyboard.chevron.compact.down").font(.system(size: 24))
+                    case .sendAndRead: Image(systemName: "paperplane").font(.system(size: 24))
+                    case .openScratchpad: WebIcon(name: .scratchpad, size: 24)
+                    }
                 }
+                .accessibilityHidden(true)
+                .position(x: placed.iconDistance * placed.direction.dx, y: half + placed.iconDistance * placed.direction.dy)
             }
-            .accessibilityHidden(true)
-            .position(x: placed.iconDistance * placed.direction.dx, y: half + placed.iconDistance * placed.direction.dy)
+            .frame(width: placed.length, height: PullArrow.thickness)
+            .pullIndicator(PullArrowShape(angle: angle), outline: PullArrowShape(angle: angle, closed: false), progress: state.progress, armed: state.armed, pull: state.progress, gaugeOnlyWhenArmed: false)
+            .offset(x: placed.base.x, y: placed.base.y - half)
+            .accessibilityElement()
+            .accessibilityLabel(label)
+            .accessibilityIdentifier("send-pull-arrow")
         }
-        .frame(width: placed.length, height: PullArrow.thickness)
-        .pullIndicator(PullArrowShape(angle: angle), outline: PullArrowShape(angle: angle, closed: false), progress: state.progress, armed: state.armed, pull: state.progress, gaugeOnlyWhenArmed: false)
-        .offset(x: placed.base.x, y: placed.base.y - half)
         .allowsHitTesting(false)
-        .accessibilityElement()
-        .accessibilityLabel(label)
-        .accessibilityIdentifier("send-pull-arrow")
     }
 }
 

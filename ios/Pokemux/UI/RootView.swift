@@ -341,7 +341,7 @@ struct SwipeChip: View {
     }
 }
 
-/// A tab with an arrow in it: the tab changes, and the arrow says which way.
+/// A tab bar with the neighbouring tab filled and an arrow pointing at it: the tab changes to that one.
 struct TabArrowIcon: View {
     let pointsLeft: Bool
 
@@ -358,11 +358,21 @@ struct TabArrowIcon: View {
     }
 
     var body: some View {
-        ZStack {
-            Tab().stroke(style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
-            Image(systemName: pointsLeft ? "arrow.left" : "arrow.right").font(.system(size: 14, weight: .bold)).offset(y: 3)
+        let line: CGFloat = 2.5
+        VStack(spacing: 3) {
+            Image(systemName: pointsLeft ? "arrow.left" : "arrow.right").font(.system(size: 12, weight: .bold))
+            VStack(spacing: 0) {
+                HStack(alignment: .bottom, spacing: 3) {
+                    if pointsLeft { Tab().fill() }
+                    Tab().stroke(style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round)).padding(.top, line / 2)
+                    if !pointsLeft { Tab().fill() }
+                }
+                .padding(.horizontal, 2)
+                Capsule().frame(height: line)
+            }
+            .frame(height: 12)
         }
-        .frame(width: 30, height: 26)
+        .frame(width: 36, height: 26)
         .accessibilityHidden(true)
     }
 }

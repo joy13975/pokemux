@@ -18,6 +18,7 @@ final class KeyboardState: ObservableObject {
     private(set) var keyboardHeight: CGFloat = 0
     private var observers = [NSObjectProtocol]()
     private weak var covered: (any KeyCoverHost)?
+    var keysCovered: Bool { covered != nil }
 
     init() {
         let center = NotificationCenter.default

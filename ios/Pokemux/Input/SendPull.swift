@@ -18,17 +18,25 @@ enum SendPull {
         }
     }
 
-    /// How far from a zone's axis a drag can lie and still be in it.
-    static let coneHalfAngle: CGFloat = .pi / 4
-
-    /// What the arrow shows while a pull is in progress: how far along it is, whether releasing now acts, and where the drag points.
-    struct State: Equatable { var progress: CGFloat; var armed: Bool; var action: Action; var zone: Zone; var translation: CGSize }
+    /// What the arrow shows while a pull is in progress: how far along it is, whether releasing now acts, and which way it points.
+    struct State: Equatable { var progress: CGFloat; var armed: Bool; var action: Action; var zone: Zone }
 
     /// A drag of 6 pt or more within 45° of straight down, left or up; a tie between vertical and sideways goes to vertical.
     static func zone(_ translation: CGSize) -> Zone? {
         guard hypot(translation.width, translation.height) >= 6 else { return nil }
         if abs(translation.height) >= abs(translation.width) { return translation.height > 0 ? .down : .up }
         return translation.width < 0 ? .left : nil
+    }
+
+    /// What a press on Send shows at a moment: the options or one pull, never both (SCRATCH-61c).
+    enum Mode: Equatable { case none, menu, pull(Zone, Action) }
+
+    /// Decided afresh at every move, so the pull follows the finger across a zone's border. A zone with no pull (`action` nil), a drag right,
+    /// or a hold opens the options while the Scratchpad is open; once open they stay for the rest of the touch, so the finger can reach them.
+    static func mode(_ translation: CGSize, held: Bool, menuOpen: Bool, menuAvailable: Bool, action: (Zone) -> Action?) -> Mode {
+        if menuOpen { return .menu }
+        if let zone = zone(translation), let chosen = action(zone) { return .pull(zone, chosen) }
+        return menuAvailable && (held || hypot(translation.width, translation.height) >= 6) ? .menu : .none
     }
 
     /// How far a drag to the left goes before releasing acts (scratchpad.md SCRATCH-61b).
@@ -46,6 +54,6 @@ enum SendPull {
 
     static func state(_ translation: CGSize, zone: Zone, action: Action, shorterSide: CGFloat) -> State {
         State(progress: progress(zone.distance(translation), commit: commit(zone, shorterSide: shorterSide)),
-              armed: isArmed(translation, zone: zone, shorterSide: shorterSide), action: action, zone: zone, translation: translation)
+              armed: isArmed(translation, zone: zone, shorterSide: shorterSide), action: action, zone: zone)
     }
 }

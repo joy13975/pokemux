@@ -278,10 +278,8 @@ private struct ActionButton: View {
     @State private var armed: Int?
     @State private var holding: Task<Void, Never>?
     @State private var pressed = false
-    @State private var pullingDown = false
-    @State private var pullingLeft = false
-    /// What the drag left that is under way does, chosen when it began.
-    @State private var leftAction = SendPull.Action.sendAndRead
+    /// The press stayed still for 1 s, which opens the options.
+    @State private var held = false
     /// The pull in progress and where the contact began and is, in the button's space; drawn as the pull arrow (SCRATCH-61c).
     @State private var pull: SendPull.State?
     @State private var touchStart = CGPoint.zero
@@ -356,7 +354,7 @@ private struct ActionButton: View {
             .simultaneousGesture(stowedPull)
             .onTouchCancelled(sendTouch, completed: $sendDone) {
                 // A cancelled press closes the menu and acts on nothing, and a later release over the button does nothing either (SCRATCH-64).
-                holding?.cancel(); scratchpad.menuOpen = false; armed = nil; pressed = false; pullingDown = false; pullingLeft = false; pull = nil
+                holding?.cancel(); scratchpad.menuOpen = false; armed = nil; pressed = false; held = false; pull = nil
                 keyboard.uncoverKeys(resign: false)
                 if pulledUp { pulledUp = false; released(0) }
             }
@@ -432,39 +430,41 @@ private struct ActionButton: View {
         DragGesture(minimumDistance: 0, coordinateSpace: .named("scratch-send"))
             .onChanged { value in
                 if !pressed {
-                    pressed = true; swallowsTap = false; touchStart = value.startLocation
-                    holding = Task { try? await Task.sleep(for: .seconds(1)); if !Task.isCancelled, scratchpad.isOpen { scratchpad.menuOpen = true } }
+                    pressed = true; swallowsTap = false; held = false; touchStart = value.startLocation
+                    holding = Task { try? await Task.sleep(for: .seconds(1)); if !Task.isCancelled { held = true; follow() } }
                 }
-                // The direction of the drag chooses the pull (SCRATCH-61c); once begun it never turns into the options. A drag that is pulling the Scratchpad up is that pull to the end.
-                let zone = SendPull.zone(value.translation)
-                if !pullingDown, !pulledUp, !scratchpad.menuOpen, keyboard.visible, zone == .down { pullingDown = true; holding?.cancel(); coverKeys() }
-                if pullingDown { pull = SendPull.state(value.translation, zone: .down, action: .readMode, shorterSide: shorterSide); touchNow = value.location; return }
-                if !pullingLeft, !pulledUp, !scratchpad.menuOpen, zone == .left, let chosen = leftPullAction { pullingLeft = true; leftAction = chosen; holding?.cancel(); coverKeys() }
-                if pullingLeft {
-                    pull = SendPull.state(value.translation, zone: .left, action: leftAction, shorterSide: shorterSide)
-                    touchNow = value.location
-                    return
-                }
-                if !scratchpad.menuOpen, scratchpad.isOpen, hypot(value.translation.width, value.translation.height) >= 6 { holding?.cancel(); scratchpad.menuOpen = true }
-                if scratchpad.menuOpen { armed = item(at: value.location) }
+                touchNow = value.location
+                follow()
             }
             .onEnded { value in
                 holding?.cancel()
-                if pullingDown {
-                    pullingDown = false; pull = nil; pressed = false
-                    if SendPull.isArmed(value.translation, zone: .down, shorterSide: shorterSide) { enterReadMode() } else { keyboard.uncoverKeys(resign: false) }
+                // A drag that is pulling the Scratchpad up is that pull to the end; its own gesture settles it.
+                guard !pulledUp else { pressed = false; held = false; scratchpad.menuOpen = false; return }
+                let ended = pull, wasOpen = scratchpad.menuOpen, chosen = item(at: value.location)
+                pull = nil; scratchpad.menuOpen = false; armed = nil; pressed = false; held = false
+                if let ended, ended.armed {
+                    if ended.action == .sendAndRead { sendAndRead() } else { enterReadMode() }
                     return
                 }
-                if pullingLeft {
-                    pullingLeft = false; pull = nil; pressed = false
-                    if !SendPull.isArmed(value.translation, zone: .left, shorterSide: shorterSide) { keyboard.uncoverKeys(resign: false) }
-                    else if leftAction == .sendAndRead { sendAndRead() } else { enterReadMode() }
-                    return
-                }
-                let wasOpen = scratchpad.menuOpen, chosen = item(at: value.location)
-                scratchpad.menuOpen = false; armed = nil; pressed = false
-                if wasOpen, let chosen { items[chosen].run() } else if !swallowsTap, sendFrame.contains(value.location) { perform() }
+                keyboard.uncoverKeys(resign: false)
+                if ended == nil, wasOpen, let chosen { items[chosen].run() } else if ended == nil, !swallowsTap, sendFrame.contains(value.location) { perform() }
             }
+    }
+
+    /// Shows the options or the pull the finger now calls for (SCRATCH-61c). The keys, once covered, stay covered until the touch ends.
+    private func follow() {
+        guard !pulledUp else { scratchpad.menuOpen = false; return }
+        let drag = CGSize(width: touchNow.x - touchStart.x, height: touchNow.y - touchStart.y)
+        if hypot(drag.width, drag.height) >= 6 { holding?.cancel() }
+        switch SendPull.mode(drag, held: held, menuOpen: scratchpad.menuOpen, menuAvailable: scratchpad.isOpen, action: pullAction) {
+        case .none:
+            pull = nil; scratchpad.menuOpen = false; armed = nil
+        case .menu:
+            pull = nil; scratchpad.menuOpen = true; armed = item(at: touchNow)
+        case .pull(let zone, let action):
+            scratchpad.menuOpen = false; armed = nil; coverKeys()
+            pull = SendPull.state(drag, zone: zone, action: action, shorterSide: shorterSide)
+        }
     }
 
     /// With the Scratchpad stowed, the grip's pull continues from the button: measured on screen, because the button moves up with the editor.
@@ -472,7 +472,7 @@ private struct ActionButton: View {
         DragGesture(minimumDistance: DockMetrics.slop, coordinateSpace: .global)
             .onChanged { value in
                 guard scratchpad.size == .stowed || pulledUp else { return }
-                if !pulledUp, !pullingDown, !pullingLeft, SendPull.zone(value.translation) == .up { pulledUp = true; swallowsTap = true; holding?.cancel() }
+                if !pulledUp, pull == nil, SendPull.zone(value.translation) == .up { pulledUp = true; swallowsTap = true; holding?.cancel() }
                 // The button follows the finger up, so the contact stays where it began in the button's space.
                 if pulledUp { pulled(-value.translation.height, true); pull = SendPull.state(value.translation, zone: .up, action: .openScratchpad, shorterSide: shorterSide); touchNow = touchStart }
             }
@@ -495,15 +495,18 @@ private struct ActionButton: View {
         }
     }
 
-    /// What a drag left on the button does: sends and enters read mode when there is something to send, otherwise only enters read mode while
-    /// the keyboard is out; nothing else, and the drag opens the options as it did before.
-    private var leftPullAction: SendPull.Action? {
-        if action == .send, scratchpad.canSend(to: model.inputTarget) { return .sendAndRead }
-        return keyboard.visible ? .readMode : nil
+    /// What a pull each way does. Down enters read mode while the keyboard is out. Left sends and enters read mode when there is something to
+    /// send, otherwise only enters read mode while the keyboard is out. Without one, the drag opens the options.
+    private func pullAction(_ zone: SendPull.Zone) -> SendPull.Action? {
+        switch zone {
+        case .down: return keyboard.visible ? .readMode : nil
+        case .left: return action == .send && scratchpad.canSend(to: model.inputTarget) ? .sendAndRead : keyboard.visible ? .readMode : nil
+        case .up: return nil
+        }
     }
 
     /// A pull with the keyboard out draws its arrow where the keys were (SCRATCH-61c).
-    private func coverKeys() { if keyboard.visible { keyboard.coverKeys(with: CoverArrowPanel(coveredArrow)) } }
+    private func coverKeys() { if keyboard.visible, !keyboard.keysCovered { keyboard.coverKeys(with: CoverArrowPanel(coveredArrow)) } }
 
     /// The keys stay covered until the keyboard goes, so they never show again on the way out.
     private func enterReadMode() {

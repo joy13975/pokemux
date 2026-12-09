@@ -1,14 +1,14 @@
 import XCTest
 @testable import Pokemux
 
-/// The pull arrow comes out of the button the way the finger pulls and tilts with it, with its icon clear of the finger (scratchpad.md SCRATCH-61c).
+/// The pull arrow comes out of the button straight along its zone and its shadow follows the finger, with the icon clear of the finger (scratchpad.md SCRATCH-61c).
 final class PullArrowTests: XCTestCase {
     private let button = CGSize(width: 69, height: 300)
     /// The text area is the bottom 64 pt of the button.
     private let text = (top: CGFloat(236), bottom: CGFloat(300))
 
     private func place(_ zone: SendPull.Zone, drag: CGSize, start: CGPoint, size: CGSize? = nil) -> PullArrow.Placement {
-        PullArrow.placement(zone: zone, translation: drag, button: size ?? button, textTop: text.top, textBottom: size?.height ?? text.bottom, start: start,
+        PullArrow.placement(zone: zone, button: size ?? button, textTop: text.top, textBottom: size?.height ?? text.bottom, start: start,
                             finger: CGPoint(x: start.x + drag.width, y: start.y + drag.height))
     }
 
@@ -20,16 +20,35 @@ final class PullArrowTests: XCTestCase {
 
     private func angle(_ v: CGVector) -> CGFloat { atan2(v.dy, v.dx) }
 
-    func testTheArrowPointsTheWayTheFingerPullsAndNoFurtherThanItsZoneAllows() {
+    private func shadow(drag: CGSize, start: CGPoint) -> PullArrow.Placement {
+        PullArrow.shadow(button: button, textTop: text.top, textBottom: text.bottom, start: start, finger: CGPoint(x: start.x + drag.width, y: start.y + drag.height))
+    }
+
+    func testTheArrowPointsStraightAlongItsZoneWhileItsShadowPointsAtTheFinger() {
         let start = CGPoint(x: 30, y: 268)
-        let level = place(.left, drag: CGSize(width: -100, height: 0), start: start)
-        XCTAssertEqual(angle(level.direction), .pi, accuracy: 0.001)
-        let slanted = place(.left, drag: CGSize(width: -100, height: 40), start: start)
-        XCTAssertEqual(angle(slanted.direction), atan2(40, -100), accuracy: 0.001, "the arrow lies at the finger's angle")
-        let steep = place(.left, drag: CGSize(width: -10, height: 100), start: start)
-        XCTAssertEqual(angle(steep.direction), .pi - .pi / 4, accuracy: 0.001, "held to the zone's 45° when the finger goes steeper")
-        let back = place(.up, drag: CGSize(width: -10, height: 30), start: start)
-        XCTAssertEqual(angle(back.direction), -.pi / 4 * 3, accuracy: 0.001, "a finger back past its start does not turn the arrow round")
+        for drag in [CGSize(width: -100, height: 40), CGSize(width: -100, height: -90)] {
+            XCTAssertEqual(angle(place(.left, drag: drag, start: start).direction), .pi, accuracy: 0.001, "the arrow stays level at \(drag)")
+            XCTAssertEqual(angle(shadow(drag: drag, start: start).direction), atan2(drag.height, drag.width), accuracy: 0.001, "the shadow lies at the finger's angle")
+        }
+        let steep = CGSize(width: -80, height: 30)
+        XCTAssertEqual(angle(place(.down, drag: steep, start: start).direction), .pi / 2, accuracy: 0.001, "a down arrow stays straight down")
+        XCTAssertEqual(angle(shadow(drag: steep, start: start).direction), atan2(30, -80), accuracy: 0.001, "and its shadow goes past 45°")
+    }
+
+    func testTheShadowLiesUnderTheArrowOnItsAxisAndSlidesRoundTheCornerWithoutAJump() {
+        let start = CGPoint(x: 30, y: 268)
+        func tip(_ p: PullArrow.Placement) -> CGPoint { CGPoint(x: p.base.x + p.length * p.direction.dx, y: p.base.y + p.length * p.direction.dy) }
+        for (zone, drag) in [(SendPull.Zone.left, CGSize(width: -100, height: 0)), (.down, CGSize(width: 0, height: 100))] {
+            let arrow = place(zone, drag: drag, start: start), trail = shadow(drag: drag, start: start)
+            XCTAssertEqual(tip(trail).x, tip(arrow).x, accuracy: 0.001); XCTAssertEqual(tip(trail).y, tip(arrow).y, accuracy: 0.001, "the shadow ends under the arrow's tip")
+            XCTAssertEqual(angle(trail.direction), angle(arrow.direction), accuracy: 0.001)
+        }
+        var last: CGPoint?
+        for degrees in stride(from: 90.0, through: 180.0, by: 1.0) {
+            let a = degrees * .pi / 180, base = shadow(drag: CGSize(width: 100 * cos(a), height: 100 * sin(a)), start: start).base
+            if let last { XCTAssertLessThan(hypot(base.x - last.x, base.y - last.y), 4, "the base moves a little for a 1° turn, at \(degrees)°") }
+            last = base
+        }
     }
 
     func testALeftArrowStartsAtTheButtonsLeadingEdgeAndItsIconStaysAheadOfTheFinger() {

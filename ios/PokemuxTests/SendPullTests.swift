@@ -20,6 +20,26 @@ final class SendPullTests: XCTestCase {
         XCTAssertNil(SendPull.zone(CGSize(width: -5, height: 0)))
     }
 
+    private func mode(_ drag: CGSize, held: Bool = false, open: Bool = false, menu: Bool = true) -> SendPull.Mode {
+        SendPull.mode(drag, held: held, menuOpen: open, menuAvailable: menu) { $0 == .down ? .readMode : $0 == .left ? .sendAndRead : nil }
+    }
+
+    func testThePullFollowsTheFingerAcrossTheBorderBetweenZones() {
+        XCTAssertEqual(mode(CGSize(width: -40, height: 60)), .pull(.down, .readMode))
+        XCTAssertEqual(mode(CGSize(width: -61, height: 60)), .pull(.left, .sendAndRead), "past 45° the same drag becomes the left pull")
+        XCTAssertEqual(mode(CGSize(width: -40, height: 60)), .pull(.down, .readMode), "and back")
+    }
+
+    func testTheOptionsAndAPullNeverShowTogether() {
+        XCTAssertEqual(mode(CGSize(width: -10, height: -40)), .menu, "a drag up opens the options")
+        XCTAssertEqual(mode(CGSize(width: -120, height: -40), open: true), .menu, "once out, the options keep the finger, whatever its angle")
+        XCTAssertEqual(mode(CGSize(width: -120, height: -40)), .pull(.left, .sendAndRead), "before they are out, that angle is the left pull")
+        XCTAssertEqual(mode(CGSize(width: 30, height: 0)), .menu, "a drag right opens the options")
+        XCTAssertEqual(mode(.zero, held: true), .menu, "so does holding still")
+        XCTAssertEqual(mode(.zero), .none)
+        XCTAssertEqual(mode(CGSize(width: 0, height: -40), menu: false), .none, "no options while the Scratchpad is closed")
+    }
+
     func testTheGaugeFillsOverTheCommitDistanceAndArmsWhenFull() {
         let commit = DockMetrics.commitDistance
         func state(_ down: CGFloat) -> SendPull.State { SendPull.state(CGSize(width: 0, height: down), zone: .down, action: .readMode, shorterSide: 390) }
