@@ -75,6 +75,8 @@ final class Scratchpad: ObservableObject {
     @Published private(set) var pushedHeight: CGFloat?
     /// The Send options are open; the floating controls step aside so none of them draws over the options.
     @Published var menuOpen = false
+    /// A pull from Send shows its arrow, which can reach under the floating controls; they step aside likewise.
+    @Published var sendPulling = false
     @Published private(set) var history: ScratchpadHistory
     /// Images held until Send, in the order they are delivered. They live in memory only.
     @Published private(set) var attachments = [ScratchpadAttachment]()

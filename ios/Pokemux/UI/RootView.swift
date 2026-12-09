@@ -101,11 +101,9 @@ struct RootView: View {
             drawer(.left)
             drawer(.right)
             if case .tab(let direction, let progress, let armed, let pull) = model.swipe, model.adjacentTab(direction) != nil {
-                // The same icon and the width of the longer label on both sides, whatever the neighbouring tab is called (GEST-13).
-                SwipeChip(title: direction < 0 ? "Previous tab" : "Next tab", widest: "Previous tab", icon: "rectangle.on.rectangle", progress: progress, armed: armed, pull: pull, edge: direction < 0 ? .leading : .trailing)
+                SwipeChip(label: direction < 0 ? "Previous tab" : "Next tab", progress: progress, armed: armed, pull: pull, edge: direction < 0 ? .leading : .trailing)
                     .frame(maxWidth: .infinity, alignment: direction < 0 ? .leading : .trailing)
             }
-            SendPullChip(keyboard: model.keyboard)
             DialogLayer(model: model)
             if let notice = model.notice {
                 Toast(text: notice).frame(maxHeight: .infinity, alignment: .bottom)
@@ -298,21 +296,8 @@ struct Toast: View {
     }
 }
 
-/// The chip for a pull down on the action button (scratchpad.md SCRATCH-61a): the system keyboard draws over every window of the app, so
-/// the chip cannot cover it and stands on its top edge instead. The Send-and-read chip is drawn by the Scratchpad, inside its text area.
-private struct SendPullChip: View {
-    @ObservedObject var keyboard: KeyboardState
-
-    var body: some View {
-        if let pull = keyboard.sendPull, pull.action == .readMode {
-            SwipeChip(title: "Read mode", progress: pull.progress, armed: pull.armed, pull: pull.progress, edge: .bottom, showsGaugeOnlyWhenArmed: false, identifier: "keyboard-pull-chip")
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        }
-    }
-}
-
 /// The edge a pull chip hangs from.
-enum ChipEdge { case leading, trailing, bottom }
+enum ChipEdge { case leading, trailing }
 
 /// `.swipe-break` (GEST-15a): the chip's outline from its screen edge, around its rounded end and back to the edge.
 struct ChipOutline: Shape {
@@ -321,15 +306,6 @@ struct ChipOutline: Shape {
     func path(in rect: CGRect) -> Path {
         let radius = rect.height / 2, inset: CGFloat = 1.5
         var path = Path()
-        if edge == .bottom {
-            path.move(to: CGPoint(x: inset, y: rect.maxY))
-            path.addLine(to: CGPoint(x: inset, y: radius))
-            path.addArc(center: CGPoint(x: radius, y: radius), radius: radius - inset, startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
-            path.addLine(to: CGPoint(x: rect.maxX - radius, y: inset))
-            path.addArc(center: CGPoint(x: rect.maxX - radius, y: radius), radius: radius - inset, startAngle: .degrees(270), endAngle: .degrees(360), clockwise: false)
-            path.addLine(to: CGPoint(x: rect.maxX - inset, y: rect.maxY))
-            return path
-        }
         let leading = edge == .leading
         let from = leading ? rect.minX : rect.maxX, turn = leading ? rect.maxX - radius : rect.minX + radius
         path.move(to: CGPoint(x: from, y: inset))
@@ -340,51 +316,53 @@ struct ChipOutline: Shape {
     }
 }
 
-/// `.swipe-chip`: names where a pull is heading, on the edge it lies toward; it turns action-blue once releasing will do it, and its
-/// outline fills (`pull`) with the pull's progress toward that.
+/// `.swipe-chip`: the tab switch's pull indicator, on the edge the pull lies toward; it shows an arrow in a tab pointing the way of the
+/// switch, turns action-blue once releasing will do it, and its outline fills (`pull`) with the pull's progress toward that.
 struct SwipeChip: View {
-    let title: String
-    /// The longest label the chip can show on any side, so the chip has one width.
-    var widest: String?
-    var icon: String?
+    /// The accessible name; the chip shows no text.
+    let label: String
     let progress: CGFloat
     let armed: Bool
     let pull: CGFloat
     let edge: ChipEdge
-    var showsGaugeOnlyWhenArmed = true
-    /// The chevron points away from the edge the chip is attached to, along the drag, as for a chip coming out of a button.
-    var pointsAway = false
-    var identifier = "swipe-chip"
 
     var body: some View {
         let leading = edge == .leading
-        let shape = switch edge {
-        case .bottom: UnevenRoundedRectangle(topLeadingRadius: 28, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 28)
-        default: UnevenRoundedRectangle(topLeadingRadius: leading ? 0 : 28, bottomLeadingRadius: leading ? 0 : 28, bottomTrailingRadius: leading ? 28 : 0, topTrailingRadius: leading ? 28 : 0)
+        let shape = UnevenRoundedRectangle(topLeadingRadius: leading ? 0 : 28, bottomLeadingRadius: leading ? 0 : 28, bottomTrailingRadius: leading ? 28 : 0, topTrailingRadius: leading ? 28 : 0)
+        TabArrowIcon(pointsLeft: leading)
+            .padding(.leading, leading ? 14 : 22).padding(.trailing, leading ? 22 : 14)
+            .frame(height: 56)
+            .pullIndicator(shape, outline: ChipOutline(edge: edge), progress: progress, armed: armed, pull: pull, gaugeOnlyWhenArmed: true)
+            .offset(x: (1 - progress) * (leading ? -40 : 40))
+            .allowsHitTesting(false)
+            .accessibilityElement()
+            .accessibilityLabel(label)
+            .accessibilityIdentifier("swipe-chip")
+    }
+}
+
+/// A tab with an arrow in it: the tab changes, and the arrow says which way.
+struct TabArrowIcon: View {
+    let pointsLeft: Bool
+
+    private struct Tab: Shape {
+        func path(in rect: CGRect) -> Path {
+            let radius: CGFloat = 4
+            var path = Path()
+            path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+            path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.minY), tangent2End: CGPoint(x: rect.maxX, y: rect.minY), radius: radius)
+            path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.minY), tangent2End: CGPoint(x: rect.maxX, y: rect.maxY), radius: radius)
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            return path
         }
-        HStack(spacing: 10) {
-            if edge == .bottom { Image(systemName: "chevron.down").font(.system(size: 20, weight: .medium)).accessibilityHidden(true) }
-            if leading || (pointsAway && edge == .trailing) { Image(systemName: "chevron.left").font(.system(size: 20, weight: .medium)).accessibilityHidden(true) }
-            if let icon { Image(systemName: icon).font(.system(size: 16, weight: .medium)).accessibilityHidden(true) }
-            Text(widest ?? title).hidden().accessibilityHidden(true).overlay(alignment: .leading) { Text(title) }.font(.system(size: 15, weight: .semibold)).lineLimit(1)
-            if edge == .trailing && !pointsAway { Image(systemName: "chevron.right").font(.system(size: 20, weight: .medium)).accessibilityHidden(true) }
+    }
+
+    var body: some View {
+        ZStack {
+            Tab().stroke(style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+            Image(systemName: pointsLeft ? "arrow.left" : "arrow.right").font(.system(size: 14, weight: .bold)).offset(y: 3)
         }
-        .foregroundStyle(armed ? Color.white : Theme.ink)
-        .padding(.leading, edge == .bottom ? 22 : leading ? 14 : 22).padding(.trailing, edge == .bottom ? 22 : leading ? 22 : 14)
-        .frame(height: 56)
-        .background(armed ? Theme.action : Theme.chrome, in: shape)
-        .overlay(shape.stroke(armed ? Theme.blue : Theme.line, lineWidth: 1))
-        .overlay {
-            ZStack {
-                ChipOutline(edge: edge).stroke(Color.white.opacity(0.28), style: StrokeStyle(lineWidth: 3))
-                ChipOutline(edge: edge).trim(from: 0, to: pull).stroke(Color.white, style: StrokeStyle(lineWidth: 3))
-            }
-            .padding(-1).opacity(armed || !showsGaugeOnlyWhenArmed ? 1 : 0).animation(.easeOut(duration: 0.1), value: armed)
-        }
-        .shadow(color: armed ? Theme.blue.opacity(0.4) : .black.opacity(0.67), radius: armed ? 2 : 12, y: armed ? 0 : 6)
-        .opacity(0.55 + 0.45 * progress)
-        .offset(x: edge == .bottom ? 0 : (1 - progress) * (leading ? -40 : 40), y: edge == .bottom ? (1 - progress) * 40 : 0)
-        .allowsHitTesting(false)
-        .accessibilityIdentifier(identifier)
+        .frame(width: 30, height: 26)
+        .accessibilityHidden(true)
     }
 }

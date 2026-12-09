@@ -25,7 +25,7 @@ struct FloatingLayer: View {
                 if model.desktop == nil { Joystick(model: model, floating: floating, space: space, center: joystick).opacity(settings.record.handleOpacity).zIndex(2) }
                 HandleAndPills(model: model, floating: floating, keyboard: keyboard, scratchpad: scratchpad, settings: settings, space: space, center: handle).zIndex(3)
             }
-            .opacity(scratchpad.menuOpen ? 0 : 1).allowsHitTesting(!scratchpad.menuOpen)
+            .opacity(scratchpad.menuOpen || scratchpad.sendPulling ? 0 : 1).allowsHitTesting(!(scratchpad.menuOpen || scratchpad.sendPulling))
             .coordinateSpace(name: Self.space)
             .background(OutsideTouches(floating: floating))
         }
