@@ -352,6 +352,8 @@ struct SwipeChip: View {
     let pull: CGFloat
     let edge: ChipEdge
     var showsGaugeOnlyWhenArmed = true
+    /// The chevron points away from the edge the chip is attached to, along the drag, as for a chip coming out of a button.
+    var pointsAway = false
     var identifier = "swipe-chip"
 
     var body: some View {
@@ -362,10 +364,10 @@ struct SwipeChip: View {
         }
         HStack(spacing: 10) {
             if edge == .bottom { Image(systemName: "chevron.down").font(.system(size: 20, weight: .medium)).accessibilityHidden(true) }
-            if leading { Image(systemName: "chevron.left").font(.system(size: 20, weight: .medium)).accessibilityHidden(true) }
+            if leading || (pointsAway && edge == .trailing) { Image(systemName: "chevron.left").font(.system(size: 20, weight: .medium)).accessibilityHidden(true) }
             if let icon { Image(systemName: icon).font(.system(size: 16, weight: .medium)).accessibilityHidden(true) }
             Text(widest ?? title).hidden().accessibilityHidden(true).overlay(alignment: .leading) { Text(title) }.font(.system(size: 15, weight: .semibold)).lineLimit(1)
-            if edge == .trailing { Image(systemName: "chevron.right").font(.system(size: 20, weight: .medium)).accessibilityHidden(true) }
+            if edge == .trailing && !pointsAway { Image(systemName: "chevron.right").font(.system(size: 20, weight: .medium)).accessibilityHidden(true) }
         }
         .foregroundStyle(armed ? Color.white : Theme.ink)
         .padding(.leading, edge == .bottom ? 22 : leading ? 14 : 22).padding(.trailing, edge == .bottom ? 22 : leading ? 22 : 14)

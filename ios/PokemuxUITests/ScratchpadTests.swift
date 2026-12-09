@@ -468,7 +468,7 @@ final class ScratchpadTests: XCTestCase {
         try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "/tmp/pmx/readmode-after.png"))
     }
 
-    /// SCRATCH-61b: a drag left on Send with a draft shows "Send and read" on the leading edge. Under 20% of the shorter side it sends
+    /// SCRATCH-61b: a drag left on Send with a draft shows "Send and read" coming out of Send's leading edge. Under 20% of the shorter side it sends
     /// nothing; past it, releasing sends the draft and folds the keyboard, the Scratchpad and the shortcut strip.
     func testADragLeftOnSendSendsTheDraftAndEntersReadModeWithAChipThatShowsTheProgress() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
@@ -513,8 +513,8 @@ final class ScratchpadTests: XCTestCase {
         watcher.wait()
         XCTAssertTrue(sawChip, "the chip shows while the pull is held")
         let chipLabel = try XCTUnwrap(label), area = editorFrame
-        XCTAssertTrue(area.insetBy(dx: -1, dy: -1).contains(chipLabel), "the chip stands inside the text area \(area), at its leading edge: \(chipLabel)")
-        XCTAssertLessThan(chipLabel.minX - area.minX, 40, "and hangs from the area's leading edge")
+        XCTAssertEqual(chipLabel.maxX, send.frame.minX, accuracy: 4, "the chip comes out of Send's leading edge: \(chipLabel), Send \(send.frame)")
+        XCTAssertTrue(chipLabel.minX > area.minX && chipLabel.minY >= area.minY - 1 && chipLabel.maxY <= area.maxY + 1, "and stands inside the text area \(area): \(chipLabel)")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard folds")
         XCTAssertFalse(chip.exists, "the chip goes with the release")
         XCTAssertFalse(editor.isHittable, "the Scratchpad folds")

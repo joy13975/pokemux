@@ -54,10 +54,11 @@ struct ScratchpadLayer: View {
                 .clipShape(PullClip(clips: pull != nil || scratchpad.pushedHeight != nil || !scratchpad.isOpen))
                 // A layer takes the touches while pulling. Turning hit testing off would disable the text view, and a disabled first responder hides the keyboard.
                 .overlay { if pull != nil || scratchpad.pushedHeight != nil { Color.clear.contentShape(Rectangle()) } }
-                // A drag left on Send hangs its chip from the text area's leading edge, which the finger is moving toward (SCRATCH-61b).
-                .overlay(alignment: .leading) {
+                // A drag left on Send brings its chip out from behind Send's leading edge (SCRATCH-61b).
+                .overlay(alignment: .trailing) {
                     if let sending = keyboard.sendPull, sending.action == .sendAndRead {
-                        SwipeChip(title: "Send and read", progress: sending.progress, armed: sending.armed, pull: sending.progress, edge: .leading, showsGaugeOnlyWhenArmed: false, identifier: "send-pull-chip")
+                        SwipeChip(title: "Send and read", progress: sending.progress, armed: sending.armed, pull: sending.progress, edge: .trailing, showsGaugeOnlyWhenArmed: false, pointsAway: true, identifier: "send-pull-chip")
+                            .padding(.trailing, DockMetrics.actionWidth)
                     }
                 }
         }
