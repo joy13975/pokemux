@@ -331,7 +331,7 @@ export class CmuxBridge extends EventEmitter {
       // cmux publishes the new size before its grid has it; frames of the old size follow until then.
       const grid = replay.render_grid;
       if (!grid) throw new RequestError(502, 'cmux did not return the terminal grid');
-      if (grid.columns !== state.cols || grid.rows !== state.rows) return { pending: true };
+      if (grid.columns !== state.cols || grid.rows !== state.rows) return { pending: true, awaitingGrid: true };
       return { columns: state.cols, rows: state.rows };
     } catch (error) {
       if (error.cmuxCode === 'viewport_transition') return { pending: true };
@@ -343,7 +343,8 @@ export class CmuxBridge extends EventEmitter {
     let claim = body.claim, generation = body.viewport_generation;
     for (;;) {
       const result = { ...await this.phoneViewport(target, { ...body, claim, viewport_generation: generation }), viewport_generation: generation };
-      if (!result.pending || Date.now() >= deadline) return result;
+      // The phone polls for the grid itself; re-reporting the size here would hold this tab's request queue for the whole settle time.
+      if (!result.pending || result.awaitingGrid || Date.now() >= deadline) return result;
       if (result.claimed) claim = false;
       generation++;
       await new Promise(resolve => setTimeout(resolve, 10));

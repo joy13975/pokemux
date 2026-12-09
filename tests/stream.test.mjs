@@ -183,9 +183,28 @@ test('a phone fit is reported applied only once the terminal grid has the reques
       size_state:{cols:69,rows:43,policy:{mode:'priority',priority:[phone.priority_key]},participants:[phone]}};
   };
   const body = {client_id:'33333333-3333-4333-8333-333333333333',viewport_generation:1,viewport_columns:69,viewport_rows:43};
-  assert.deepEqual(await bridge.phoneViewport(target, body), {pending:true}, 'cmux sizing 43 rows while its grid still has 38 is not yet a fit');
+  assert.deepEqual(await bridge.phoneViewport(target, body), {pending:true,awaitingGrid:true}, 'cmux sizing 43 rows while its grid still has 38 is not yet a fit');
   gridRows = 43;
   assert.deepEqual(await bridge.phoneViewport(target, body), {columns:69,rows:43});
+  bridge.close();
+});
+
+test('a fit whose grid has not caught up answers at once and leaves the tab free for the next request', async () => {
+  const bridge = new CmuxBridge();
+  const target = {workspace_id:'11111111-1111-4111-8111-111111111111',surface_id:'22222222-2222-4222-8222-222222222222'};
+  const phone = {id:'mobile',priority_key:'owner/iphone/pokemux-x',counts:true,counts_override:true};
+  let replays = 0;
+  bridge.rpc = async () => {
+    replays++;
+    return {self_participant_id:'mobile', render_grid:{full:true,columns:69,rows:38},
+      size_state:{cols:69,rows:43,policy:{mode:'priority',priority:[phone.priority_key]},participants:[phone]}};
+  };
+  const body = {client_id:'33333333-3333-4333-8333-333333333333',viewport_generation:1,viewport_columns:69,viewport_rows:43};
+  const started = Date.now();
+  const result = await bridge.leasePhoneViewport(target, body);
+  assert.equal(result.pending, true);
+  assert.equal(replays, 1, 'the phone asks again itself; the server does not re-report the size while it waits');
+  assert.ok(Date.now() - started < bridge.phoneSettleMs / 2);
   bridge.close();
 });
 
