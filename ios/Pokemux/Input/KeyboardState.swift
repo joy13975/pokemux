@@ -17,6 +17,7 @@ final class KeyboardState: ObservableObject {
     @Published private(set) var visible = false
     private(set) var keyboardHeight: CGFloat = 0
     private var observers = [NSObjectProtocol]()
+    private weak var covered: (any KeyCoverHost)?
 
     init() {
         let center = NotificationCenter.default
@@ -44,6 +45,32 @@ final class KeyboardState: ObservableObject {
         hide()
         panelOpen = false
         stripShown = false
+    }
+
+    /// While a pull on the action button runs, the system keyboard's keys give way to `panel`, made as tall as the keyboard, so the pull
+    /// arrow can be drawn where the keys were (scratchpad.md SCRATCH-61c). The same view keeps the keyboard, so the layout does not move.
+    /// Composing text is committed first, as a tap elsewhere would.
+    func coverKeys(with panel: UIView) {
+        guard covered == nil, let host = KeyCover.holder() else { return }
+        host.unmarkText()
+        panel.frame = CGRect(x: 0, y: 0, width: host.window?.bounds.width ?? 0, height: keyboardHeight)
+        panel.autoresizingMask = .flexibleWidth
+        host.keyCover = panel
+        UIView.performWithoutAnimation { host.reloadInputViews() }
+        covered = host
+    }
+
+    /// Brings the system keyboard back, or, with `resign`, lets the keyboard go without showing the keys again (read mode).
+    func uncoverKeys(resign: Bool) {
+        guard let host = covered else { return }
+        covered = nil
+        if resign {
+            _ = host.resignFirstResponder()
+            host.keyCover = nil
+        } else {
+            host.keyCover = nil
+            UIView.performWithoutAnimation { host.reloadInputViews() }
+        }
     }
 
     /// The dock keyboard toggle (scratchpad.md SCRATCH-38, SCRATCH-39): with the Scratchpad open it acts on its editor.

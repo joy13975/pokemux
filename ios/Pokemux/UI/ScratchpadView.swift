@@ -295,6 +295,7 @@ private struct ActionButton: View {
     @State private var itemFrames = [Int: CGRect]()
     @State private var sendFrame = CGRect.zero
     @State private var buttonTop: CGFloat = 0
+    @StateObject private var coveredArrow = CoveredArrow()
 
     private static let columns = 2, gap: CGFloat = 4, cellWidth: CGFloat = 136, clearance: CGFloat = 6
 
@@ -328,6 +329,10 @@ private struct ActionButton: View {
         switch action { case .send: "Send"; case .hideKeyboard: "Hide keyboard"; case .showKeyboard: "Show keyboard" }
     }
 
+    private var drawing: PullArrowDrawing? {
+        pull.map { PullArrowDrawing(state: $0, button: sendFrame.size, textTop: 2 * DockMetrics.gripHeight + 2 * DockMetrics.padding, textBottom: sendFrame.height, start: touchStart, finger: touchNow) }
+    }
+
     var body: some View {
         let canSend = scratchpad.canSend(to: model.inputTarget), send = action == .send, shown = action == .hideKeyboard
         Color.clear
@@ -335,13 +340,14 @@ private struct ActionButton: View {
             .background(send ? (canSend ? Theme.action : Theme.wash) : shown ? Theme.wash : Theme.raised, in: RoundedRectangle(cornerRadius: 8))
             .overlay { if !send { RoundedRectangle(cornerRadius: 8).stroke(Theme.line, lineWidth: 1) } }
             // Behind the button, so the arrow comes out from under its edge.
-            .background(alignment: .topLeading) { if let pull { PullArrowView(state: pull, button: sendFrame.size, textTop: 2 * DockMetrics.gripHeight + 2 * DockMetrics.padding, textBottom: sendFrame.height, start: touchStart, finger: touchNow, keyboardTop: keyboard.visible ? sendFrame.height : nil) } }
+            .background(alignment: .topLeading) { if let drawing { PullArrowView(drawing: drawing) } }
+            .onChange(of: drawing) { _, new in coveredArrow.drawing = new }
             .animation(Motion.settle, value: action)
             .onChange(of: pull != nil) { _, pulling in scratchpad.sendPulling = pulling }
             .opacity(scratchpad.sending || (!model.connected && !send) ? 0.45 : 1)
             .contentShape(Rectangle())
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("scratch-send")) } action: { sendFrame = $0 }
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { buttonTop = $0 }
+            .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { buttonTop = $0.y; coveredArrow.buttonOrigin = $0 }
             .overlay(alignment: .topTrailing) { if scratchpad.menuOpen && roomAbove { menu.frame(height: 0, alignment: .bottomTrailing).offset(y: -Self.clearance) } }
             .overlay(alignment: .bottomLeading) {
                 if scratchpad.menuOpen && !roomAbove { menu.offset(x: -(menuWidth + Self.clearance), y: -Self.clearance) }
@@ -351,6 +357,7 @@ private struct ActionButton: View {
             .onTouchCancelled(sendTouch, completed: $sendDone) {
                 // A cancelled press closes the menu and acts on nothing, and a later release over the button does nothing either (SCRATCH-64).
                 holding?.cancel(); scratchpad.menuOpen = false; armed = nil; pressed = false; pullingDown = false; pullingLeft = false; pull = nil
+                keyboard.uncoverKeys(resign: false)
                 if pulledUp { pulledUp = false; released(0) }
             }
             .coordinateSpace(name: "scratch-send")
@@ -430,9 +437,9 @@ private struct ActionButton: View {
                 }
                 // The direction of the drag chooses the pull (SCRATCH-61c); once begun it never turns into the options. A drag that is pulling the Scratchpad up is that pull to the end.
                 let zone = SendPull.zone(value.translation)
-                if !pullingDown, !pulledUp, !scratchpad.menuOpen, keyboard.visible, zone == .down { pullingDown = true; holding?.cancel() }
+                if !pullingDown, !pulledUp, !scratchpad.menuOpen, keyboard.visible, zone == .down { pullingDown = true; holding?.cancel(); coverKeys() }
                 if pullingDown { pull = SendPull.state(value.translation, zone: .down, action: .readMode, shorterSide: shorterSide); touchNow = value.location; return }
-                if !pullingLeft, !pulledUp, !scratchpad.menuOpen, zone == .left, let chosen = leftPullAction { pullingLeft = true; leftAction = chosen; holding?.cancel() }
+                if !pullingLeft, !pulledUp, !scratchpad.menuOpen, zone == .left, let chosen = leftPullAction { pullingLeft = true; leftAction = chosen; holding?.cancel(); coverKeys() }
                 if pullingLeft {
                     pull = SendPull.state(value.translation, zone: .left, action: leftAction, shorterSide: shorterSide)
                     touchNow = value.location
@@ -445,12 +452,13 @@ private struct ActionButton: View {
                 holding?.cancel()
                 if pullingDown {
                     pullingDown = false; pull = nil; pressed = false
-                    if SendPull.isArmed(value.translation, zone: .down, shorterSide: shorterSide) { enterReadMode() }
+                    if SendPull.isArmed(value.translation, zone: .down, shorterSide: shorterSide) { enterReadMode() } else { keyboard.uncoverKeys(resign: false) }
                     return
                 }
                 if pullingLeft {
                     pullingLeft = false; pull = nil; pressed = false
-                    if SendPull.isArmed(value.translation, zone: .left, shorterSide: shorterSide) { if leftAction == .sendAndRead { sendAndRead() } else { enterReadMode() } }
+                    if !SendPull.isArmed(value.translation, zone: .left, shorterSide: shorterSide) { keyboard.uncoverKeys(resign: false) }
+                    else if leftAction == .sendAndRead { sendAndRead() } else { enterReadMode() }
                     return
                 }
                 let wasOpen = scratchpad.menuOpen, chosen = item(at: value.location)
@@ -494,11 +502,18 @@ private struct ActionButton: View {
         return keyboard.visible ? .readMode : nil
     }
 
-    private func enterReadMode() { withAnimation(Motion.settle) { keyboard.enterReadMode(scratchpad: scratchpad) } }
+    /// A pull with the keyboard out draws its arrow where the keys were (SCRATCH-61c).
+    private func coverKeys() { if keyboard.visible { keyboard.coverKeys(with: CoverArrowPanel(coveredArrow)) } }
+
+    /// The keys stay covered until the keyboard goes, so they never show again on the way out.
+    private func enterReadMode() {
+        keyboard.uncoverKeys(resign: true)
+        withAnimation(Motion.settle) { keyboard.enterReadMode(scratchpad: scratchpad) }
+    }
 
     /// Sends with Enter; once every part has reached the terminal, enters read mode. A send that fails leaves the Scratchpad open with its draft.
     private func sendAndRead() {
-        Task { if await scratchpad.send(to: model.inputTarget, pressEnter: true, keyboard: keyboard) { enterReadMode() } }
+        Task { if await scratchpad.send(to: model.inputTarget, pressEnter: true, keyboard: keyboard) { enterReadMode() } else { keyboard.uncoverKeys(resign: false) } }
     }
 
     private func send(pressEnter: Bool) {
@@ -521,7 +536,8 @@ private struct ScratchEditor: UIViewRepresentable {
     let link: EditorLink
     let onSwipe: (EditorSwipe.Phase) -> Void
 
-    final class TextView: UITextView, UIGestureRecognizerDelegate {
+    final class TextView: UITextView, UIGestureRecognizerDelegate, KeyCoverHost {
+        var keyCover: UIView? { get { inputView } set { inputView = newValue } }
         var onBackspaceAtStart: () -> Void = {}
         var onEscape: () -> Void = {}
         var onImages: ([TerminalSession.Input]) -> Void = { _ in }

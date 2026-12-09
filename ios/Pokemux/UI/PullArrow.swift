@@ -22,27 +22,18 @@ enum PullArrow {
         return CGVector(dx: cos(angle), dy: sin(angle))
     }
 
-    /// The arrow in the button's own space, `start` being where the contact began and `finger` where it is, `textTop` and `textBottom` the text
-    /// area's edges, which a sideways arrow's base stays inside, and `keyboardTop` the edge below which the system keyboard hides everything.
-    static func placement(zone: SendPull.Zone, translation: CGSize, button: CGSize, textTop: CGFloat, textBottom: CGFloat, start: CGPoint, finger: CGPoint, progress: CGFloat, keyboardTop: CGFloat?) -> Placement {
+    /// The arrow in the button's own space, `start` being where the contact began and `finger` where it is, and `textTop` and `textBottom`
+    /// the text area's edges, which a sideways arrow's base stays inside.
+    static func placement(zone: SendPull.Zone, translation: CGSize, button: CGSize, textTop: CGFloat, textBottom: CGFloat, start: CGPoint, finger: CGPoint) -> Placement {
         let half = thickness / 2, u = direction(zone, translation)
-        func reach(from base: CGPoint) -> CGFloat { max(minLength, (finger.x - base.x) * u.dx + (finger.y - base.y) * u.dy + clearance + iconInset) }
-        let base: CGPoint, length: CGFloat
-        switch zone {
-        case .left:
-            base = CGPoint(x: 0, y: max(textTop + half, min(start.y, textBottom - half)))
-            length = reach(from: base)
-        case .up:
-            base = CGPoint(x: min(max(start.x, half), button.width - half), y: 0)
-            length = reach(from: base)
-        case .down:
-            // Under the button there is only the keyboard, so the arrow stands against its leading edge with its tip on the keyboard's top edge.
-            base = CGPoint(x: half - thickness * progress, y: min(start.y, button.height - minLength))
-            length = (button.height - base.y) / u.dy
+        let across = min(max(start.x, half), button.width - half)
+        let base = switch zone {
+        case .left: CGPoint(x: 0, y: max(textTop + half, min(start.y, textBottom - half)))
+        case .up: CGPoint(x: across, y: 0)
+        case .down: CGPoint(x: across, y: button.height)
         }
-        var iconDistance = length - iconInset
-        if let keyboardTop, u.dy > 0 { iconDistance = min(iconDistance, max(0, (keyboardTop - half - base.y) / u.dy)) }
-        return Placement(base: base, direction: u, length: length, iconDistance: iconDistance)
+        let length = max(minLength, (finger.x - base.x) * u.dx + (finger.y - base.y) * u.dy + clearance + iconInset)
+        return Placement(base: base, direction: u, length: length, iconDistance: length - iconInset)
     }
 }
 
@@ -87,22 +78,27 @@ extension View {
     }
 }
 
-/// The arrow itself, placed by `PullArrow.placement` in the button's space.
-struct PullArrowView: View {
+/// What the arrow is drawn from: the pull, the button's size, the text area's edges and the contact, all in the button's space.
+struct PullArrowDrawing: Equatable {
     let state: SendPull.State
     let button: CGSize
     let textTop: CGFloat
     let textBottom: CGFloat
     let start: CGPoint
     let finger: CGPoint
-    let keyboardTop: CGFloat?
+}
+
+/// The arrow itself, placed by `PullArrow.placement` in the button's space.
+struct PullArrowView: View {
+    let drawing: PullArrowDrawing
 
     private var label: String {
-        switch state.action { case .readMode: "Read mode"; case .sendAndRead: "Send and read"; case .openScratchpad: "Open Scratchpad" }
+        switch drawing.state.action { case .readMode: "Read mode"; case .sendAndRead: "Send and read"; case .openScratchpad: "Open Scratchpad" }
     }
 
     var body: some View {
-        let placed = PullArrow.placement(zone: state.zone, translation: state.translation, button: button, textTop: textTop, textBottom: textBottom, start: start, finger: finger, progress: state.progress, keyboardTop: keyboardTop)
+        let state = drawing.state
+        let placed = PullArrow.placement(zone: state.zone, translation: state.translation, button: drawing.button, textTop: drawing.textTop, textBottom: drawing.textBottom, start: drawing.start, finger: drawing.finger)
         let angle = atan2(placed.direction.dy, placed.direction.dx), half = PullArrow.thickness / 2
         // The frame is the arrow before it turns, its base's middle at the frame's left-middle; the outline and the icon are placed turned.
         ZStack {
@@ -124,4 +120,47 @@ struct PullArrowView: View {
         .accessibilityLabel(label)
         .accessibilityIdentifier("send-pull-arrow")
     }
+}
+
+/// The arrow and where the button stands on screen, for the panel that stands in for the keys.
+@MainActor
+final class CoveredArrow: ObservableObject {
+    @Published var drawing: PullArrowDrawing?
+    @Published var buttonOrigin = CGPoint.zero
+}
+
+/// The panel that stands in for the system keyboard's keys while a pull runs (scratchpad.md SCRATCH-61c). The system draws it above the
+/// app, so it draws the arrow again where the arrow lies on screen; both windows fill the screen, so their coordinates agree.
+private struct CoverArrowLayer: View {
+    @ObservedObject var arrow: CoveredArrow
+
+    var body: some View {
+        GeometryReader { geometry in
+            if let drawing = arrow.drawing {
+                let here = geometry.frame(in: .global)
+                PullArrowView(drawing: drawing)
+                    .accessibilityHidden(true)
+                    .offset(x: arrow.buttonOrigin.x - here.minX, y: arrow.buttonOrigin.y - here.minY)
+            }
+        }
+        .clipped()
+    }
+}
+
+/// Holds the SwiftUI host of the layer, which must live as long as its view.
+final class CoverArrowPanel: UIView {
+    private let host: UIHostingController<CoverArrowLayer>
+
+    @MainActor init(_ arrow: CoveredArrow) {
+        host = UIHostingController(rootView: CoverArrowLayer(arrow: arrow))
+        host.safeAreaRegions = []
+        super.init(frame: .zero)
+        host.view.backgroundColor = .clear
+        host.view.frame = bounds
+        host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(host.view)
+        isUserInteractionEnabled = false
+    }
+
+    required init?(coder: NSCoder) { fatalError("CoverArrowPanel is made in code") }
 }

@@ -15,7 +15,7 @@ private final class TextRange: UITextRange {
 
 /// An invisible first responder that receives both keyboards. The terminal keeps no editable text of its own: the only text it holds
 /// is the marked (composing) text, which is drawn at the cursor and sent once when it is committed.
-final class TerminalInputView: UIView, UITextInput {
+final class TerminalInputView: UIView, KeyCoverHost {
     weak var session: (any InputTarget)?
     var keyboard: KeyboardState?
     var onMarkedTextChange: ((String) -> Void)?
@@ -23,6 +23,9 @@ final class TerminalInputView: UIView, UITextInput {
     /// Copies an open selection; true when it did, so the key is not also sent (input.md INPUT-28).
     var copySelection: () -> Bool = { false }
     var capsLockOn: () -> Bool = { SoftKeyboard.isCapsLockOn }
+
+    var keyCover: UIView?
+    override var inputView: UIView? { keyCover }
 
     var isComposing: Bool { !markedString.isEmpty }
     private(set) var markedString = "" { didSet { if markedString != oldValue { onMarkedTextChange?(markedString) } } }

@@ -465,6 +465,46 @@ final class ScratchpadTests: XCTestCase {
         try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "/tmp/pmx/readmode-after.png"))
     }
 
+    /// SCRATCH-61c: while a pull runs with the keyboard out, the keys give way to an empty panel of their height and the arrow reaches over it;
+    /// nothing else moves. Released short, the pull gives the keyboard back, still typing into the same place.
+    func testAPullCoversTheScratchpadKeysWithoutMovingTheDockAndACancelledOneGivesThemBack() throws { try pullCoversKeys(terminal: false) }
+
+    /// The same when the terminal holds the keyboard.
+    func testAPullCoversTheTerminalKeysWithoutMovingTheDockAndACancelledOneGivesThemBack() throws { try pullCoversKeys(terminal: true) }
+
+    private func pullCoversKeys(terminal: Bool) throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        let editor = app.textViews["scratch-text"], send = app.buttons["dock-action"]
+        if !terminal {
+            app.buttons["Scratchpad"].tap()
+            XCTAssertTrue(editor.waitForExistence(timeout: 3))
+        }
+        send.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        let resting = send.frame
+        let samples = sampleArrow(app, shot: terminal ? "cover-terminal" : "cover-scratchpad") {
+            let start = send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: -10, dy: 30)), withVelocity: .slow, thenHoldForDuration: 2.0)
+        }
+        let held = try XCTUnwrap(samples.last(where: { $0.label == "Read mode" && !$0.keys }), "the keys give way to the arrow while the pull is held: \(samples)")
+        for sample in samples {
+            XCTAssertEqual(sample.button.minY, resting.minY, accuracy: 1, "the dock does not move when the keys give way: \(sample.button) vs \(resting)")
+            XCTAssertEqual(sample.button.height, resting.height, accuracy: 1)
+        }
+        let icon = try XCTUnwrap(held.icon, "the arrow carries its icon")
+        XCTAssertGreaterThan(icon.minY, resting.maxY, "the arrow reaches over where the keys were, below Send, whose bottom is the keyboard's top edge: icon \(icon), Send \(resting)")
+        XCTAssertTrue(app.keyboards.keys.firstMatch.waitForExistence(timeout: 3), "released short, the keys come back")
+        XCTAssertEqual(send.frame.minY, resting.minY, accuracy: 1, "and the dock is where it was")
+        if terminal {
+            // Typing fails the test unless something still holds the keyboard; nothing else on screen takes text.
+            app.typeText("echo cover\n")
+        } else {
+            editor.typeText("still here")
+            XCTAssertEqual(editor.value as? String, "still here", "typing goes on into the same place")
+        }
+    }
+
     /// SCRATCH-61b, SCRATCH-61c: a drag left on Send with a draft shows the arrow coming out of Send's leading edge, clear of the finger.
     /// Under 20% of the shorter side it sends nothing; past it, releasing sends the draft and folds the keyboard, the Scratchpad and the
     /// shortcut strip.
@@ -588,15 +628,17 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["send-pull-arrow"].exists, "the arrow goes with the release")
     }
 
-    /// Samples the pull arrow while `during` runs, every 250 ms: its name, its icon's frame and the Send button's frame.
-    private func sampleArrow(_ app: XCUIApplication, during: () -> Void) -> [(label: String, frame: CGRect, icon: CGRect?, button: CGRect)] {
+    /// Samples the pull arrow while `during` runs, every 250 ms: its name, its icon's frame, the Send button's frame and whether the system
+    /// keyboard's keys are on screen; with `name`, a screenshot of each sample too.
+    private func sampleArrow(_ app: XCUIApplication, shot name: String? = nil, during: () -> Void) -> [(label: String, frame: CGRect, icon: CGRect?, button: CGRect, keys: Bool)] {
         let arrow = app.descendants(matching: .any).matching(identifier: "send-pull-arrow").firstMatch, send = app.buttons["dock-action"]
-        let group = DispatchGroup(); var samples = [(label: String, frame: CGRect, icon: CGRect?, button: CGRect)]()
+        let group = DispatchGroup(); var samples = [(label: String, frame: CGRect, icon: CGRect?, button: CGRect, keys: Bool)]()
         DispatchQueue.global().async(group: group) {
             for _ in 0..<24 {
                 Thread.sleep(forTimeInterval: 0.25)
                 if let seen = try? arrow.snapshot(), let button = try? send.snapshot() {
-                    samples.append((seen.label, seen.frame, seen.children.first?.frame, button.frame))
+                    samples.append((seen.label, seen.frame, seen.children.first?.frame, button.frame, app.keyboards.keys.firstMatch.exists))
+                    if let name { try? self.shot("\(name)-\(samples.count)") }
                 }
             }
         }
