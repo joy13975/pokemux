@@ -30,6 +30,26 @@ Joy has rejected UI that was "thrown together". Every rule below comes from his 
 - Name the UI test classes a commit can break with a `Tests: ClassA ClassB` line in its message (`Tests: NONE` for none). `ios/scripts/regress.sh` runs the unit tests plus those classes plus any class that failed last time; without the line it maps the changed files (`ios/scripts/ui-test-map.txt`) and runs every class for an unmapped file. `regress.sh --full` runs everything.
 - Ask whether each real defect has siblings of the same kind, and fix them in the same change.
 
+## Testing manners
+
+Joy has had to stop an agent because its test runs left him unable to work. The principles come first. The practices after them follow from the principles and do not replace them.
+
+**Principles**
+
+1. **The Mac is Joy's working machine, not a test rig.** He works on it while you test. A simulator, `xcodebuild`, the fixture's browser and any loop you start all take CPU and memory from him.
+2. **A run buys one piece of evidence.** Before you start one, name the claim it will prove. Run the smallest test that proves that claim. A run that only repeats a known result is waste.
+3. **Think before you rerun.** When a test fails, read its output, its screenshots and the code until you know why. A cycle of guess, rebuild and rerun costs minutes of his machine for each guess.
+4. **Leave the machine as you found it.** Whatever you started, you stop when it has given you its answer, whether the run passed, failed or was abandoned.
+5. **Know what you cost.** Check the load before a long run and while it runs. If Joy says the Mac is slow, stop everything you started first, then answer him.
+
+**Practices**
+
+- Run one UI test, or one class, at a time with `ONLY=`. Prove logic with unit tests, which need no fixture and take seconds.
+- Do not start a background screenshot or polling loop. Use the screenshots the test writes itself (`shot(...)`, `TEST_RUNNER_PMX_SHOT_DIR`).
+- Run `regress.sh` once for a batch of commits, at the end of the batch. Never run two back to back. Do not run `--full` unless Joy asks.
+- When a run ends, stop the fixture (`pkill -TERM -f tests/browser-fixture.mjs`) and shut the simulator down (`xcrun simctl shutdown <udid>`).
+- Before a run longer than a few minutes, look at the load (`ps -axo pcpu,command -r | head`). If Joy is working, run only the test the claim needs, or wait.
+
 ## Where things live
 
 | Area | Source of truth |
