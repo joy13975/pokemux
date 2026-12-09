@@ -7,8 +7,11 @@ cd "$(dirname "$0")/.."
 RENEW_BELOW_DAYS=5
 mkdir -p state
 log() { printf '%s %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$*" | tee -a state/refresh.log; }
+moved=()
 fail() {
   log "FAILED at line $1 (exit $2)"
+  # A failed build leaves no fresh profile, so the cached ones go back where they were and the next build can still sign.
+  for pair in ${moved[@]+"${moved[@]}"}; do mv "${pair%%|*}" "${pair#*|}" && log "restored $(basename "${pair#*|}")"; done
   osascript -e 'display notification "Pokemux refresh failed; see state/refresh.log" with title "pokemux-ios"' || true
   exit "$2"
 }
@@ -38,7 +41,8 @@ for dir in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME
   for profile in "$dir"/*.mobileprovision; do
     [ -e "$profile" ] || continue
     appid="$(security cms -D -i "$profile" | plutil -extract Entitlements.application-identifier raw -o - -)"
-    case "$appid" in *".$BUNDLE_ID"|*".$BUNDLE_ID.control") mv "$profile" "$aside/$(date +%s)-$(basename "$profile")"; log "moved aside $(basename "$profile")" ;; esac
+    case "$appid" in *".$BUNDLE_ID"|*".$BUNDLE_ID.control")
+      kept="$aside/$(date +%s)-$(basename "$profile")"; mv "$profile" "$kept"; moved+=("$kept|$profile"); log "moved aside $(basename "$profile")" ;; esac
   done
 done
 
