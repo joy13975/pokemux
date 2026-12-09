@@ -1,57 +1,84 @@
 import XCTest
 @testable import Pokemux
 
-/// The pull arrow comes out of the button on the side of the pull, with its icon clear of the finger (scratchpad.md SCRATCH-61c).
+/// The pull arrow comes out of the button the way the finger pulls and tilts with it, with its icon clear of the finger (scratchpad.md SCRATCH-61c).
 final class PullArrowTests: XCTestCase {
     private let button = CGSize(width: 69, height: 300)
     /// The text area is the bottom 64 pt of the button.
     private let text = (top: CGFloat(236), bottom: CGFloat(300))
 
-    private func frame(_ zone: SendPull.Zone, start: CGPoint, finger: CGPoint, progress: CGFloat = 1) -> CGRect {
-        PullArrow.frame(zone: zone, button: button, textTop: text.top, textBottom: text.bottom, start: start, finger: finger, progress: progress)
+    private func place(_ zone: SendPull.Zone, drag: CGSize, start: CGPoint, progress: CGFloat = 1, keyboardTop: CGFloat? = nil, size: CGSize? = nil) -> PullArrow.Placement {
+        PullArrow.placement(zone: zone, translation: drag, button: size ?? button, textTop: text.top, textBottom: size?.height ?? text.bottom, start: start,
+                            finger: CGPoint(x: start.x + drag.width, y: start.y + drag.height), progress: progress, keyboardTop: keyboardTop)
+    }
+
+    private func angle(_ v: CGVector) -> CGFloat { atan2(v.dy, v.dx) }
+
+    func testTheArrowPointsTheWayTheFingerPullsAndNoFurtherThanItsZoneAllows() {
+        let start = CGPoint(x: 30, y: 268)
+        let level = place(.left, drag: CGSize(width: -100, height: 0), start: start)
+        XCTAssertEqual(angle(level.direction), .pi, accuracy: 0.001)
+        let slanted = place(.left, drag: CGSize(width: -100, height: 40), start: start)
+        XCTAssertEqual(angle(slanted.direction), atan2(40, -100), accuracy: 0.001, "the arrow lies at the finger's angle")
+        let steep = place(.left, drag: CGSize(width: -10, height: 100), start: start)
+        XCTAssertEqual(angle(steep.direction), .pi - .pi / 4, accuracy: 0.001, "held to the zone's 45° when the finger goes steeper")
+        let back = place(.up, drag: CGSize(width: -10, height: 30), start: start)
+        XCTAssertEqual(angle(back.direction), -.pi / 4 * 3, accuracy: 0.001, "a finger back past its start does not turn the arrow round")
     }
 
     func testALeftArrowStartsAtTheButtonsLeadingEdgeAndItsIconStaysAheadOfTheFinger() {
         let start = CGPoint(x: 30, y: 268)
-        for dx in [0, 40, 100, 300] as [CGFloat] {
-            let finger = CGPoint(x: start.x - dx, y: start.y)
-            let arrow = frame(.left, start: start, finger: finger)
-            XCTAssertEqual(arrow.maxX, 0, "it comes out of the button's leading edge")
-            XCTAssertEqual(arrow.midY, start.y, accuracy: 0.001, "centred on where the contact began")
-            XCTAssertGreaterThanOrEqual(arrow.width, PullArrow.minLength)
-            XCTAssertGreaterThanOrEqual(finger.x - PullArrow.iconCenter(in: arrow, zone: .left).x, PullArrow.clearance, "the finger does not cover the icon at \(dx)")
+        for drag in [CGSize(width: 0, height: 0), CGSize(width: -40, height: 10), CGSize(width: -100, height: -30), CGSize(width: -300, height: 0)] {
+            let placed = place(.left, drag: drag, start: start)
+            XCTAssertEqual(placed.base, CGPoint(x: 0, y: start.y), "it comes out of the button's leading edge, level with the contact")
+            XCTAssertGreaterThanOrEqual(placed.length, PullArrow.minLength)
+            let icon = placed.iconDistance, finger = CGPoint(x: start.x + drag.width, y: start.y + drag.height)
+            let ahead = (placed.base.x + icon * placed.direction.dx - finger.x) * placed.direction.dx + (placed.base.y + icon * placed.direction.dy - finger.y) * placed.direction.dy
+            XCTAssertGreaterThanOrEqual(ahead, PullArrow.clearance - 0.001, "the finger does not cover the icon at \(drag)")
         }
     }
 
     func testAnUpArrowStartsAtTheButtonsTopEdgeAndStaysInsideTheButtonsWidth() {
-        let start = CGPoint(x: 5, y: 250)
-        let arrow = frame(.up, start: start, finger: start)
-        XCTAssertEqual(arrow.maxY, 0)
-        XCTAssertGreaterThanOrEqual(arrow.minX, 0, "an arrow is centred on the contact but never wider than the column's edge")
-        XCTAssertLessThanOrEqual(arrow.maxX, button.width)
+        let placed = place(.up, drag: .zero, start: CGPoint(x: 5, y: 250))
+        XCTAssertEqual(placed.base.y, 0)
+        XCTAssertGreaterThanOrEqual(placed.base.x - PullArrow.thickness / 2, 0, "centred on the contact but never wider than the column's edge")
+        XCTAssertLessThanOrEqual(placed.base.x + PullArrow.thickness / 2, button.width)
     }
 
-    func testADownArrowStandsAgainstTheButtonsLeadingEdgeWithItsTipOnTheKeyboardAndSlidesOut() {
+    func testADownArrowStandsAgainstTheButtonsLeadingEdgeWithItsTipOnTheKeyboardWhicheverWayItTilts() {
         let start = CGPoint(x: 30, y: 280)
-        let out = frame(.down, start: start, finger: CGPoint(x: 30, y: 300))
-        XCTAssertEqual(out.maxX, 0, "flush against the button once the pull is complete")
-        XCTAssertEqual(out.maxY, button.height, "its tip on the button's bottom edge, which is the keyboard's top edge")
-        XCTAssertGreaterThanOrEqual(out.height, PullArrow.minLength)
-        let hidden = frame(.down, start: start, finger: start, progress: 0)
-        XCTAssertEqual(hidden.minX, 0, "it starts wholly behind the button")
+        for dx in [-50, 0, 50] as [CGFloat] {
+            let placed = place(.down, drag: CGSize(width: dx, height: 60), start: start)
+            let tip = placed.base.y + placed.length * placed.direction.dy
+            XCTAssertEqual(tip, button.height, accuracy: 0.001, "its tip on the button's bottom edge, which is the keyboard's top edge")
+            XCTAssertGreaterThanOrEqual(placed.length, PullArrow.minLength)
+        }
+        XCTAssertEqual(place(.down, drag: CGSize(width: 0, height: 60), start: start, progress: 1).base.x, -PullArrow.thickness / 2, "flush against the button once the pull is complete")
+        XCTAssertEqual(place(.down, drag: .zero, start: start, progress: 0).base.x, PullArrow.thickness / 2, "it starts wholly behind the button")
+    }
+
+    func testAnIconThatWouldFallUnderTheKeyboardStopsAtItsTopEdge() {
+        let start = CGPoint(x: 30, y: 268)
+        let drag = CGSize(width: -120, height: 120)
+        let hidden = place(.left, drag: drag, start: start, keyboardTop: button.height)
+        let iconY = hidden.base.y + hidden.iconDistance * hidden.direction.dy
+        XCTAssertLessThanOrEqual(iconY + PullArrow.thickness / 2, button.height, "the icon's arrow stays above the keyboard")
+        let free = place(.left, drag: drag, start: start)
+        XCTAssertGreaterThan(free.iconDistance, hidden.iconDistance, "without a keyboard the icon stays ahead of the finger")
     }
 
     func testAButtonShorterThanItsTextAreaStillGetsAnArrow() {
-        let stowed = PullArrow.frame(zone: .up, button: CGSize(width: 69, height: 52), textTop: 60, textBottom: 52, start: CGPoint(x: 30, y: 30), finger: CGPoint(x: 30, y: 30), progress: 1)
-        XCTAssertEqual(stowed.maxY, 0, "the stowed button has no text area, and its up arrow still comes out of its top")
-        let sideways = PullArrow.frame(zone: .left, button: CGSize(width: 69, height: 52), textTop: 60, textBottom: 52, start: CGPoint(x: 30, y: 30), finger: CGPoint(x: 30, y: 30), progress: 1)
-        XCTAssertEqual(sideways.maxX, 0)
+        let size = CGSize(width: 69, height: 52)
+        let stowed = place(.up, drag: .zero, start: CGPoint(x: 30, y: 30), size: size)
+        XCTAssertEqual(stowed.base.y, 0, "the stowed button has no text area, and its up arrow still comes out of its top")
+        let sideways = place(.left, drag: .zero, start: CGPoint(x: 30, y: 30), size: size)
+        XCTAssertEqual(sideways.base.x, 0)
     }
 
-    func testASidewaysArrowStaysInsideTheTextArea() {
-        let low = frame(.left, start: CGPoint(x: 30, y: button.height - 4), finger: CGPoint(x: -50, y: button.height - 4))
-        XCTAssertLessThanOrEqual(low.maxY, text.bottom, "never over the keyboard")
-        let high = frame(.left, start: CGPoint(x: 30, y: 40), finger: CGPoint(x: -50, y: 40))
-        XCTAssertGreaterThanOrEqual(high.minY, text.top, "a contact up in the grip rows does not pull the arrow over them")
+    func testASidewaysArrowsBaseStaysInsideTheTextArea() {
+        let low = place(.left, drag: CGSize(width: -50, height: 0), start: CGPoint(x: 30, y: button.height - 4))
+        XCTAssertLessThanOrEqual(low.base.y + PullArrow.thickness / 2, text.bottom, "never over the keyboard")
+        let high = place(.left, drag: CGSize(width: -50, height: 0), start: CGPoint(x: 30, y: 40))
+        XCTAssertGreaterThanOrEqual(high.base.y - PullArrow.thickness / 2, text.top, "a contact up in the grip rows does not pull the arrow over them")
     }
 }

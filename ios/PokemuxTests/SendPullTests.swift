@@ -21,25 +21,27 @@ final class SendPullTests: XCTestCase {
     }
 
     func testTheGaugeFillsOverTheCommitDistanceAndArmsWhenFull() {
-        XCTAssertEqual(SendPull.progress(0), 0)
-        XCTAssertEqual(SendPull.progress(DockMetrics.commitDistance / 2), 0.5, accuracy: 0.001)
-        XCTAssertEqual(SendPull.progress(DockMetrics.commitDistance), 1)
-        XCTAssertEqual(SendPull.progress(300), 1, "never past full")
-        XCTAssertEqual(SendPull.progress(-10), 0)
-        XCTAssertFalse(SendPull.isArmed(DockMetrics.commitDistance - 1))
-        XCTAssertTrue(SendPull.isArmed(DockMetrics.commitDistance))
+        let commit = DockMetrics.commitDistance
+        func state(_ down: CGFloat) -> SendPull.State { SendPull.state(CGSize(width: 0, height: down), zone: .down, action: .readMode, shorterSide: 390) }
+        XCTAssertEqual(state(0).progress, 0)
+        XCTAssertEqual(state(commit / 2).progress, 0.5, accuracy: 0.001)
+        XCTAssertEqual(state(commit).progress, 1)
+        XCTAssertEqual(state(300).progress, 1, "never past full")
+        XCTAssertEqual(state(-10).progress, 0)
+        XCTAssertFalse(state(commit - 1).armed)
+        XCTAssertTrue(state(commit).armed)
     }
 }
 
-/// A drag left on Send, with something to send, sends with Enter and enters read mode (scratchpad.md SCRATCH-61b).
+/// A drag left on Send commits at a fifth of the shorter side of the view, whichever of the two actions it does (scratchpad.md SCRATCH-61b).
 final class SendSwipeTests: XCTestCase {
-    func testTheSwipeCommitsAtAFifthOfTheShorterSideOfTheView() {
+    func testTheLeftPullCommitsAtAFifthOfTheShorterSideOfTheView() {
         XCTAssertEqual(SendPull.sendDistance(shorterSide: 390), 78, accuracy: 0.001)
-        XCTAssertEqual(SendPull.progress(39, commit: 78), 0.5, accuracy: 0.001)
-        XCTAssertEqual(SendPull.progress(500, commit: 78), 1)
-        XCTAssertFalse(SendPull.isArmed(77, commit: 78))
-        XCTAssertTrue(SendPull.isArmed(78, commit: 78))
-        XCTAssertEqual(SendPull.state(60, commit: 78, action: .sendAndRead), SendPull.State(progress: 60.0 / 78, armed: false, action: .sendAndRead))
+        func state(_ left: CGFloat) -> SendPull.State { SendPull.state(CGSize(width: -left, height: 0), zone: .left, action: .sendAndRead, shorterSide: 390) }
+        XCTAssertEqual(state(39).progress, 0.5, accuracy: 0.001)
+        XCTAssertEqual(state(500).progress, 1)
+        XCTAssertFalse(state(77).armed)
+        XCTAssertTrue(state(78).armed)
     }
 }
 

@@ -451,8 +451,9 @@ final class ScratchpadTests: XCTestCase {
         let sendEdge = send.frame.minX
         let samples = sampleArrow(app) { drag(70, hold: 2.0) }
         let arrow = try XCTUnwrap(samples.last(where: { $0.label == "Read mode" }), "the arrow shows while the pull is held: \(samples)")
-        XCTAssertLessThanOrEqual(arrow.frame.maxX, sendEdge + 2, "the downward arrow stands against Send's leading edge: \(arrow.frame), Send \(send.frame)")
-        XCTAssertEqual(arrow.frame.maxY, keyboardTop, accuracy: 10, "with its tip on the keyboard's top edge (\(keyboardTop)): \(arrow.frame)")
+        let icon = try XCTUnwrap(arrow.icon, "the arrow carries its icon")
+        XCTAssertLessThanOrEqual(icon.midX, sendEdge, "the downward arrow stands against Send's leading edge: icon \(icon), Send \(send.frame)")
+        XCTAssertLessThanOrEqual(icon.maxY, keyboardTop, "and its icon is above the keyboard's top edge (\(keyboardTop)), where the keyboard does not cover it: \(icon)")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "a pull past 40 pt puts the keyboard away")
         XCTAssertFalse(app.descendants(matching: .any)["send-pull-arrow"].exists, "the arrow goes with the release")
         XCTAssertFalse(app.textViews["scratch-text"].isHittable, "the Scratchpad folds")
@@ -492,8 +493,9 @@ final class ScratchpadTests: XCTestCase {
 
         let samples = sampleArrow(app) { drag(threshold * 1.8, hold: 2.0) }
         let arrow = try XCTUnwrap(samples.last(where: { $0.label == "Send and read" }), "the arrow shows while the pull is held: \(samples)")
-        XCTAssertEqual(arrow.frame.maxX, sendFrame.minX, accuracy: 4, "the arrow comes out of Send's leading edge: \(arrow.frame), Send \(sendFrame)")
-        XCTAssertTrue(arrow.frame.minX > editorFrame.minX && arrow.frame.minY >= editorFrame.minY - 3 && arrow.frame.maxY <= editorFrame.maxY + 3, "and stands inside the text area \(editorFrame): \(arrow.frame)")
+        let icon = try XCTUnwrap(arrow.icon, "the arrow carries its icon")
+        XCTAssertLessThanOrEqual(icon.maxX, sendFrame.minX, "the arrow comes out of Send's leading edge, its icon clear of the button: icon \(icon), Send \(sendFrame)")
+        XCTAssertTrue(icon.minX > editorFrame.minX && icon.minY >= editorFrame.minY - 3 && icon.maxY <= editorFrame.maxY + 3, "and stands inside the text area \(editorFrame): \(icon)")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard folds")
         XCTAssertFalse(app.descendants(matching: .any)["send-pull-arrow"].exists, "the arrow goes with the release")
         XCTAssertFalse(editor.isHittable, "the Scratchpad folds")
@@ -519,6 +521,54 @@ final class ScratchpadTests: XCTestCase {
         }
         let shallow = sampleArrow(app) { drag(-120, -60, hold: 2.0) }
         XCTAssertTrue(shallow.contains { $0.label == "Send and read" }, "a drag 27° above left is the send pull: \(shallow)")
+    }
+
+    /// SCRATCH-61c: the arrow lies at the angle the finger pulls at, from the button: the same drag with a slant puts the icon on that slant.
+    func testTheArrowTiltsWithTheFinger() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        app.buttons["Scratchpad"].tap()
+        let editor = app.textViews["scratch-text"], send = app.buttons["dock-action"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 3))
+        send.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        editor.typeText("echo tilt")
+        let threshold = 0.2 * min(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height)
+        func iconWhilePulling(_ dx: CGFloat, _ dy: CGFloat) throws -> CGRect {
+            let samples = sampleArrow(app) {
+                let start = send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: dx, dy: dy)), withVelocity: .slow, thenHoldForDuration: 1.5)
+            }
+            return try XCTUnwrap(try XCTUnwrap(samples.last, "the arrow shows: \(samples)").icon, "the arrow carries its icon")
+        }
+        // Both stay short of the threshold, so neither sends.
+        let level = try iconWhilePulling(-0.75 * threshold, 0), slanted = try iconWhilePulling(-0.75 * threshold, -0.375 * threshold)
+        let edge = send.frame.minX
+        let slope = (level.midY - slanted.midY) / (edge - slanted.midX)
+        XCTAssertEqual(slope, 0.5, accuracy: 0.1, "the icon lies on the slant of the drag (rise over run 0.5): level \(level), slanted \(slanted)")
+        XCTAssertEqual(editor.value as? String, "echo tilt", "a drag short of the threshold sends nothing")
+    }
+
+    /// SCRATCH-61b: with nothing to send a drag left still enters read mode, with the read-mode icon, and sends nothing.
+    func testADragLeftWithNothingToSendEntersReadMode() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        Fixture.showShortcuts(app)
+        app.buttons["Scratchpad"].tap()
+        let editor = app.textViews["scratch-text"], send = app.buttons["dock-action"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 3))
+        send.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(send.label, "Hide keyboard", "an empty draft leaves nothing to send")
+        let threshold = 0.2 * min(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height)
+        let samples = sampleArrow(app) {
+            let start = send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: -1.8 * threshold, dy: 0)), withVelocity: .slow, thenHoldForDuration: 2.0)
+        }
+        XCTAssertTrue(samples.contains { $0.label == "Read mode" }, "the arrow says what the pull does: \(samples)")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard folds")
+        XCTAssertFalse(editor.isHittable, "the Scratchpad folds")
+        XCTAssertEqual(app.buttons["Shortcuts"].value as? String, "Collapsed", "the shortcut strip folds")
     }
 
     /// SCRATCH-61c: a pull up from the stowed button shows the arrow above it with the Scratchpad icon, and the arrow is gone with the release.

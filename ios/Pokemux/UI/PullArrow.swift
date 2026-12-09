@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The pull arrow of the action button (scratchpad.md SCRATCH-61c): a tag ending in a point that comes out of the button the way the pull
-/// goes, carrying the icon of what releasing will do.
+/// The pull arrow of the action button (scratchpad.md SCRATCH-61c): a tag ending in a point that comes out of the button the way the finger
+/// pulls, tilting with it, and carries the icon of what releasing will do.
 enum PullArrow {
     static let thickness: CGFloat = 56, point: CGFloat = 20
     /// The icon's centre lies this far from the tip.
@@ -10,49 +10,52 @@ enum PullArrow {
     /// The icon stays this far ahead of the contact along the pull.
     static let clearance: CGFloat = 48
 
-    /// The arrow's frame in the button's own space, `start` being where the contact began and `finger` where it is, and `textTop` and `textBottom`
-    /// the text area's edges, which a sideways arrow stays inside (a button shorter than its text area keeps the arrow at the top).
-    static func frame(zone: SendPull.Zone, button: CGSize, textTop: CGFloat, textBottom: CGFloat, start: CGPoint, finger: CGPoint, progress: CGFloat) -> CGRect {
-        let half = thickness / 2
-        switch zone {
-        case .left:
-            let tip = min(-minLength, finger.x - clearance - iconInset)
-            return CGRect(x: tip, y: max(textTop + half, min(start.y, textBottom - half)) - half, width: -tip, height: thickness)
-        case .up:
-            let tip = min(-minLength, finger.y - clearance - iconInset)
-            return CGRect(x: min(max(start.x, half), button.width - half) - half, y: tip, width: thickness, height: -tip)
-        case .down:
-            let top = min(start.y, button.height - minLength)
-            return CGRect(x: -thickness * progress, y: top, width: thickness, height: button.height - top)
-        }
+    /// The arrow from its base's centre: where that is in the button's space, which way it points (a unit vector), how long it is, and how far
+    /// along it the icon's centre lies.
+    struct Placement: Equatable { var base: CGPoint; var direction: CGVector; var length: CGFloat; var iconDistance: CGFloat }
+
+    /// The way the finger pulls, held within the zone's 45° so a drag that wanders back never turns the arrow round.
+    static func direction(_ zone: SendPull.Zone, _ translation: CGSize) -> CGVector {
+        var tilt = atan2(translation.height, translation.width) - zone.axis
+        tilt = atan2(sin(tilt), cos(tilt))
+        let angle = zone.axis + min(max(tilt, -SendPull.coneHalfAngle), SendPull.coneHalfAngle)
+        return CGVector(dx: cos(angle), dy: sin(angle))
     }
 
-    static func iconCenter(in frame: CGRect, zone: SendPull.Zone) -> CGPoint {
+    /// The arrow in the button's own space, `start` being where the contact began and `finger` where it is, `textTop` and `textBottom` the text
+    /// area's edges, which a sideways arrow's base stays inside, and `keyboardTop` the edge below which the system keyboard hides everything.
+    static func placement(zone: SendPull.Zone, translation: CGSize, button: CGSize, textTop: CGFloat, textBottom: CGFloat, start: CGPoint, finger: CGPoint, progress: CGFloat, keyboardTop: CGFloat?) -> Placement {
+        let half = thickness / 2, u = direction(zone, translation)
+        func reach(from base: CGPoint) -> CGFloat { max(minLength, (finger.x - base.x) * u.dx + (finger.y - base.y) * u.dy + clearance + iconInset) }
+        let base: CGPoint, length: CGFloat
         switch zone {
-        case .left: CGPoint(x: frame.minX + iconInset, y: frame.midY)
-        case .up: CGPoint(x: frame.midX, y: frame.minY + iconInset)
-        case .down: CGPoint(x: frame.midX, y: frame.maxY - iconInset)
+        case .left:
+            base = CGPoint(x: 0, y: max(textTop + half, min(start.y, textBottom - half)))
+            length = reach(from: base)
+        case .up:
+            base = CGPoint(x: min(max(start.x, half), button.width - half), y: 0)
+            length = reach(from: base)
+        case .down:
+            // Under the button there is only the keyboard, so the arrow stands against its leading edge with its tip on the keyboard's top edge.
+            base = CGPoint(x: half - thickness * progress, y: min(start.y, button.height - minLength))
+            length = (button.height - base.y) / u.dy
         }
+        var iconDistance = length - iconInset
+        if let keyboardTop, u.dy > 0 { iconDistance = min(iconDistance, max(0, (keyboardTop - half - base.y) / u.dy)) }
+        return Placement(base: base, direction: u, length: length, iconDistance: iconDistance)
     }
 }
 
-/// The arrow's outline from its base, along one side, around the point and back along the other side. Closed, it is the arrow's body;
-/// open, it is what the pull gauge runs along (GEST-15a).
+/// The arrow's outline from its base, along one side, around the point and back along the other side, turned by `angle` about the middle of
+/// its base, which is the left-middle of the rect. Closed, it is the arrow's body; open, it is what the pull gauge runs along (GEST-15a).
 struct PullArrowShape: Shape {
-    let zone: SendPull.Zone
+    let angle: CGFloat
     var closed = true
 
     func path(in rect: CGRect) -> Path {
-        let inset: CGFloat = 1.5, across = rect.size, bent: CGFloat = 12, tipRadius: CGFloat = 6
-        let length = zone == .left ? across.width : across.height, thick = zone == .left ? across.height : across.width
+        let inset: CGFloat = 1.5, length = rect.width, thick = rect.height, bent: CGFloat = 12, tipRadius: CGFloat = 6
         // `a` runs from the base to the tip, `c` across the arrow.
-        func at(_ a: CGFloat, _ c: CGFloat) -> CGPoint {
-            switch zone {
-            case .left: CGPoint(x: rect.maxX - a, y: rect.minY + c)
-            case .up: CGPoint(x: rect.minX + c, y: rect.maxY - a)
-            case .down: CGPoint(x: rect.minX + c, y: rect.minY + a)
-            }
-        }
+        func at(_ a: CGFloat, _ c: CGFloat) -> CGPoint { CGPoint(x: a, y: c - thick / 2) }
         let shoulder = length - PullArrow.point
         var path = Path()
         path.move(to: at(0, inset))
@@ -61,7 +64,7 @@ struct PullArrowShape: Shape {
         path.addArc(tangent1End: at(shoulder, thick - inset), tangent2End: at(0, thick - inset), radius: bent)
         path.addLine(to: at(0, thick - inset))
         if closed { path.closeSubpath() }
-        return path
+        return path.applying(CGAffineTransform(translationX: rect.minX, y: rect.midY).rotated(by: angle))
     }
 }
 
@@ -84,7 +87,7 @@ extension View {
     }
 }
 
-/// The arrow itself, placed by `PullArrow.frame` in the button's space.
+/// The arrow itself, placed by `PullArrow.placement` in the button's space.
 struct PullArrowView: View {
     let state: SendPull.State
     let button: CGSize
@@ -92,15 +95,16 @@ struct PullArrowView: View {
     let textBottom: CGFloat
     let start: CGPoint
     let finger: CGPoint
+    let keyboardTop: CGFloat?
 
     private var label: String {
         switch state.action { case .readMode: "Read mode"; case .sendAndRead: "Send and read"; case .openScratchpad: "Open Scratchpad" }
     }
 
     var body: some View {
-        let zone = state.action.zone
-        let frame = PullArrow.frame(zone: zone, button: button, textTop: textTop, textBottom: textBottom, start: start, finger: finger, progress: state.progress)
-        let icon = PullArrow.iconCenter(in: CGRect(origin: .zero, size: frame.size), zone: zone)
+        let placed = PullArrow.placement(zone: state.zone, translation: state.translation, button: button, textTop: textTop, textBottom: textBottom, start: start, finger: finger, progress: state.progress, keyboardTop: keyboardTop)
+        let angle = atan2(placed.direction.dy, placed.direction.dx), half = PullArrow.thickness / 2
+        // The frame is the arrow before it turns, its base's middle at the frame's left-middle; the outline and the icon are placed turned.
         ZStack {
             Group {
                 switch state.action {
@@ -110,11 +114,11 @@ struct PullArrowView: View {
                 }
             }
             .accessibilityHidden(true)
-            .position(icon)
+            .position(x: placed.iconDistance * placed.direction.dx, y: half + placed.iconDistance * placed.direction.dy)
         }
-        .frame(width: frame.width, height: frame.height)
-        .pullIndicator(PullArrowShape(zone: zone), outline: PullArrowShape(zone: zone, closed: false), progress: state.progress, armed: state.armed, pull: state.progress, gaugeOnlyWhenArmed: false)
-        .offset(x: frame.minX, y: frame.minY)
+        .frame(width: placed.length, height: PullArrow.thickness)
+        .pullIndicator(PullArrowShape(angle: angle), outline: PullArrowShape(angle: angle, closed: false), progress: state.progress, armed: state.armed, pull: state.progress, gaugeOnlyWhenArmed: false)
+        .offset(x: placed.base.x, y: placed.base.y - half)
         .allowsHitTesting(false)
         .accessibilityElement()
         .accessibilityLabel(label)

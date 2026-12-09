@@ -280,6 +280,8 @@ private struct ActionButton: View {
     @State private var pressed = false
     @State private var pullingDown = false
     @State private var pullingLeft = false
+    /// What the drag left that is under way does, chosen when it began.
+    @State private var leftAction = SendPull.Action.sendAndRead
     /// The pull in progress and where the contact began and is, in the button's space; drawn as the pull arrow (SCRATCH-61c).
     @State private var pull: SendPull.State?
     @State private var touchStart = CGPoint.zero
@@ -333,7 +335,7 @@ private struct ActionButton: View {
             .background(send ? (canSend ? Theme.action : Theme.wash) : shown ? Theme.wash : Theme.raised, in: RoundedRectangle(cornerRadius: 8))
             .overlay { if !send { RoundedRectangle(cornerRadius: 8).stroke(Theme.line, lineWidth: 1) } }
             // Behind the button, so the arrow comes out from under its edge.
-            .background(alignment: .topLeading) { if let pull { PullArrowView(state: pull, button: sendFrame.size, textTop: 2 * DockMetrics.gripHeight + 2 * DockMetrics.padding, textBottom: sendFrame.height, start: touchStart, finger: touchNow) } }
+            .background(alignment: .topLeading) { if let pull { PullArrowView(state: pull, button: sendFrame.size, textTop: 2 * DockMetrics.gripHeight + 2 * DockMetrics.padding, textBottom: sendFrame.height, start: touchStart, finger: touchNow, keyboardTop: keyboard.visible ? sendFrame.height : nil) } }
             .animation(Motion.settle, value: action)
             .onChange(of: pull != nil) { _, pulling in scratchpad.sendPulling = pulling }
             .opacity(scratchpad.sending || (!model.connected && !send) ? 0.45 : 1)
@@ -429,10 +431,10 @@ private struct ActionButton: View {
                 // The direction of the drag chooses the pull (SCRATCH-61c); once begun it never turns into the options. A drag that is pulling the Scratchpad up is that pull to the end.
                 let zone = SendPull.zone(value.translation)
                 if !pullingDown, !pulledUp, !scratchpad.menuOpen, keyboard.visible, zone == .down { pullingDown = true; holding?.cancel() }
-                if pullingDown { pull = SendPull.state(value.translation.height); touchNow = value.location; return }
-                if !pullingLeft, !pulledUp, !scratchpad.menuOpen, action == .send, scratchpad.canSend(to: model.inputTarget), zone == .left { pullingLeft = true; holding?.cancel() }
+                if pullingDown { pull = SendPull.state(value.translation, zone: .down, action: .readMode, shorterSide: shorterSide); touchNow = value.location; return }
+                if !pullingLeft, !pulledUp, !scratchpad.menuOpen, zone == .left, let chosen = leftPullAction { pullingLeft = true; leftAction = chosen; holding?.cancel() }
                 if pullingLeft {
-                    pull = SendPull.state(-value.translation.width, commit: SendPull.sendDistance(shorterSide: shorterSide), action: .sendAndRead)
+                    pull = SendPull.state(value.translation, zone: .left, action: leftAction, shorterSide: shorterSide)
                     touchNow = value.location
                     return
                 }
@@ -443,12 +445,12 @@ private struct ActionButton: View {
                 holding?.cancel()
                 if pullingDown {
                     pullingDown = false; pull = nil; pressed = false
-                    if SendPull.isArmed(value.translation.height) { withAnimation(Motion.settle) { keyboard.enterReadMode(scratchpad: scratchpad) } }
+                    if SendPull.isArmed(value.translation, zone: .down, shorterSide: shorterSide) { enterReadMode() }
                     return
                 }
                 if pullingLeft {
                     pullingLeft = false; pull = nil; pressed = false
-                    if SendPull.isArmed(-value.translation.width, commit: SendPull.sendDistance(shorterSide: shorterSide)) { sendAndRead() }
+                    if SendPull.isArmed(value.translation, zone: .left, shorterSide: shorterSide) { if leftAction == .sendAndRead { sendAndRead() } else { enterReadMode() } }
                     return
                 }
                 let wasOpen = scratchpad.menuOpen, chosen = item(at: value.location)
@@ -464,7 +466,7 @@ private struct ActionButton: View {
                 guard scratchpad.size == .stowed || pulledUp else { return }
                 if !pulledUp, !pullingDown, !pullingLeft, SendPull.zone(value.translation) == .up { pulledUp = true; swallowsTap = true; holding?.cancel() }
                 // The button follows the finger up, so the contact stays where it began in the button's space.
-                if pulledUp { pulled(-value.translation.height, true); pull = SendPull.state(-value.translation.height, action: .openScratchpad); touchNow = touchStart }
+                if pulledUp { pulled(-value.translation.height, true); pull = SendPull.state(value.translation, zone: .up, action: .openScratchpad, shorterSide: shorterSide); touchNow = touchStart }
             }
             .onEnded { value in
                 guard pulledUp else { return }
@@ -485,9 +487,18 @@ private struct ActionButton: View {
         }
     }
 
+    /// What a drag left on the button does: sends and enters read mode when there is something to send, otherwise only enters read mode while
+    /// the keyboard is out; nothing else, and the drag opens the options as it did before.
+    private var leftPullAction: SendPull.Action? {
+        if action == .send, scratchpad.canSend(to: model.inputTarget) { return .sendAndRead }
+        return keyboard.visible ? .readMode : nil
+    }
+
+    private func enterReadMode() { withAnimation(Motion.settle) { keyboard.enterReadMode(scratchpad: scratchpad) } }
+
     /// Sends with Enter; once every part has reached the terminal, enters read mode. A send that fails leaves the Scratchpad open with its draft.
     private func sendAndRead() {
-        Task { if await scratchpad.send(to: model.inputTarget, pressEnter: true, keyboard: keyboard) { withAnimation(Motion.settle) { keyboard.enterReadMode(scratchpad: scratchpad) } } }
+        Task { if await scratchpad.send(to: model.inputTarget, pressEnter: true, keyboard: keyboard) { enterReadMode() } }
     }
 
     private func send(pressEnter: Bool) {
