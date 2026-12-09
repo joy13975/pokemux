@@ -9,8 +9,8 @@ enum PullArrow {
     static let minLength = point + thickness
     /// The icon stays this far ahead of the contact along the pull.
     static let clearance: CGFloat = 48
-    /// The shadow arrow that follows the finger is mostly see-through, so the straight arrow stays the thing to read.
-    static let shadowOpacity = 0.15
+    /// The shadow arrow that follows the finger is a thin, faint line, so the straight arrow stays the thing to read.
+    static let shadowOpacity = 0.35, shadowLine: CGFloat = 2, shadowHead: CGFloat = 10
 
     /// The arrow from its base's centre: where that is in the button's space, which way it points (a unit vector), how long it is, and how far
     /// along it the icon's centre lies.
@@ -29,16 +29,14 @@ enum PullArrow {
     }
 
     /// The shadow arrow, pointing at the finger at any angle from where that line from the contact leaves the button, so it slides round a
-    /// corner as the finger turns, and on a zone's axis it lies under the arrow. It starts half its thickness inside, where the button hides
-    /// its slanted base.
+    /// corner as the finger turns, and on a zone's axis it lies along the arrow's middle.
     static func shadow(button: CGSize, textTop: CGFloat, textBottom: CGFloat, start: CGPoint, finger: CGPoint) -> Placement {
         let o = origin(button: button, textTop: textTop, textBottom: textBottom, start: start)
         let dx = finger.x - start.x, dy = finger.y - start.y, d = max(hypot(dx, dy), .ulpOfOne)
         let u = CGVector(dx: dx / d, dy: dy / d)
         func exit(_ p: CGFloat, _ v: CGFloat, _ size: CGFloat) -> CGFloat { v > 0 ? (size - p) / v : v < 0 ? -p / v : .infinity }
         let t = min(exit(o.x, u.dx, button.width), exit(o.y, u.dy, button.height))
-        let back = t - thickness / 2
-        return reaching(finger, from: CGPoint(x: o.x + back * u.dx, y: o.y + back * u.dy), along: u)
+        return reaching(finger, from: CGPoint(x: o.x + t * u.dx, y: o.y + t * u.dy), along: u)
     }
 
     /// The contact held inside the button's width and its text area, where a base sits level with or across from it.
@@ -95,6 +93,25 @@ extension View {
     }
 }
 
+/// The shadow arrow: a line from its base to its tip with a head of two short strokes, in the button's space.
+private struct ShadowArrowShape: Shape {
+    let placement: PullArrow.Placement
+
+    func path(in rect: CGRect) -> Path {
+        let u = placement.direction, base = placement.base
+        let tip = CGPoint(x: base.x + placement.length * u.dx, y: base.y + placement.length * u.dy)
+        var path = Path()
+        path.move(to: base)
+        path.addLine(to: tip)
+        for side: CGFloat in [-1, 1] {
+            let a = atan2(u.dy, u.dx) + .pi + side * .pi / 5
+            path.move(to: tip)
+            path.addLine(to: CGPoint(x: tip.x + PullArrow.shadowHead * cos(a), y: tip.y + PullArrow.shadowHead * sin(a)))
+        }
+        return path
+    }
+}
+
 /// What the arrow is drawn from: the pull, the button's size, the text area's edges and the contact, all in the button's space.
 struct PullArrowDrawing: Equatable {
     let state: SendPull.State
@@ -117,14 +134,18 @@ struct PullArrowView: View {
         let state = drawing.state, half = PullArrow.thickness / 2
         let placed = PullArrow.placement(zone: state.zone, button: drawing.button, textTop: drawing.textTop, textBottom: drawing.textBottom, start: drawing.start, finger: drawing.finger)
         let trail = PullArrow.shadow(button: drawing.button, textTop: drawing.textTop, textBottom: drawing.textBottom, start: drawing.start, finger: drawing.finger)
-        let shadowAngle = atan2(trail.direction.dy, trail.direction.dx), angle = atan2(placed.direction.dy, placed.direction.dx)
-        // Each frame is an arrow before it turns, its base's middle at the frame's left-middle; the outline and the icon are placed turned.
+        let angle = atan2(placed.direction.dy, placed.direction.dx)
+        // The arrow's frame is the arrow before it turns, its base's middle at the frame's left-middle; the outline and the icon are placed turned.
         ZStack(alignment: .topLeading) {
-            PullArrowShape(angle: shadowAngle)
-                .fill(Theme.ink.opacity(PullArrow.shadowOpacity))
-                .overlay(PullArrowShape(angle: shadowAngle).stroke(Theme.ink.opacity(2 * PullArrow.shadowOpacity), lineWidth: 1))
-                .frame(width: trail.length, height: PullArrow.thickness)
-                .offset(x: trail.base.x, y: trail.base.y - half)
+            ShadowArrowShape(placement: trail)
+                .stroke(Theme.ink.opacity(PullArrow.shadowOpacity), style: StrokeStyle(lineWidth: PullArrow.shadowLine, lineCap: .round, lineJoin: .round))
+                .frame(width: drawing.button.width, height: drawing.button.height)
+                // Cut out under the arrow, which is see-through while the pull is short, so the line never crosses it.
+                .overlay(alignment: .topLeading) {
+                    PullArrowShape(angle: angle).fill(Color.black).frame(width: placed.length, height: PullArrow.thickness)
+                        .offset(x: placed.base.x, y: placed.base.y - half).blendMode(.destinationOut)
+                }
+                .compositingGroup()
                 .accessibilityHidden(true)
             ZStack {
                 Group {
