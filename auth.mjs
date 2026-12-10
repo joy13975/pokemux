@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { generateRegistrationOptions, verifyRegistrationResponse, generateAuthenticationOptions, verifyAuthenticationResponse } from '@simplewebauthn/server';
 import { loadJSON, privateJSON, RequestError } from './bridge.mjs';
-const sessionSeconds = 12 * 3600, appCodeSeconds = 60, maxAppCodes = 16;
+const sessionSeconds = 30 * 24 * 3600, appCodeSeconds = 60, maxAppCodes = 16;
 export class Passkeys {
   sessions = new Map();
   appCodes = new Map();
@@ -30,6 +30,13 @@ export class Passkeys {
     return null;
   }
   require(req) { const session = this.session(req); if (!session?.authenticated) throw new RequestError(401, 'Unlock with your passkey'); return session; }
+  // A login in use stays valid: once half its life has passed, a request extends it to a full one.
+  async renew(session, res) {
+    if (session.expires - Date.now() >= sessionSeconds * 500) return;
+    this.sessions.get(session.id).expires = Date.now() + sessionSeconds * 1000;
+    await this.persistSessions();
+    res.setHeader('Set-Cookie', this.cookie(session.id));
+  }
   sameOrigin(req) { if (req.headers.origin !== this.origin) throw new RequestError(403, 'Request origin rejected'); }
   bootstrap(req) { if (!this.ownerLogin || req.headers['tailscale-user-login'] !== this.ownerLogin) throw new RequestError(403, 'First passkey must be registered through your owner Tailscale connection'); }
   issue() {

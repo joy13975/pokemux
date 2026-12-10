@@ -61,8 +61,8 @@ test('HTTP authentication verifies signed passkeys, one-use challenge, origin, o
     assert.equal((await post('action', { text: 'after-login' })).status, 200);
     assert.equal(auth.credentials[0].counter, 1);
     const signedInCookie = cookie, expiry = auth.session({ headers: { cookie } }).expires;
-    assert.equal(expiry, now + 12 * 3600000, 'Session lasts the existing twelve hours');
-    assert.match(setCookie, /; Max-Age=43200(?:;|$)/);
+    const maxAge = () => Number(/; Max-Age=(\d+)/.exec(setCookie)[1]) * 1000;
+    assert.equal(maxAge(), expiry - now, 'The cookie lives as long as the login');
     const restart = async () => {
       app.closeAllConnections(); await new Promise(resolve => app.close(resolve));
       auth = new Passkeys({ origin, ownerLogin: 'owner@example.invalid', file }); await auth.initialize();
@@ -84,9 +84,14 @@ test('HTTP authentication verifies signed passkeys, one-use challenge, origin, o
     assert.equal((await post('passkey/login-verify', assertion)).status, 400, 'Pending challenge must expire at restart');
     cookie = signedInCookie;
     now = expiry - 1;
-    assert.equal((await post('action')).status, 200, 'Login remains valid immediately before twelve hours');
-    now = expiry;
-    assert.equal((await post('action')).status, 401, 'Original expiry remains enforced');
+    assert.equal((await post('action')).status, 200, 'Login remains valid until it expires');
+    const renewed = auth.session({ headers: { cookie } }).expires;
+    assert.ok(renewed > expiry, 'Using the login renews it');
+    assert.equal(maxAge(), renewed - now, 'The renewed cookie lives as long as the renewed login');
+    await restart();
+    assert.equal(auth.session({ headers: { cookie } }).expires, renewed, 'Renewal survives restart');
+    now = renewed;
+    assert.equal((await post('action')).status, 401, 'An unused login expires');
     await restart();
     assert.equal((await post('action')).status, 401, 'Expired login stays expired after restart');
     clock.mock.restore();
