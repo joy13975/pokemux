@@ -100,8 +100,15 @@ export function bindDesktopSockets(server, { auth, desktop }) {
    upstream = request({ hostname: '127.0.0.1', port: target.port, path: '/stream' + url.search, headers: { Host: `127.0.0.1:${target.port}`, Origin: auth.origin, Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': req.headers['sec-websocket-key'], 'Sec-WebSocket-Protocol': 'nsl1, bearer.' + target.token } });
    upstream.on('upgrade', (response, peer, extra) => {
     if (socket.destroyed) { peer.destroy(); return; }
-    const expiry = setTimeout(() => socket.destroy(), Math.max(0, session.expires - Date.now())); expiry.unref();
-    clients.set(socket, { upstream: peer, expiry, session: session.id });
+    const entry = { upstream: peer, session: session.id };
+    // The stream ends with its login, which use can renew, so it looks again when the login was due; one wait is at most an hour because a
+    // Node timer cannot wait past 24.8 days.
+    const watch = () => {
+     const left = (auth.session(req)?.expires ?? 0) - Date.now();
+     if (left <= 0) { socket.destroy(); return; }
+     entry.expiry = setTimeout(watch, Math.min(left, 3600000)); entry.expiry.unref();
+    };
+    clients.set(socket, entry); watch();
     socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + response.headers['sec-websocket-accept'] + '\r\nSec-WebSocket-Protocol: nsl1\r\n\r\n');
     if (extra.length) socket.write(extra); if (head.length) peer.write(head);
     peer.pipe(socket); socket.pipe(peer);
