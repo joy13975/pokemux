@@ -11,6 +11,8 @@ struct RootView: View {
     private var drawerWidth: CGFloat { verticalSizeClass == .compact ? min(380, width * 0.48) : min(310, width * 0.86) }
     /// How far a finger has dragged an open drawer toward its own edge (GEST-43).
     @State private var closeTravel: CGFloat = 0
+    /// The contact inside the open drawer has moved 8 pt, so it is a drag and none of the drawer's buttons may take it as a tap (GEST-7).
+    @State private var drawerContactMoved = false
     @GestureState private var edgeTouch = false
     @State private var edgeDone = false
 
@@ -34,6 +36,7 @@ struct RootView: View {
             Group {
                 if edge == .left { Sidebar(model: model) { Motion.settle { closeDrawers() } } } else { AppMenu(model: model) { Motion.settle { closeDrawers() } } }
             }
+            .disabled(drawerContactMoved)
             .frame(width: drawerWidth)
             .opacity(fade)
             .shadow(color: edge == .left ? Color(hex: 0x17212c).opacity(0.1) : .clear, radius: 20, x: 12)
@@ -50,11 +53,13 @@ struct RootView: View {
     private func closeDrag(_ edge: SwipeZones.Edge) -> some Gesture {
         DragGesture(minimumDistance: 8)
             .onChanged { value in
+                drawerContactMoved = true
                 guard abs(value.translation.width) >= abs(value.translation.height) || closeTravel > 0 else { return }
                 let toward = edge == .left ? -value.translation.width : value.translation.width
                 closeTravel = min(max(0, toward), drawerWidth)
             }
             .onEnded { _ in
+                drawerContactMoved = false
                 let progress = 1 - closeTravel / drawerWidth
                 Motion.settle { closeTravel = 0; if progress < 0.5 { closeDrawers() } }
             }

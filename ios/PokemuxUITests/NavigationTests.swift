@@ -128,8 +128,12 @@ final class NavigationTests: XCTestCase {
         let window = app.windows.firstMatch
         let close = app.buttons["Create workspace or group"]
         Fixture.openSidebar(app)
-        // A short drag toward the edge (under half the drawer width) springs back open.
-        window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.3)))
+        // A short drag toward the edge (under half the drawer width) springs back open, also when it starts on a workspace row, which it
+        // must not open: a contact that moved is not a tap (GEST-7).
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Actions for '")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        let start = row.coordinate(withNormalizedOffset: CGVector(dx: -3, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -42, dy: 0)))
         Thread.sleep(forTimeInterval: 0.6)
         XCTAssertTrue(close.exists, "a short drag leaves the sidebar open")
         try shot("nav-9-sidebar-kept")
@@ -286,7 +290,15 @@ final class NavigationTests: XCTestCase {
     /// The sidebar list scrolls when it holds more rows than fit, also after a row was held and let go without dragging.
     func testASidebarListLongerThanTheScreenScrollsAndStillScrollsAfterAHold() throws {
         let app = try Fixture.launch()
-        addTeardownBlock { /* the caller removes every PmxTest workspace through cmux */ }
+        // Ten rows left behind would lie under the later tests' touches, so they close here rather than when the whole run ends.
+        addTeardownBlock { [self] in
+            let tree = try api("GET", "tree")
+            for window in tree["windows"] as? [[String: Any]] ?? [] {
+                for workspace in window["workspaces"] as? [[String: Any]] ?? [] where (workspace["title"] as? String)?.hasPrefix("PmxTestScroll") == true {
+                    _ = try api("POST", "manage", ["action": "close-workspace", "window_id": try XCTUnwrap(window["id"]), "workspace_id": try XCTUnwrap(workspace["id"]), "confirmed": true])
+                }
+            }
+        }
         Fixture.openSidebar(app)
         for n in 1...10 {
             app.buttons["Create workspace or group"].tap()
