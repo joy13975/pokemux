@@ -30,3 +30,20 @@ test('unavailable cmux socket rejects without an unhandled readline error',async
   const source=`import {CmuxBridge} from './bridge.mjs';const b=new CmuxBridge({socketPath:${JSON.stringify(path)}});try{await b.status();process.exitCode=2;}catch(e){if(e.status!==502)throw e;}finally{b.close();}`;
   await promisify(execFile)(process.execPath,['--input-type=module','-e',source],{cwd:new URL('..',import.meta.url)});
 });
+
+test('a call cmux rate-limits is asked again until cmux answers', async () => {
+  const path = socketPath(), sockets = new Set(); let calls = 0;
+  const server = createServer(socket => {
+    sockets.add(socket); socket.on('close', () => sockets.delete(socket));
+    createInterface({ input: socket }).on('line', line => {
+      const r = JSON.parse(line);
+      socket.write(JSON.stringify(++calls <= 2 ? { id: r.id, ok: false, error: { code: 'rate_limited' } } : { id: r.id, ok: true, result: { windows: [] } }) + '\n');
+    });
+  });
+  await new Promise(r => server.listen(path, r));
+  const bridge = new CmuxBridge({ socketPath: path });
+  try {
+    assert.deepEqual(await bridge.rpc('system.tree', { all_windows: true }), { windows: [] });
+    assert.equal(calls, 3);
+  } finally { bridge.close(); for (const s of sockets) s.destroy(); await new Promise(r => server.close(r)); }
+});

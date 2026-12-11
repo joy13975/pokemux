@@ -30,6 +30,8 @@ export async function loadJSON(path, initial) {
   try { return JSON.parse(await readFile(path, 'utf8')); }
   catch (error) { if (error.code === 'ENOENT') return initial; throw error; }
 }
+/** cmux allows about ten reads of the whole tree per second on one connection (measured 2026-12-11). */
+const cmuxReadInterval = 100;
 class LocalSocket extends EventEmitter {
   pending = new Map();
   constructor(path) { super(); this.path = path; }
@@ -57,11 +59,22 @@ class LocalSocket extends EventEmitter {
     });
     return this.ready;
   }
+  // A read cmux answers `rate_limited` waits one interval and asks again.
   async rpc(method, params) {
+    const deadline = Date.now() + 15000;
+    for (;;) {
+      try { return await this.send(method, params, deadline); }
+      catch (error) {
+        if (error.cmuxCode !== 'rate_limited' || Date.now() + cmuxReadInterval >= deadline) throw error;
+        await new Promise(resolve => setTimeout(resolve, cmuxReadInterval));
+      }
+    }
+  }
+  async send(method, params, deadline) {
     await this.open();
     const id = randomUUID();
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { reject(new RequestError(504, `cmux ${method} timed out`)); this.pending.delete(id); this.socket.destroy(); }, 15000);
+      const timer = setTimeout(() => { reject(new RequestError(504, `cmux ${method} timed out`)); this.pending.delete(id); this.socket.destroy(); }, deadline - Date.now());
       this.pending.set(id, { resolve, reject, timer, method });
       this.socket.write(JSON.stringify({ id, method, params }) + '\n');
     });
@@ -262,7 +275,7 @@ export class CmuxBridge extends EventEmitter {
     do {
       const tree = await this.rpc('system.tree', { all_windows: true });
       if (ready(tree)) return tree;
-      await new Promise(resolve => setTimeout(resolve, 50));
+      await new Promise(resolve => setTimeout(resolve, cmuxReadInterval));
     } while (Date.now() < deadline);
     throw new RequestError(504, message);
   }
