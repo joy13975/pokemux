@@ -11,7 +11,8 @@ struct RootView: View {
     private var drawerWidth: CGFloat { verticalSizeClass == .compact ? min(380, width * 0.48) : min(310, width * 0.86) }
     /// How far a finger has dragged an open drawer toward its own edge (GEST-43).
     @State private var closeTravel: CGFloat = 0
-    /// The contact inside the open drawer has moved 8 pt, so it is a drag and none of the drawer's buttons may take it as a tap (GEST-7).
+    /// The contact inside the open drawer has moved 8 pt sideways, so none of the drawer's buttons may take it as a tap (GEST-7). A vertical
+    /// one is the list's scroll, which cancels the press itself.
     @State private var drawerContactMoved = false
     @GestureState private var edgeTouch = false
     @State private var edgeDone = false
@@ -53,8 +54,8 @@ struct RootView: View {
     private func closeDrag(_ edge: SwipeZones.Edge) -> some Gesture {
         DragGesture(minimumDistance: 8)
             .onChanged { value in
-                drawerContactMoved = true
                 guard abs(value.translation.width) >= abs(value.translation.height) || closeTravel > 0 else { return }
+                drawerContactMoved = true
                 let toward = edge == .left ? -value.translation.width : value.translation.width
                 closeTravel = min(max(0, toward), drawerWidth)
             }
