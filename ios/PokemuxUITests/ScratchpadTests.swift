@@ -332,15 +332,21 @@ final class ScratchpadTests: XCTestCase {
 
     /// The editor height read while a pull is held, off the main thread because the drag call blocks it; the last reading before the finger lifts.
     private func heightWhileHeld(_ editor: XCUIElement, during drag: () -> Void) -> [CGFloat] {
-        let lock = NSLock(); var heights = [CGFloat]()
-        let sampled = DispatchGroup()
-        DispatchQueue.global().async(group: sampled) {
-            for _ in 0..<12 { Thread.sleep(forTimeInterval: 0.25); let height = editor.frame.height; lock.lock(); heights.append(height); lock.unlock() }
-        }
-        drag()
-        sampled.wait()
-        lock.lock(); defer { lock.unlock() }
+        let heights = sample({ editor.frame.height }, during: drag)
+        XCTAssertFalse(heights.isEmpty, "no height was read while the pull ran")
         return heights
+    }
+
+    /// Calls `read` every 250 ms while `during` runs, and only then: each query takes seconds with the keyboard out.
+    private func sample<T>(_ read: @escaping () -> T?, during: () -> Void) -> [T] {
+        let group = DispatchGroup(), ended = DispatchSemaphore(value: 0); var samples = [T]()
+        DispatchQueue.global().async(group: group) {
+            while ended.wait(timeout: .now() + 0.25) == .timedOut { if let value = read() { samples.append(value) } }
+        }
+        during()
+        ended.signal()
+        group.wait()
+        return samples
     }
 
     /// The grip's pull follows the finger one-to-one, up to the large view and back down (SCRATCH-11, SCRATCH-13).
@@ -743,20 +749,13 @@ final class ScratchpadTests: XCTestCase {
     /// keyboard's keys are on screen; with `name`, a screenshot of each sample too.
     private func sampleArrow(_ app: XCUIApplication, shot name: String? = nil, during: () -> Void) -> [(label: String, frame: CGRect, icon: CGRect?, button: CGRect, keys: Bool)] {
         let arrow = app.descendants(matching: .any).matching(identifier: "send-pull-arrow").firstMatch, send = app.buttons["dock-action"]
-        let group = DispatchGroup(), ended = DispatchSemaphore(value: 0); var samples = [(label: String, frame: CGRect, icon: CGRect?, button: CGRect, keys: Bool)]()
-        DispatchQueue.global().async(group: group) {
-            // Samples only while the gesture runs: each query takes seconds with the keyboard out.
-            while ended.wait(timeout: .now() + 0.25) == .timedOut {
-                if let seen = try? arrow.snapshot(), let button = try? send.snapshot() {
-                    samples.append((seen.label, seen.frame, seen.children.first?.frame, button.frame, app.keyboards.keys.firstMatch.exists))
-                    if let name { try? self.shot("\(name)-\(samples.count)") }
-                }
-            }
-        }
-        during()
-        ended.signal()
-        group.wait()
-        return samples
+        var count = 0
+        return sample({
+            guard let seen = try? arrow.snapshot(), let button = try? send.snapshot() else { return nil }
+            count += 1
+            if let name { try? self.shot("\(name)-\(count)") }
+            return (seen.label, seen.frame, seen.children.first?.frame, button.frame, app.keyboards.keys.firstMatch.exists)
+        }, during: during)
     }
 
     /// With the keyboard out the pull still follows the finger one-to-one, and the grip stays under it.
