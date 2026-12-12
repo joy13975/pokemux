@@ -20,41 +20,36 @@ final class SendPullTests: XCTestCase {
         XCTAssertNil(SendPull.zone(CGSize(width: -5, height: 0)))
     }
 
-    private func mode(_ drag: CGSize, held: Bool = false, inMenu: Bool = false, menu: Bool = true) -> SendPull.Mode {
-        SendPull.mode(drag, held: held, inMenu: inMenu, menuAvailable: menu) { $0 == .down ? .readMode : $0 == .up ? .send : menu ? nil : .enter }
+    /// The options stand left of Send, 6 pt clear of its leading edge, above its top; Send's middle is where a press starts.
+    private let options = CGRect(x: -6 - 92, y: -6 - 180, width: 92, height: 180), press = CGPoint(x: 34, y: 60)
+
+    private func mode(_ drag: CGSize, held: Bool = false, menu: Bool = true, leftPull: SendPull.Action? = .sendAndRead) -> SendPull.Mode {
+        SendPull.mode(drag, from: press, options: options, held: held, menuAvailable: menu) {
+            switch $0 { case .down: .readMode; case .up: .send; case .left: leftPull }
+        }
     }
 
     func testThePullFollowsTheFingerAcrossTheBorderBetweenZones() {
         XCTAssertEqual(mode(CGSize(width: -40, height: 60)), .pull(.down, .readMode))
-        XCTAssertEqual(mode(CGSize(width: -61, height: 60)), .none, "past 45° the same drag is no pull, and only a hold opens the options")
+        XCTAssertEqual(mode(CGSize(width: -61, height: 60)), .pull(.left, .sendAndRead), "past 45° the same drag is the left pull")
         XCTAssertEqual(mode(CGSize(width: -40, height: 60)), .pull(.down, .readMode), "and back")
         XCTAssertEqual(mode(CGSize(width: -30, height: -40)), .pull(.up, .send), "a drag up is the send pull")
+        XCTAssertEqual(mode(CGSize(width: -40, height: -10), leftPull: nil), .none, "a drag with no pull its way does nothing")
+        XCTAssertEqual(mode(CGSize(width: 30, height: 0)), .none, "nor does a drag right")
     }
 
-    func testTheOptionsAndAPullNeverShowTogether() {
-        XCTAssertEqual(mode(CGSize(width: -40, height: -10)), .none, "a drag left with no left pull does nothing: only a hold opens the options")
-        XCTAssertEqual(mode(CGSize(width: -40, height: -10), held: true), .menu, "a held finger on its way to them keeps them")
-        XCTAssertEqual(mode(CGSize(width: -10, height: -80), inMenu: true), .menu, "a finger on its way to or in the options keeps them, whatever its angle")
-        XCTAssertEqual(mode(CGSize(width: -10, height: -80)), .pull(.up, .send), "a finger that leaves them upward gets the send pull")
-        XCTAssertEqual(mode(CGSize(width: 0, height: 100)), .pull(.down, .readMode), "and one that leaves them downward the down pull")
-        XCTAssertEqual(mode(CGSize(width: 30, height: 0)), .none, "nor does a drag right")
+    /// A hold opens the options; open, they give way only to a pull left beneath them or a pull down (SCRATCH-61c).
+    func testOpenOptionsGiveWayOnlyToAPullLeftOrDown() {
         XCTAssertEqual(mode(.zero, held: true), .menu, "holding still opens them")
         XCTAssertEqual(mode(.zero), .none)
-        XCTAssertEqual(mode(CGSize(width: 40, height: 0), menu: false), .none, "no options while the Scratchpad is closed")
-        XCTAssertEqual(mode(CGSize(width: -40, height: 0), menu: false), .pull(.left, .enter), "where a drag left is the Enter pull")
-    }
-
-    /// The options stand left of Send, 6 pt clear of its leading edge, above its top.
-    func testTheOptionsHoldTheFingerFromSendAllTheWayToThem() {
-        let send = CGRect(x: 0, y: 0, width: 69, height: 123), options = CGRect(x: -6 - 92, y: -6 - 180, width: 92, height: 180)
-        func holds(_ x: CGFloat, _ y: CGFloat) -> Bool { SendPull.optionsHold(CGPoint(x: x, y: y), options: options, button: send) }
-        XCTAssertTrue(holds(-50, -100), "inside the options")
-        XCTAssertTrue(holds(34, 60), "on Send")
-        XCTAssertTrue(holds(-3, -3), "in the gap between them")
-        XCTAssertTrue(holds(-40, 0), "on the way from Send's middle to the bottom-left option")
-        XCTAssertFalse(holds(34, -100), "straight up from Send, where the send pull goes")
-        XCTAssertFalse(holds(34, 160), "below Send")
-        XCTAssertFalse(holds(-200, 0), "far out to the left")
+        XCTAssertEqual(mode(CGSize(width: -60, height: 0), held: true), .pull(.left, .sendAndRead), "a pull left at Send's height sends, options or not")
+        XCTAssertEqual(mode(CGSize(width: 0, height: 60), held: true), .pull(.down, .readMode), "and so does a pull down")
+        XCTAssertEqual(mode(CGSize(width: 0, height: -80), held: true), .menu, "a move up keeps them")
+        XCTAssertEqual(mode(CGSize(width: -120, height: -75), held: true), .menu, "and so does a finger among them, though it lies nearer left")
+        XCTAssertEqual(mode(CGSize(width: -62, height: -35), held: true), .menu, "or halfway on the straight way into the lower left option, still beside Send")
+        XCTAssertEqual(mode(CGSize(width: 30, height: 0), held: true), .menu, "and a move right")
+        XCTAssertEqual(mode(CGSize(width: 40, height: 0), held: true, menu: false), .none, "no options while the Scratchpad is closed")
+        XCTAssertEqual(mode(CGSize(width: -40, height: 0), held: true, menu: false, leftPull: .enter), .pull(.left, .enter), "where a held drag left is still the pull")
     }
 
     func testTheGaugeFillsOverTheCommitDistanceAndArmsWhenFull() {

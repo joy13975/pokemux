@@ -740,6 +740,48 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertEqual(app.buttons["Scratchpad"].value as? String, "Collapsed", "the Scratchpad stays stowed")
     }
 
+    /// A draft left in a stowed Scratchpad goes with a pull left, as an open one's does: it runs, and the draft is gone (SCRATCH-61d).
+    func testAPullLeftOnTheStowedButtonSendsTheDraftItHolds() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        let box = app.buttons["Scratchpad"], editor = app.textViews["scratch-text"], send = app.buttons["dock-action"]
+        box.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        let marker = "/tmp/pmx-stowed-\(UUID().uuidString)"
+        editor.typeText("touch \(marker)")
+        box.tap()
+        XCTAssertEqual(box.value as? String, "Collapsed")
+        let start = send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: -90, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        let ran = expectation(for: NSPredicate { _, _ in FileManager.default.fileExists(atPath: marker) }, evaluatedWith: nil)
+        wait(for: [ran], timeout: 5)
+        try? FileManager.default.removeItem(atPath: marker)
+        box.tap()
+        XCTAssertEqual(editor.value as? String, "", "the sent draft is gone")
+    }
+
+    /// The options open on a 0.3 s hold, and a pull left or down still acts once they are out (SCRATCH-61c).
+    func testAPullLeftAfterTheOptionsOpenStillSends() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        let editor = app.textViews["scratch-text"], send = app.buttons["dock-action"]
+        app.buttons["Scratchpad"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        let marker = "/tmp/pmx-held-\(UUID().uuidString)"
+        editor.typeText("touch \(marker)")
+        let held = CGPoint(x: send.frame.midX, y: send.frame.midY)
+        var opened = false
+        try MultiTouch.play([MultiTouch.Finger(down: held, moves: [(held, 0.6), (CGPoint(x: held.x - 90, y: held.y), 1.4)], lift: 1.8)]) {
+            Thread.sleep(forTimeInterval: 0.5)
+            opened = app.descendants(matching: .any)["Scratchpad options"].exists
+        }
+        XCTAssertTrue(opened, "0.5 s into the hold the options are out")
+        let ran = expectation(for: NSPredicate { _, _ in FileManager.default.fileExists(atPath: marker) }, evaluatedWith: nil)
+        wait(for: [ran], timeout: 5)
+        try? FileManager.default.removeItem(atPath: marker)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "and the pull enters read mode")
+    }
+
     /// SCRATCH-61c: a pull up from the stowed button shows the arrow above it with the Scratchpad icon, and the arrow is gone with the release.
     func testAPullUpOnTheStowedButtonShowsTheOpenScratchpadArrowAboveIt() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")

@@ -32,30 +32,25 @@ enum SendPull {
     /// What a press on Send shows at a moment: the options or one pull, never both (SCRATCH-61c).
     enum Mode: Equatable { case none, menu, pull(Zone, Action) }
 
-    /// Decided afresh at every move, so the pull follows the finger across a zone's border. A finger in the open options' reach (`inMenu`,
-    /// `optionsHold`) keeps them; otherwise only a hold opens them, while the Scratchpad is open, and a drag with no pull its way does nothing.
-    static func mode(_ translation: CGSize, held: Bool, inMenu: Bool, menuAvailable: Bool, action: (Zone) -> Action?) -> Mode {
-        if inMenu { return .menu }
-        if let zone = zone(translation), let chosen = action(zone) { return .pull(zone, chosen) }
-        return menuAvailable && held ? .menu : .none
+    /// Decided afresh at every move, so the pull follows the finger across a zone's border. A hold opens the options while the Scratchpad
+    /// is open; open, they give way only to a pull down, or to a pull left that runs below the line from where the press began (`start`) to
+    /// the options' lower left corner: every straight way to an option runs above it, so a finger on its way to one keeps them. Without the
+    /// options, a drag with no pull its way does nothing.
+    static func mode(_ translation: CGSize, from start: CGPoint, options: CGRect?, held: Bool, menuAvailable: Bool, action: (Zone) -> Action?) -> Mode {
+        let zone = zone(translation), chosen = zone.flatMap(action)
+        if held && menuAvailable {
+            if let zone, let chosen, zone == .down || (zone == .left && below(translation, cornerOf: options, from: start)) { return .pull(zone, chosen) }
+            return .menu
+        }
+        if let zone, let chosen { return .pull(zone, chosen) }
+        return .none
     }
 
-    /// Whether the open options keep a finger at `point`: anywhere in the smallest convex shape around them and the button, so the way from
-    /// the button to any option keeps them, and a finger that leaves it for a pull gets the pull.
-    static func optionsHold(_ point: CGPoint, options: CGRect, button: CGRect) -> Bool {
-        let corners = [options, button].flatMap { [CGPoint(x: $0.minX, y: $0.minY), CGPoint(x: $0.maxX, y: $0.minY), CGPoint(x: $0.maxX, y: $0.maxY), CGPoint(x: $0.minX, y: $0.maxY)] }
-            .sorted { ($0.x, $0.y) < ($1.x, $1.y) }
-        func cross(_ o: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat { (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x) }
-        func chain(_ points: [CGPoint]) -> [CGPoint] {
-            var hull = [CGPoint]()
-            for p in points {
-                while hull.count >= 2, cross(hull[hull.count - 2], hull[hull.count - 1], p) <= 0 { hull.removeLast() }
-                hull.append(p)
-            }
-            return hull.dropLast()
-        }
-        let hull = chain(corners) + chain(corners.reversed())
-        return hull.indices.allSatisfy { cross(hull[$0], hull[($0 + 1) % hull.count], point) >= 0 }
+    /// Whether a drag runs below the line from `start` to the options' lower left corner; with no options laid out yet, any drag does.
+    private static func below(_ drag: CGSize, cornerOf options: CGRect?, from start: CGPoint) -> Bool {
+        guard let options else { return true }
+        let corner = CGSize(width: options.minX - start.x, height: options.maxY - start.y)
+        return corner.width * drag.height - corner.height * drag.width < 0
     }
 
     static func state(_ translation: CGSize, zone: Zone, action: Action) -> State {

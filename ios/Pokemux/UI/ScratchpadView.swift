@@ -290,8 +290,8 @@ private struct AttachmentDrop: DropDelegate {
 }
 
 /// The dock's action button (`DockAction`): a tap sends and enters read mode, hides the keyboard or shows it, whichever the moment calls for.
-/// With the Scratchpad open, a pull up sends and keeps it open, a pull left sends and enters read mode, and holding 1 s opens the options,
-/// whose release picks one (SCRATCH-57 to SCRATCH-68); with it stowed, a pull left presses Enter. The options are icon-only cells in a grid of three columns left of the button, so the finger on it hides none.
+/// With the Scratchpad open, a pull up sends and keeps it open, a pull left sends and enters read mode, and holding 0.3 s opens the options,
+/// whose release picks one (SCRATCH-57 to SCRATCH-68); with it stowed, a pull left sends its draft the same way, or presses Enter. The options are icon-only cells in a grid of three columns left of the button, so the finger on it hides none.
 private struct ActionButton: View {
     @ObservedObject var model: AppModel
     @ObservedObject var keyboard: KeyboardState
@@ -309,7 +309,7 @@ private struct ActionButton: View {
     @State private var hovered: Int?
     @State private var holding: Task<Void, Never>?
     @State private var pressed = false
-    /// The press stayed still for 1 s, which opens the options.
+    /// The press stayed still for 0.3 s, which opens the options.
     @State private var held = false
     /// The pull in progress and where the contact began and is, in the button's space; drawn as the pull arrow (SCRATCH-61c).
     @State private var pull: SendPull.State?
@@ -482,7 +482,7 @@ private struct ActionButton: View {
             .onChanged { value in
                 if !pressed {
                     pressed = true; swallowsTap = false; held = false; touchStart = value.startLocation
-                    holding = Task { try? await Task.sleep(for: .seconds(1)); if !Task.isCancelled { held = true; follow() } }
+                    holding = Task { try? await Task.sleep(for: .milliseconds(300)); if !Task.isCancelled { held = true; follow() } }
                 }
                 touchNow = value.location
                 follow()
@@ -513,8 +513,7 @@ private struct ActionButton: View {
         guard !pulledUp else { scratchpad.menuOpen = false; return }
         let drag = CGSize(width: touchNow.x - touchStart.x, height: touchNow.y - touchStart.y)
         if hypot(drag.width, drag.height) >= 6 { holding?.cancel() }
-        let inMenu = scratchpad.menuOpen && SendPull.optionsHold(touchNow, options: menuFrame, button: sendFrame)
-        switch SendPull.mode(drag, held: held, inMenu: inMenu, menuAvailable: scratchpad.isOpen, action: pullAction) {
+        switch SendPull.mode(drag, from: touchStart, options: scratchpad.menuOpen ? menuFrame : nil, held: held, menuAvailable: scratchpad.isOpen, action: pullAction) {
         case .none:
             pull = nil; scratchpad.menuOpen = false; hovered = nil
         case .menu:
@@ -556,14 +555,15 @@ private struct ActionButton: View {
 
     /// What a pull each way does. Down enters read mode while the keyboard is out. Up sends and keeps the Scratchpad open when there is
     /// something to send. Left sends and enters read mode as a tap does, or with nothing to send only enters it; with the Scratchpad
-    /// stowed it presses Enter. Without one, the drag does nothing; only a hold opens the options.
+    /// stowed and empty it presses Enter.
     private func pullAction(_ zone: SendPull.Zone) -> SendPull.Action? {
         let sends = action == .send && scratchpad.canSend(to: model.inputTarget)
         switch zone {
         case .down: return keyboard.visible ? .readMode : nil
         case .up: return sends ? .send : nil
         case .left:
-            if !scratchpad.isOpen { return model.connected ? .enter : nil }
+            // A stowed Scratchpad's draft is sent as an open one's is; with none, the pull presses Enter.
+            if !scratchpad.isOpen { return scratchpad.canSend(to: model.inputTarget) ? .sendAndRead : model.connected ? .enter : nil }
             return sends ? .sendAndRead : keyboard.visible ? .readMode : nil
         }
     }
