@@ -175,46 +175,19 @@ final class NavigationTests: XCTestCase {
     /// workspaces and closes both at the end, so nothing is left in the user's cmux.
     func testDraggingAWorkspaceAboveAnotherReordersThem() throws {
         let app = try Fixture.launch()
-        // Whatever fails, the two workspaces this test made are closed again through the app.
-        addTeardownBlock { if app.state == .runningForeground { for name in ["PmxTestOne", "PmxTestTwo", "PmxTestThree"] { Self.closeIfListed(app, name) } } }
+        try makeWorkspaces(["PmxTestOne", "PmxTestTwo"])
         Fixture.openSidebar(app)
-        try create(app, "PmxTestOne")
-        try create(app, "PmxTestTwo")
         let one = app.buttons["Actions for PmxTestOne"], two = app.buttons["Actions for PmxTestTwo"]
+        XCTAssertTrue(one.waitForExistence(timeout: 10) && two.exists)
         XCTAssertLessThan(two.frame.minY, one.frame.minY, "a new workspace is listed above the one before it")
         try shot("wsdrag-0-before")
         // Hold DragOne's row, then drop it on the upper half of DragTwo's row.
         let from = one.coordinate(withNormalizedOffset: CGVector(dx: -4, dy: 0.5))
         let to = two.coordinate(withNormalizedOffset: CGVector(dx: -4, dy: 0.1))
         from.press(forDuration: 0.7, thenDragTo: to)
-        Thread.sleep(forTimeInterval: 2)
+        wait(for: [expectation(for: NSPredicate { _, _ in one.frame.minY < two.frame.minY }, evaluatedWith: nil)], timeout: 5)
         try shot("wsdrag-1-after")
         XCTAssertTrue(app.buttons["Create workspace or group"].exists, "a drop does not select a workspace, so the sidebar stays open")
-        XCTAssertLessThan(one.frame.minY, two.frame.minY, "DragOne now sits above DragTwo")
-        close(app, "PmxTestOne")
-        close(app, "PmxTestTwo")
-    }
-
-    /// Makes a workspace through the sidebar and leaves the sidebar open on it.
-    private func create(_ app: XCUIApplication, _ name: String) throws {
-        app.buttons["Create workspace or group"].tap()
-        app.buttons["New workspace"].tap()
-        let field = app.textFields["name-field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 3))
-        field.typeText(name)
-        app.buttons["Create"].tap()
-        // Creating selects the new workspace, which closes the sidebar (NAV-29, NAV-37); open it again to see the list.
-        XCTAssertTrue(app.buttons["Create workspace or group"].waitForNonExistence(timeout: 10))
-        Fixture.openSidebar(app)
-        XCTAssertTrue(app.buttons["Actions for \(name)"].waitForExistence(timeout: 10), "\(name) is listed")
-    }
-
-    private func close(_ app: XCUIApplication, _ name: String) {
-        app.buttons["Actions for \(name)"].tap()
-        app.buttons["Close workspace"].tap()
-        XCTAssertTrue(app.staticTexts["Close workspace?"].waitForExistence(timeout: 3))
-        app.buttons["Close workspace"].tap()   // the confirmation's red button
-        XCTAssertTrue(app.buttons["Actions for \(name)"].waitForNonExistence(timeout: 15), "\(name) is closed")
     }
 
     private func isPinned(_ app: XCUIApplication, _ name: String) -> Bool {
@@ -224,11 +197,10 @@ final class NavigationTests: XCTestCase {
     /// Pinning from the menu, and a drop across the line between pinned and unpinned workspaces pins or unpins what it moves.
     func testPinFromTheMenuAndDropsAcrossThePinnedLineChangeThePin() throws {
         let app = try Fixture.launch()
-        addTeardownBlock { if app.state == .runningForeground { for name in ["PmxTestOne", "PmxTestTwo", "PmxTestThree"] { Self.closeIfListed(app, name) } } }
+        try makeWorkspaces(["PmxTestOne", "PmxTestTwo", "PmxTestThree"])
         Fixture.openSidebar(app)
-        try create(app, "PmxTestOne")
-        try create(app, "PmxTestTwo")
-        let one = app.buttons["Actions for PmxTestOne"], two = app.buttons["Actions for PmxTestTwo"]
+        let one = app.buttons["Actions for PmxTestOne"], two = app.buttons["Actions for PmxTestTwo"], three = app.buttons["Actions for PmxTestThree"]
+        XCTAssertTrue(one.waitForExistence(timeout: 10) && two.exists && three.exists)
         XCTAssertFalse(isPinned(app, "PmxTestOne") || isPinned(app, "PmxTestTwo"), "a new workspace is not pinned")
 
         one.tap()
@@ -257,59 +229,19 @@ final class NavigationTests: XCTestCase {
         XCTAssertLessThan(one.frame.minY, two.frame.minY, "Two landed after One")
 
         // Dropping the pinned One on the upper half of the unpinned Three unpins it.
-        try create(app, "PmxTestThree")
-        let three = app.buttons["Actions for PmxTestThree"]
         capture.asyncAfter(deadline: .now() + 2.2) { try? self.shot("pin-3-crossing-unpins") }
         one.coordinate(withNormalizedOffset: CGVector(dx: -4, dy: 0.5)).press(forDuration: 0.7, thenDragTo: three.coordinate(withNormalizedOffset: CGVector(dx: -4, dy: 0.1)), withVelocity: .slow, thenHoldForDuration: 2.5)
         wait(for: [expectation(for: NSPredicate { _, _ in !self.isPinned(app, "PmxTestOne") }, evaluatedWith: nil)], timeout: 10)
         try shot("pin-4-one-unpinned")
         XCTAssertLessThan(one.frame.minY, three.frame.minY, "One landed before Three")
         XCTAssertTrue(isPinned(app, "PmxTestTwo"), "Two stays pinned")
-        // cmux refuses to close a pinned workspace.
-        two.tap()
-        app.buttons["Unpin workspace"].tap()
-        wait(for: [expectation(for: NSPredicate { _, _ in !self.isPinned(app, "PmxTestTwo") }, evaluatedWith: nil)], timeout: 10)
-        close(app, "PmxTestThree")
-        close(app, "PmxTestOne")
-        close(app, "PmxTestTwo")
-    }
-
-    private static func closeIfListed(_ app: XCUIApplication, _ name: String) {
-        if !app.buttons["Actions for \(name)"].exists {
-            let window = app.windows.firstMatch
-            window.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
-        }
-        guard app.buttons["Actions for \(name)"].waitForExistence(timeout: 3) else { return }
-        app.buttons["Actions for \(name)"].tap()
-        app.buttons["Close workspace"].tap()
-        guard app.staticTexts["Close workspace?"].waitForExistence(timeout: 3) else { return }
-        app.buttons["Close workspace"].tap()
-        _ = app.buttons["Actions for \(name)"].waitForNonExistence(timeout: 15)
     }
 
     /// The sidebar list scrolls when it holds more rows than fit, also after a row was held and let go without dragging.
     func testASidebarListLongerThanTheScreenScrollsAndStillScrollsAfterAHold() throws {
         let app = try Fixture.launch()
-        // Ten rows left behind would lie under the later tests' touches, so they close here rather than when the whole run ends.
-        addTeardownBlock { [self] in
-            let tree = try api("GET", "tree")
-            for window in tree["windows"] as? [[String: Any]] ?? [] {
-                for workspace in window["workspaces"] as? [[String: Any]] ?? [] where (workspace["title"] as? String)?.hasPrefix("PmxTestScroll") == true {
-                    _ = try api("POST", "manage", ["action": "close-workspace", "window_id": try XCTUnwrap(window["id"]), "workspace_id": try XCTUnwrap(workspace["id"]), "confirmed": true])
-                }
-            }
-        }
+        try makeWorkspaces((1...10).map { "PmxTestScroll\($0)" })
         Fixture.openSidebar(app)
-        for n in 1...10 {
-            app.buttons["Create workspace or group"].tap()
-            app.buttons["New workspace"].tap()
-            let field = app.textFields["name-field"]
-            XCTAssertTrue(field.waitForExistence(timeout: 3))
-            field.typeText("PmxTestScroll\(n)")
-            app.buttons["Create"].tap()
-            XCTAssertTrue(app.buttons["Create workspace or group"].waitForNonExistence(timeout: 10))
-            Fixture.openSidebar(app)
-        }
         let last = app.buttons["Actions for PmxTestScroll1"]
         XCTAssertTrue(last.waitForExistence(timeout: 5))
         let before = last.frame.minY
@@ -391,8 +323,7 @@ final class NavigationTests: XCTestCase {
     /// that is gone (terminal.md TERM-34a).
     func testAWorkspaceClosedOnTheMacWhileShownMovesTheAppToAnotherOne() throws {
         let fixtureWorkspace = try Fixture.env("PMX_WORKSPACE")
-        let tree = try api("GET", "tree")
-        let windowId = try XCTUnwrap((tree["windows"] as? [[String: Any]])?.first { ($0["workspaces"] as? [[String: Any]])?.contains { $0["id"] as? String == fixtureWorkspace } == true }?["id"] as? String)
+        let windowId = try windowContaining(fixtureWorkspace)
         let made = try api("POST", "manage", ["action": "new-workspace", "window_id": windowId, "name": "PmxGoneWorkspace"])
         let workspace = try XCTUnwrap(made["workspace_id"] as? String), surface = try XCTUnwrap(made["surface_id"] as? String)
         let app = try Fixture.launch(workspace: workspace, surface: surface)
@@ -403,6 +334,28 @@ final class NavigationTests: XCTestCase {
         XCTAssertFalse(banner.exists, "the app left the closed workspace and shows a live tab")
         XCTAssertTrue(app.buttons["dock-action"].isEnabled)
         try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(try Fixture.env("PMX_SHOT_DIR"))/closed-workspace-moves-on.png"))
+    }
+
+    private func windowContaining(_ workspace: String) throws -> String {
+        let windows = try api("GET", "tree")["windows"] as? [[String: Any]]
+        return try XCTUnwrap(windows?.first { ($0["workspaces"] as? [[String: Any]])?.contains { $0["id"] as? String == workspace } == true }?["id"] as? String)
+    }
+
+    /// Makes workspaces in the fixture's window through the server, about 6 s faster per row than the sidebar's create flow, which
+    /// testSidebarWorkspaceMenuCreateCloseConfirmInboxAndHost covers. Whatever fails, they are unpinned and closed when the test ends,
+    /// so no row is left under a later test's touches.
+    private func makeWorkspaces(_ names: [String]) throws {
+        let windowId = try windowContaining(try Fixture.env("PMX_WORKSPACE"))
+        addTeardownBlock { [self] in
+            let workspaces = try api("GET", "tree")["windows"].flatMap { $0 as? [[String: Any]] }?.first { $0["id"] as? String == windowId }?["workspaces"] as? [[String: Any]]
+            for workspace in workspaces ?? [] where names.contains(workspace["title"] as? String ?? "") {
+                let target: [String: Any] = ["window_id": windowId, "workspace_id": try XCTUnwrap(workspace["id"])]
+                // cmux refuses to close a pinned workspace.
+                _ = try api("POST", "manage", target.merging(["action": "set-pinned", "pinned": false]) { $1 })
+                _ = try api("POST", "manage", target.merging(["action": "close-workspace", "confirmed": true]) { $1 })
+            }
+        }
+        for name in names { _ = try api("POST", "manage", ["action": "new-workspace", "window_id": windowId, "name": name]) }
     }
 
     private func api(_ method: String, _ path: String, _ body: [String: Any]? = nil) throws -> [String: Any] {
@@ -430,8 +383,7 @@ final class NavigationTests: XCTestCase {
         let app = try Fixture.launch()
         let window = app.windows.firstMatch
         let workspace = try Fixture.env("PMX_WORKSPACE")
-        let tree = try api("GET", "tree")
-        let windowId = try XCTUnwrap((tree["windows"] as? [[String: Any]])?.first { ($0["workspaces"] as? [[String: Any]])?.contains { $0["id"] as? String == workspace } == true }?["id"] as? String)
+        let windowId = try windowContaining(workspace)
         let made = try api("POST", "manage", ["action": "new-tab", "window_id": windowId, "workspace_id": workspace, "name": "RecoverMe"])
         let madeId = try XCTUnwrap(made["surface_id"] as? String)
         _ = try api("POST", "action", ["action": "close", "workspace_id": workspace, "surface_id": madeId])
