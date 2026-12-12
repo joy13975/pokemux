@@ -45,6 +45,42 @@ final class ScratchpadTests: XCTestCase {
         return CGFloat(rgba[0]) / 255
     }
 
+    /// Reading, the dock is one row: Shortcuts, the stowed Scratchpad, the action button, each as tall as the old keyboard toggle. Opened, the
+    /// Scratchpad box grows up into its grip and editor and the action button grows with it; stowed again, the box shows the draft.
+    func testTheDockIsOneRowWhileReadingAndTheScratchpadGrowsOutOfIt() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        let shortcuts = app.buttons["Shortcuts"], box = app.buttons["Scratchpad"], action = app.buttons["dock-action"]
+        let row = [shortcuts.frame, box.frame, action.frame]
+        for frame in row {
+            XCTAssertEqual(frame.height, 52, accuracy: 0.5, "each part of the row is as tall as the old keyboard toggle: \(row)")
+            XCTAssertEqual(frame.maxY, action.frame.maxY, accuracy: 0.5, "the three stand on one line: \(row)")
+        }
+        XCTAssertLessThan(shortcuts.frame.maxX, box.frame.minX)
+        XCTAssertLessThan(box.frame.maxX, action.frame.minX)
+        try shot("dock-reading")
+
+        Fixture.showShortcuts(app)
+        XCTAssertEqual(app.buttons["key-Esc"].frame.minX, shortcuts.frame.minX, accuracy: 0.5, "Shortcuts stands under the strip's first column")
+        XCTAssertEqual(app.buttons["key-Esc"].frame.width, shortcuts.frame.width, accuracy: 0.5)
+        try shot("dock-strip")
+        shortcuts.tap()
+
+        box.tap()
+        let editor = app.textViews["scratch-text"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 3))
+        XCTAssertEqual(box.value as? String, "Expanded")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "opening the Scratchpad does not bring the keyboard up (SCRATCH-6)")
+        XCTAssertEqual(action.frame.minY, box.frame.minY, accuracy: 0.5, "the action button grows to the top of the open box")
+        XCTAssertEqual(action.frame.maxY, row[2].maxY, accuracy: 0.5, "and keeps its bottom where the thumb is")
+        editor.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        editor.typeText("first line\nsecond")
+        try shot("dock-open")
+        box.tap()
+        XCTAssertEqual(box.value as? String, "Collapsed")
+        try shot("dock-stowed-draft")
+    }
+
     /// A tap on a thumbnail shows it larger; only a tap on its × removes it (SCRATCH-77c, SCRATCH-77f).
     func testTappingAThumbnailShowsItLargerAndOnlyTheCrossRemovesIt() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")

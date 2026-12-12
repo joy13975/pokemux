@@ -4,6 +4,8 @@ import SwiftUI
 enum DockMetrics {
     static let keyHeight: CGFloat = 36, landscapeTypingKeyHeight: CGFloat = 32, gap: CGFloat = 2, minKeyWidth: CGFloat = 52
     static let actionWidth: CGFloat = 69, gripHeight: CGFloat = 26, padding: CGFloat = 4, railGutter: CGFloat = 54
+    /// The row of the Shortcuts button, the stowed Scratchpad and the action button: the old keyboard toggle's height (SCRATCH-33).
+    static let barHeight = 2 * gripHeight
     /// A drag this long commits a strip or Scratchpad step; a contact that moves less is a tap.
     static let commitDistance: CGFloat = 40, slop: CGFloat = 8
 
@@ -15,8 +17,8 @@ enum DockMetrics {
     }
 }
 
-/// The dock under a terminal: the shortcut strip with its grip, then the Scratchpad with its grip and the action button beside both
-/// grips (input.md "Dock layout", scratchpad.md "Layout").
+/// The dock under a terminal: the shortcut strip, then one row of the Shortcuts button, the Scratchpad and the action button (input.md
+/// "Dock layout", scratchpad.md "Layout").
 struct InputDock: View {
     @ObservedObject var model: AppModel
     @ObservedObject var settings: Settings
@@ -34,9 +36,10 @@ struct InputDock: View {
     @State private var panelNatural: CGFloat = 0
     /// Where the panel is on screen, and how much of the dock's height it takes, as last laid out.
     @State private var panelFrame = CGRect.zero
-    @GestureState private var stripTouch = false
-    @State private var stripDone = false
+    @GestureState fileprivate var stripTouch = false
+    @State fileprivate var stripDone = false
     @State private var dockHeight: CGFloat = 0
+    @State private var dockWidth: CGFloat = 0
 
     private var landscape: Bool { verticalSizeClass == .compact }
     /// Settings "Shortcut rows" (1, 2 or 3, default 2); landscape always uses 1 (INPUT-41).
@@ -61,14 +64,17 @@ struct InputDock: View {
         VStack(spacing: 0) {
             shortcutDock
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { dockHeight = $0 }
-            ScratchpadLayer(model: model, settings: model.settings, keyboard: keyboard, scratchpad: scratchpad, space: space, dockAbove: dockHeight)
+            ScratchpadLayer(model: model, settings: model.settings, keyboard: keyboard, scratchpad: scratchpad, space: space, dockAbove: dockHeight,
+                            shortcuts: shortcutsButton)
         }
         .padding(.horizontal, gutter)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { dockWidth = $0 }
         .background(Theme.chrome.ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) { Theme.line.frame(height: 1) }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { model.floating.dockHeight = $0 }
     }
 
-    /// The strip, then its grip (`.inputdock`): it shrinks to the grip row while stowed, and follows the finger while pulled.
+    /// The strip and the keys panel above it (`.inputdock`): nothing while stowed, and following the finger while pulled.
     private var shortcutDock: some View {
         let shownHeight = stripPull ?? (keyboard.stripShown ? stripHeight : 0)
         return VStack(spacing: 0) {
@@ -88,23 +94,46 @@ struct InputDock: View {
                 .frame(height: stripHeight, alignment: .top)
                 .frame(height: shownHeight, alignment: .top)
                 .clipped()
-            grip(icon: .shortcuts, open: keyboard.stripShown, label: "Shortcuts")
-                .onTapGesture {
-                    // Tapping the grip while the panel is open stows the strip and closes the panel (INPUT-52).
+        }
+        .padding(.horizontal, DockMetrics.padding)
+        // The gap above the strip opens with it, so a stowed strip takes no height at all.
+        .padding(.top, keyboard.panelOpen || panelPull != nil ? DockMetrics.padding : min(DockMetrics.padding, shownHeight))
+        .background(Theme.chrome)
+        .stripGestures(self)
+        .accessibilityElement(children: .contain)
+    }
+
+    /// The strip's handle, as wide as one strip key so it stands under the first column: a tap shows or stows the strip, and a pull up shows
+    /// it and then the keys panel, as a pull on the strip does (INPUT-52 to INPUT-55). Blue on wash while the strip is out.
+    private var shortcutsButton: some View {
+        let open = keyboard.stripShown
+        return WebIcon(name: .shortcuts, size: 21)
+            .foregroundStyle(open ? Theme.blue : Theme.ink)
+            .frame(width: DockMetrics.keyWidth(dockWidth: dockWidth, gutter: gutter), height: DockMetrics.barHeight)
+            .background(open ? Theme.wash : Theme.raised, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line, lineWidth: 1))
+            .contentShape(Rectangle())
+            .onTapGesture {
+                // A tap while the panel is open stows the strip and closes the panel (INPUT-52).
+                withAnimation(Motion.settle) {
                     if keyboard.panelOpen { keyboard.panelOpen = false; keyboard.stripShown = false } else { keyboard.stripShown.toggle() }
                 }
-        }
-        .padding([.top, .horizontal], DockMetrics.padding).padding(.bottom, DockMetrics.padding)
-        .background(Theme.chrome)
-        .overlay(alignment: .top) { Theme.line.frame(height: 1) }
-        .simultaneousGesture(stripDrag.trackingTouch($stripTouch, completed: $stripDone))
-        .onTouchCancelled(stripTouch, completed: $stripDone) { withAnimation(Motion.settle, completionCriteria: .removed) { stripPull = nil; scratchpad.finishPush(by: 0, keyboard: keyboard); if panelPull != nil { panelPull = panelSettled } } completion: { panelPull = nil } }
-        .accessibilityElement(children: .contain)
+            }
+            .stripGestures(self)
+            .accessibilityElement()
+            .accessibilityLabel("Shortcuts")
+            .accessibilityValue(open ? "Expanded" : "Collapsed")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { keyboard.stripShown.toggle() }
+    }
+
+    fileprivate func cancelStripPull() {
+        withAnimation(Motion.settle, completionCriteria: .removed) { stripPull = nil; scratchpad.finishPush(by: 0, keyboard: keyboard); if panelPull != nil { panelPull = panelSettled } } completion: { panelPull = nil }
     }
 
     /// Down from the strip stows it and up from the grip shows it, committing at 40 (INPUT-53); a shorter drag springs back. With the panel
     /// open only its handle resizes it; a drag in its content scrolls the content (INPUT-56).
-    private var stripDrag: some Gesture {
+    fileprivate var stripDrag: some Gesture {
         // Measured on screen: the strip's own coordinates move as it grows or shrinks under the finger.
         DragGesture(minimumDistance: DockMetrics.slop, coordinateSpace: .global)
             .onChanged { value in
@@ -138,20 +167,12 @@ struct InputDock: View {
     }
 }
 
-/// `.dock-grip`: a row as wide as the dock minus the action column, with its drawer's icon in the middle.
-func grip(icon: WebIcon.Name, open: Bool, label: String) -> some View {
-    HStack(spacing: 0) {
-        WebIcon(name: icon, size: 16)
-            .foregroundStyle(open ? Theme.blue : Theme.muted)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .accessibilityElement()
-            .accessibilityLabel(label)
-            .accessibilityValue(open ? "Expanded" : "Collapsed")
-            .accessibilityAddTraits(.isButton)
-        Color.clear.frame(width: DockMetrics.actionWidth)
+private extension View {
+    /// The strip's pull on both of its handles, the strip itself and the Shortcuts button.
+    func stripGestures(_ dock: InputDock) -> some View {
+        simultaneousGesture(dock.stripDrag.trackingTouch(dock.$stripTouch, completed: dock.$stripDone))
+            .onTouchCancelled(dock.stripTouch, completed: dock.$stripDone) { dock.cancelStripPull() }
     }
-    .frame(height: DockMetrics.gripHeight)
 }
 
 /// `.keybar`: the arranged keys in a grid that fills columns first and scrolls sideways, and a fixed Enter column (INPUT-39 to INPUT-43,

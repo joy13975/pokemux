@@ -3,8 +3,9 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// `.scratchpad`: the grip row and, when open, the editor with Send (scratchpad.md "Layout").
-struct ScratchpadLayer: View {
+/// `.scratchpad`: the dock's bottom row. Stowed, a box between the Shortcuts button and the action button shows the draft's first line;
+/// open, the box grows up into the grip and the editor, and the action button grows with it (scratchpad.md "Layout").
+struct ScratchpadLayer<Shortcuts: View>: View {
     @ObservedObject var model: AppModel
     @ObservedObject var settings: Settings
     @ObservedObject var keyboard: KeyboardState
@@ -12,6 +13,7 @@ struct ScratchpadLayer: View {
     let space: CGFloat
     /// The shortcut dock's height above the Scratchpad.
     let dockAbove: CGFloat
+    let shortcuts: Shortcuts
     @State private var pull: CGFloat?
     @State private var editorLink = EditorLink()
     @State private var choosingPhotos = false
@@ -22,52 +24,88 @@ struct ScratchpadLayer: View {
     /// The Scratchpad uses the saved Text size (SCRATCH-26).
     private var fontSize: CGFloat { CGFloat(model.settings.record.typingSize) }
     private var line: CGFloat { fontSize * TerminalCanvasView.leading }
+    /// The dock's height around the editor: the strip above, the grip, and the row's padding.
+    private var around: CGFloat { dockAbove + DockMetrics.gripHeight + 2 * DockMetrics.padding }
     /// SCRATCH-24 and SCRATCH-25: three lines, and the most that still leaves the top bar and two terminal lines above.
-    private var compact: CGFloat { max(0, min(3 * line + 16 + (scratchpad.attachments.isEmpty ? 0 : AttachmentStrip.height), space - dockAbove - DockMetrics.gripHeight)) }
-    private var maximized: CGFloat { max(compact, space - dockAbove - DockMetrics.gripHeight - 2 * (TerminalCanvasView.blockPadding + line)) }
+    private var compact: CGFloat { max(0, min(3 * line + 16 + (scratchpad.attachments.isEmpty ? 0 : AttachmentStrip.height), space - around)) }
+    private var maximized: CGFloat { max(compact, space - around - 2 * (TerminalCanvasView.blockPadding + line)) }
     private var restingHeight: CGFloat {
         switch scratchpad.size { case .stowed: 0; case .compact: compact; case .maximized: maximized }
     }
 
-    var body: some View {
-        // The open options rise above the action button's top (SCRATCH-31).
-        let _ = scratchpad.stops = (compact, maximized)
-        ZStack(alignment: .topTrailing) {
-            // The button is taller than the grip beside it; it takes no layout height, so the dock is only as tall as its grips.
-            actionButton.frame(height: 0, alignment: .top).zIndex(scratchpad.menuOpen ? 1 : 0.5)
-            layer
-        }
-    }
+    private var editorHeight: CGFloat { pull ?? scratchpad.pushedHeight ?? restingHeight }
+    /// The editor shows while the Scratchpad is open or being pulled; stowed, the box is the bar's height and shows the draft's first line.
+    private var showsEditor: Bool { scratchpad.isOpen || pull != nil || scratchpad.pushedHeight != nil }
+    private var boxHeight: CGFloat { showsEditor ? max(DockMetrics.barHeight, DockMetrics.gripHeight + editorHeight) : DockMetrics.barHeight }
 
-    private var layer: some View {
-        VStack(spacing: 0) {
-            grip(icon: .scratchpad, open: scratchpad.isOpen, label: "Scratchpad")
-                .accessibilityHint(["Pull up or press Up to open", "Pull up or press Up to maximize, or down to stow", "Pull down or press Down to shrink"][scratchpad.size == .stowed ? 0 : scratchpad.size == .compact ? 1 : 2])
-                .onTapGesture { if scratchpad.isOpen { scratchpad.stow(keyboard: keyboard) } else { scratchpad.size = .compact } }
-                .gesture(gripDrag.trackingTouch($gripTouch, completed: $gripDone))
-                .onTouchCancelled(gripTouch, completed: $gripDone) { withAnimation(Motion.settle) { pull = nil } }
-            ScratchEditorRow(model: model, keyboard: keyboard, scratchpad: scratchpad, fontSize: fontSize, link: editorLink,
-                             choosingPhotos: $choosingPhotos, choosingFiles: $choosingFiles,
-                             onSwipe: { switch $0 { case .moved(let up): pulled(up: up, vertical: true); case .ended(let up): released(up: up) } })
-                .frame(height: pull ?? scratchpad.pushedHeight ?? restingHeight, alignment: .top)
-                .clipShape(PullClip(clips: pull != nil || scratchpad.pushedHeight != nil || !scratchpad.isOpen))
-                // A layer takes the touches while pulling. Turning hit testing off would disable the text view, and a disabled first responder hides the keyboard.
-                .overlay { if pull != nil || scratchpad.pushedHeight != nil { Color.clear.contentShape(Rectangle()) } }
+    var body: some View {
+        let _ = scratchpad.stops = (compact, maximized)
+        HStack(alignment: .bottom, spacing: DockMetrics.gap) {
+            shortcuts
+            box
+            // The open options rise above the action button's top and over the box (SCRATCH-31).
+            actionButton.zIndex(1)
         }
-        .padding(.horizontal, DockMetrics.padding)
+        .padding(DockMetrics.padding)
         .background(Theme.chrome)
     }
 
-    /// The action button: from the old keyboard toggle's top (30 above the Scratchpad, STYLE-104) down to the editor's bottom, so it is as tall
-    /// as the two grip rows plus the editor.
+    private var box: some View {
+        VStack(spacing: 0) {
+            handle
+            ScratchEditorRow(model: model, keyboard: keyboard, scratchpad: scratchpad, fontSize: fontSize, link: editorLink,
+                             choosingPhotos: $choosingPhotos, choosingFiles: $choosingFiles,
+                             onSwipe: { switch $0 { case .moved(let up): pulled(up: up, vertical: true); case .ended(let up): released(up: up) } })
+                .frame(height: showsEditor ? boxHeight - DockMetrics.gripHeight : 0, alignment: .top)
+                .clipped()
+                // A layer takes the touches while pulling. Turning hit testing off would disable the text view, and a disabled first responder hides the keyboard.
+                .overlay { if pull != nil || scratchpad.pushedHeight != nil { Color.clear.contentShape(Rectangle()) } }
+        }
+        .frame(height: boxHeight, alignment: .top)
+        .background(Theme.paper, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(scratchpad.editing ? Theme.blue : Theme.line, lineWidth: 1))
+    }
+
+    /// The box's top: stowed, the Scratchpad icon and the draft's first line across the bar; open, the grip row with the icon in blue. Both
+    /// open on a tap and pull the Scratchpad (SCRATCH-7 to SCRATCH-19).
+    private var handle: some View {
+        Group {
+            if showsEditor {
+                WebIcon(name: .scratchpad, size: 16).foregroundStyle(Theme.blue).frame(maxWidth: .infinity)
+            } else {
+                HStack(spacing: 8) {
+                    WebIcon(name: .scratchpad, size: 16).foregroundStyle(Theme.muted)
+                    Text(preview ?? "Write here…").font(.mono(fontSize)).foregroundStyle(preview == nil ? Theme.muted : Theme.ink).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 9)
+            }
+        }
+        .frame(height: showsEditor ? DockMetrics.gripHeight : DockMetrics.barHeight)
+        .contentShape(Rectangle())
+        .onTapGesture { if scratchpad.isOpen { scratchpad.stow(keyboard: keyboard) } else { scratchpad.size = .compact } }
+        .gesture(gripDrag.trackingTouch($gripTouch, completed: $gripDone))
+        .onTouchCancelled(gripTouch, completed: $gripDone) { withAnimation(Motion.settle) { pull = nil } }
+        .accessibilityElement()
+        .accessibilityLabel("Scratchpad")
+        .accessibilityValue(scratchpad.isOpen ? "Expanded" : "Collapsed")
+        .accessibilityHint(["Pull up or press Up to open", "Pull up or press Up to maximize, or down to stow", "Pull down or press Down to shrink"][scratchpad.size == .stowed ? 0 : scratchpad.size == .compact ? 1 : 2])
+        .accessibilityAddTraits(.isButton)
+    }
+
+    /// What the stowed box shows of the draft: its first non-empty line, or how many images wait to be sent.
+    private var preview: String? {
+        if let first = scratchpad.text.split(whereSeparator: \.isNewline).first { return String(first) }
+        let images = scratchpad.attachments.count
+        return images == 0 ? nil : images == 1 ? "1 image" : "\(images) images"
+    }
+
+    /// The action button stands as tall as the box beside it, its icon or label within the compact box's height from the bottom.
     private var actionButton: some View {
-        let height = 2 * DockMetrics.gripHeight + (pull ?? scratchpad.pushedHeight ?? restingHeight)
-        return ActionButton(model: model, keyboard: keyboard, scratchpad: scratchpad, itemHeight: min(40, (space - 69) / 5), thumbZone: 2 * DockMetrics.gripHeight + compact,
-                            pastes: { editorLink.view?.paste(nil) }, choosesPhotos: { choosingPhotos = true }, choosesFiles: { choosingFiles = true },
-                            pulled: { pulled(up: $0, vertical: $1) }, released: { released(up: $0) })
-            .frame(width: DockMetrics.actionWidth, height: height)
-            .padding(.trailing, DockMetrics.padding)
-            .offset(y: -(DockMetrics.gripHeight + DockMetrics.padding))
+        ActionButton(model: model, keyboard: keyboard, scratchpad: scratchpad, itemHeight: min(40, (space - 69) / 5), thumbZone: DockMetrics.gripHeight + compact,
+                     pastes: { editorLink.view?.paste(nil) }, choosesPhotos: { choosingPhotos = true }, choosesFiles: { choosingFiles = true },
+                     pulled: { pulled(up: $0, vertical: $1) }, released: { released(up: $0) })
+            .frame(width: DockMetrics.actionWidth, height: boxHeight)
     }
 
     /// SCRATCH-9 to SCRATCH-14: the editor follows the finger within its start state's range and moves one step on a 40 release. The
@@ -92,14 +130,13 @@ struct ScratchpadLayer: View {
     }
 }
 
-/// Clips the editor while it is pulled or stowed (SCRATCH-12); at rest the Send options rise above it unclipped. A shape, not a
-/// conditional modifier, so the text view keeps its identity and focus.
+/// Clips a drawer to its frame while it is pulled. A shape, not a conditional modifier, so the content keeps its identity and focus.
 struct PullClip: Shape {
     let clips: Bool
     func path(in rect: CGRect) -> Path { Path(clips ? rect : rect.insetBy(dx: -1000, dy: -1000)) }
 }
 
-/// `.scratch-editor`: the text box and the 69 wide action column on paper, with a top border that turns blue while editing.
+/// `.scratch-editor`: the attachments and the text, under the grip in the Scratchpad's box.
 private struct ScratchEditorRow: View {
     @ObservedObject var model: AppModel
     @ObservedObject var keyboard: KeyboardState
@@ -116,22 +153,17 @@ private struct ScratchEditorRow: View {
         VStack(spacing: 0) {
             // The action button stands over this column, so the strip stops short of it.
             if !scratchpad.attachments.isEmpty {
-                AttachmentStrip(scratchpad: scratchpad, onFailure: { model.toast($0) }).padding(.trailing, DockMetrics.actionWidth + DockMetrics.gap)
+                AttachmentStrip(scratchpad: scratchpad, onFailure: { model.toast($0) })
             }
-            HStack(spacing: DockMetrics.gap) {
-                ScratchEditor(model: model, keyboard: keyboard, scratchpad: scratchpad, fontSize: fontSize, link: link, onSwipe: onSwipe)
-                    .overlay(alignment: .topLeading) {
-                        if scratchpad.text.isEmpty {
-                            Text("Write here…").font(.mono(fontSize)).foregroundStyle(Theme.muted)
-                                .padding(.vertical, 3 + fontSize * (TerminalCanvasView.leading - 1) / 2).padding(.horizontal, 9).allowsHitTesting(false)
-                        }
+            ScratchEditor(model: model, keyboard: keyboard, scratchpad: scratchpad, fontSize: fontSize, link: link, onSwipe: onSwipe)
+                .overlay(alignment: .topLeading) {
+                    if scratchpad.text.isEmpty {
+                        Text("Write here…").font(.mono(fontSize)).foregroundStyle(Theme.muted)
+                            .padding(.vertical, 3 + fontSize * (TerminalCanvasView.leading - 1) / 2).padding(.horizontal, 9).allowsHitTesting(false)
                     }
-                Color.clear.frame(width: DockMetrics.actionWidth)
-            }
-            .padding(.vertical, DockMetrics.padding)
+                }
+                .padding(.bottom, DockMetrics.padding)
         }
-        .background(Theme.paper)
-        .overlay(alignment: .top) { (scratchpad.editing ? Theme.blue : Theme.line).frame(height: 1) }
         .photosPicker(isPresented: $choosingPhotos, selection: $photos, maxSelectionCount: 10, matching: .images)
         .onChange(of: photos) { _, items in
             guard !items.isEmpty else { return }
