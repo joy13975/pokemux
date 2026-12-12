@@ -256,8 +256,8 @@ private struct AttachmentDrop: DropDelegate {
 }
 
 /// The dock's action button (`DockAction`): a tap sends and enters read mode, hides the keyboard or shows it, whichever the moment calls for.
-/// With the Scratchpad open, a pull up sends and keeps it open, and holding 1 s or dragging 6 sideways opens the options, whose release picks
-/// one (SCRATCH-57 to SCRATCH-68); with it stowed, a pull left presses Enter. The options are icon-only cells in a grid of three columns left of the button, so the finger on it hides none.
+/// With the Scratchpad open, a pull up sends and keeps it open, a pull left sends and enters read mode, and holding 1 s opens the options,
+/// whose release picks one (SCRATCH-57 to SCRATCH-68); with it stowed, a pull left presses Enter. The options are icon-only cells in a grid of three columns left of the button, so the finger on it hides none.
 private struct ActionButton: View {
     @ObservedObject var model: AppModel
     @ObservedObject var keyboard: KeyboardState
