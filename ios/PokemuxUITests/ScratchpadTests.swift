@@ -743,10 +743,10 @@ final class ScratchpadTests: XCTestCase {
     /// keyboard's keys are on screen; with `name`, a screenshot of each sample too.
     private func sampleArrow(_ app: XCUIApplication, shot name: String? = nil, during: () -> Void) -> [(label: String, frame: CGRect, icon: CGRect?, button: CGRect, keys: Bool)] {
         let arrow = app.descendants(matching: .any).matching(identifier: "send-pull-arrow").firstMatch, send = app.buttons["dock-action"]
-        let group = DispatchGroup(); var samples = [(label: String, frame: CGRect, icon: CGRect?, button: CGRect, keys: Bool)]()
+        let group = DispatchGroup(), ended = DispatchSemaphore(value: 0); var samples = [(label: String, frame: CGRect, icon: CGRect?, button: CGRect, keys: Bool)]()
         DispatchQueue.global().async(group: group) {
-            for _ in 0..<24 {
-                Thread.sleep(forTimeInterval: 0.25)
+            // Samples only while the gesture runs: each query takes seconds with the keyboard out.
+            while ended.wait(timeout: .now() + 0.25) == .timedOut {
                 if let seen = try? arrow.snapshot(), let button = try? send.snapshot() {
                     samples.append((seen.label, seen.frame, seen.children.first?.frame, button.frame, app.keyboards.keys.firstMatch.exists))
                     if let name { try? self.shot("\(name)-\(samples.count)") }
@@ -754,6 +754,7 @@ final class ScratchpadTests: XCTestCase {
             }
         }
         during()
+        ended.signal()
         group.wait()
         return samples
     }
