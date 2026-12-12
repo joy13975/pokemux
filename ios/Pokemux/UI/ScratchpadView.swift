@@ -555,7 +555,7 @@ private struct ActionButton: View {
 
     /// What a pull each way does. Down enters read mode while the keyboard is out. Up sends and keeps the Scratchpad open when there is
     /// something to send. Left sends and enters read mode as a tap does, or with nothing to send only enters it; with the Scratchpad
-    /// stowed it presses Enter. Without one, the drag opens the options.
+    /// stowed it presses Enter. Without one, the drag does nothing; only a hold opens the options.
     private func pullAction(_ zone: SendPull.Zone) -> SendPull.Action? {
         let sends = action == .send && scratchpad.canSend(to: model.inputTarget)
         switch zone {

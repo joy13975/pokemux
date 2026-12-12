@@ -33,11 +33,11 @@ enum SendPull {
     enum Mode: Equatable { case none, menu, pull(Zone, Action) }
 
     /// Decided afresh at every move, so the pull follows the finger across a zone's border. A finger in the open options' reach (`inMenu`,
-    /// `optionsHold`) keeps them; otherwise a zone with no pull (`action` nil), a drag sideways, or a hold opens them while the Scratchpad is open.
+    /// `optionsHold`) keeps them; otherwise only a hold opens them, while the Scratchpad is open, and a drag with no pull its way does nothing.
     static func mode(_ translation: CGSize, held: Bool, inMenu: Bool, menuAvailable: Bool, action: (Zone) -> Action?) -> Mode {
         if inMenu { return .menu }
         if let zone = zone(translation), let chosen = action(zone) { return .pull(zone, chosen) }
-        return menuAvailable && (held || hypot(translation.width, translation.height) >= 6) ? .menu : .none
+        return menuAvailable && held ? .menu : .none
     }
 
     /// Whether the open options keep a finger at `point`: anywhere in the smallest convex shape around them and the button, so the way from

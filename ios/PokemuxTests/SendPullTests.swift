@@ -26,18 +26,19 @@ final class SendPullTests: XCTestCase {
 
     func testThePullFollowsTheFingerAcrossTheBorderBetweenZones() {
         XCTAssertEqual(mode(CGSize(width: -40, height: 60)), .pull(.down, .readMode))
-        XCTAssertEqual(mode(CGSize(width: -61, height: 60)), .menu, "past 45° the same drag opens the options")
+        XCTAssertEqual(mode(CGSize(width: -61, height: 60)), .none, "past 45° the same drag is no pull, and only a hold opens the options")
         XCTAssertEqual(mode(CGSize(width: -40, height: 60)), .pull(.down, .readMode), "and back")
         XCTAssertEqual(mode(CGSize(width: -30, height: -40)), .pull(.up, .send), "a drag up is the send pull")
     }
 
     func testTheOptionsAndAPullNeverShowTogether() {
-        XCTAssertEqual(mode(CGSize(width: -40, height: -10)), .menu, "a drag left with no left pull opens the options")
+        XCTAssertEqual(mode(CGSize(width: -40, height: -10)), .none, "a drag left with no left pull does nothing: only a hold opens the options")
+        XCTAssertEqual(mode(CGSize(width: -40, height: -10), held: true), .menu, "a held finger on its way to them keeps them")
         XCTAssertEqual(mode(CGSize(width: -10, height: -80), inMenu: true), .menu, "a finger on its way to or in the options keeps them, whatever its angle")
         XCTAssertEqual(mode(CGSize(width: -10, height: -80)), .pull(.up, .send), "a finger that leaves them upward gets the send pull")
         XCTAssertEqual(mode(CGSize(width: 0, height: 100)), .pull(.down, .readMode), "and one that leaves them downward the down pull")
-        XCTAssertEqual(mode(CGSize(width: 30, height: 0)), .menu, "a drag right opens the options")
-        XCTAssertEqual(mode(.zero, held: true), .menu, "so does holding still")
+        XCTAssertEqual(mode(CGSize(width: 30, height: 0)), .none, "nor does a drag right")
+        XCTAssertEqual(mode(.zero, held: true), .menu, "holding still opens them")
         XCTAssertEqual(mode(.zero), .none)
         XCTAssertEqual(mode(CGSize(width: 40, height: 0), menu: false), .none, "no options while the Scratchpad is closed")
         XCTAssertEqual(mode(CGSize(width: -40, height: 0), menu: false), .pull(.left, .enter), "where a drag left is the Enter pull")
