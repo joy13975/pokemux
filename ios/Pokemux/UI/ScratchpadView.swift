@@ -271,7 +271,8 @@ private struct ActionButton: View {
     /// The Scratchpad grip's pull, which a drag up from the stowed button carries on (SCRATCH-39a).
     let pulled: (_ up: CGFloat, _ vertical: Bool) -> Void
     let released: (_ up: CGFloat) -> Void
-    @State private var armed: Int?
+    /// The option under the finger, enabled or not: its tag names it, and only an enabled one is armed and runs on release.
+    @State private var hovered: Int?
     @State private var holding: Task<Void, Never>?
     @State private var pressed = false
     /// The press stayed still for 1 s, which opens the options.
@@ -354,7 +355,7 @@ private struct ActionButton: View {
             .simultaneousGesture(stowedPull)
             .onTouchCancelled(sendTouch, completed: $sendDone) {
                 // A cancelled press closes the menu and acts on nothing, and a later release over the button does nothing either (SCRATCH-64).
-                holding?.cancel(); scratchpad.menuOpen = false; armed = nil; pressed = false; held = false; pull = nil
+                holding?.cancel(); scratchpad.menuOpen = false; hovered = nil; pressed = false; held = false; pull = nil
                 keyboard.uncoverKeys(resign: false)
                 if pulledUp { pulledUp = false; released(0) }
             }
@@ -412,8 +413,8 @@ private struct ActionButton: View {
 
     /// The name of the option under the finger, left of the options and level with it, so the finger covers neither.
     @ViewBuilder private var tag: some View {
-        if let armed, let frame = itemFrames[armed] {
-            Text(items[armed].title).font(.system(size: 12)).foregroundStyle(Theme.ink).fixedSize().padding(.horizontal, 10).padding(.vertical, 6)
+        if let hovered, let frame = itemFrames[hovered] {
+            Text(items[hovered].title).font(.system(size: 12)).foregroundStyle(items[hovered].enabled ? Theme.ink : Theme.muted).fixedSize().padding(.horizontal, 10).padding(.vertical, 6)
                 .menuSurface()
                 .accessibilityIdentifier("option-tag")
                 .frame(width: 0, height: 0, alignment: .trailing)
@@ -423,7 +424,7 @@ private struct ActionButton: View {
 
     /// An icon alone; the option under the finger is named by `tag`.
     private func cell(_ index: Int) -> some View {
-        let item = items[index], on = armed == index
+        let item = items[index], on = hovered == index && item.enabled
         return Image(systemName: item.icon).font(.system(size: 16, weight: .semibold))
             .foregroundStyle(on ? Color.white : item.enabled ? Theme.ink : Theme.ink.opacity(0.45))
             .frame(width: itemHeight, height: itemHeight)
@@ -449,7 +450,7 @@ private struct ActionButton: View {
                 // A drag that is pulling the Scratchpad up is that pull to the end; its own gesture settles it.
                 guard !pulledUp else { pressed = false; held = false; scratchpad.menuOpen = false; return }
                 let ended = pull, wasOpen = scratchpad.menuOpen, chosen = item(at: value.location)
-                pull = nil; scratchpad.menuOpen = false; armed = nil; pressed = false; held = false
+                pull = nil; scratchpad.menuOpen = false; hovered = nil; pressed = false; held = false
                 if let ended, ended.armed {
                     switch ended.action {
                     case .send: keyboard.uncoverKeys(resign: false); send(pressEnter: true)
@@ -460,7 +461,7 @@ private struct ActionButton: View {
                     return
                 }
                 keyboard.uncoverKeys(resign: false)
-                if ended == nil, wasOpen, let chosen { items[chosen].run() } else if ended == nil, !swallowsTap, sendFrame.contains(value.location) { perform() }
+                if ended == nil, wasOpen, let chosen, items[chosen].enabled { items[chosen].run() } else if ended == nil, !swallowsTap, sendFrame.contains(value.location) { perform() }
             }
     }
 
@@ -472,11 +473,11 @@ private struct ActionButton: View {
         let inMenu = scratchpad.menuOpen && SendPull.optionsHold(touchNow, options: menuFrame, button: sendFrame)
         switch SendPull.mode(drag, held: held, inMenu: inMenu, menuAvailable: scratchpad.isOpen, action: pullAction) {
         case .none:
-            pull = nil; scratchpad.menuOpen = false; armed = nil
+            pull = nil; scratchpad.menuOpen = false; hovered = nil
         case .menu:
-            pull = nil; scratchpad.menuOpen = true; armed = item(at: touchNow)
+            pull = nil; scratchpad.menuOpen = true; hovered = item(at: touchNow)
         case .pull(let zone, let action):
-            scratchpad.menuOpen = false; armed = nil
+            scratchpad.menuOpen = false; hovered = nil
             if zone == .down { coverKeys() }
             pull = SendPull.state(drag, zone: zone, action: action)
         }
@@ -499,7 +500,7 @@ private struct ActionButton: View {
     }
 
     private func item(at point: CGPoint) -> Int? {
-        itemFrames.first { $0.value.contains(point) && items[$0.key].enabled }?.key
+        itemFrames.first { $0.value.contains(point) }?.key
     }
 
     /// A tap, or the accessibility default action.

@@ -629,7 +629,10 @@ final class ScratchpadTests: XCTestCase {
         app.buttons["Scratchpad"].tap()
         let editor = app.textViews["scratch-text"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
-        editor.tap(); editor.typeText("echo stashed_$((6*7))")
+        editor.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        editor.typeText("echo stashed_$((6*7))")
         try choose("Stash", from: try optionFrames(app), app)
         XCTAssertTrue(app.staticTexts["Stashed. Prev scratch brings it back."].waitForExistence(timeout: 3), "a toast says it worked")
         try shot("stash-toast")
@@ -638,31 +641,38 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertEqual(editor.value as? String, "echo stashed_$((6*7))", "Prev scratch brings the stashed draft back")
     }
 
-    /// SCRATCH-77f: an option is an icon alone, and a tag names it only while the finger is on it, left of the options and clear of the finger.
+    /// SCRATCH-77f: an option is an icon alone, and a tag names it only while the finger is on it, left of the options and clear of the
+    /// finger; a disabled option gets its tag too.
     func testAnOptionIsNamedByATagOnlyWhileTheFingerIsOnIt() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         app.buttons["Scratchpad"].tap()
         XCTAssertTrue(app.textViews["scratch-text"].waitForExistence(timeout: 5))
         let frames = try optionFrames(app), send = app.buttons["dock-action"]
-        let target = try XCTUnwrap(frames["Photo library"]), optionsLeft = frames.values.map(\.minX).min() ?? 0
+        let photos = try XCTUnwrap(frames["Photo library"]), next = try XCTUnwrap(frames["Next scratch"])
+        let optionsLeft = frames.values.map(\.minX).min() ?? 0
         let tags = app.descendants(matching: .any).matching(identifier: "option-tag")
         let held = CGPoint(x: send.frame.midX, y: send.frame.midY)
-        var named: (count: Int, label: String, frame: CGRect)?, afterwards = -1
-        try MultiTouch.play([MultiTouch.Finger(down: held, moves: [(held, 1.2), (CGPoint(x: target.midX, y: target.midY), 1.8), (CGPoint(x: target.midX, y: target.midY), 3.4), (CGPoint(x: 20, y: send.frame.minY + 10), 4.2)], lift: 5.4)]) {
-            // The finger slides between its points, so it rests on the option from 1.8 s to 3.4 s and has left it by 4.2 s.
-            Thread.sleep(forTimeInterval: 2.6)
-            try? shot("option-tag")
-            if tags.count > 0 { named = (tags.count, tags.firstMatch.label, tags.firstMatch.frame) }
-            Thread.sleep(forTimeInterval: 2.0)
+        func centre(_ frame: CGRect) -> CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
+        var seen = [(label: String, frame: CGRect)?](), afterwards = -1
+        // The finger slides between its points: it rests on Photos from 1.8 s to 3.4 s, on Next scratch (disabled, as a fresh tab has no
+        // history) from 3.8 s to 5.0 s, and has left the options by 5.8 s.
+        try MultiTouch.play([MultiTouch.Finger(down: held, moves: [(held, 1.2), (centre(photos), 1.8), (centre(photos), 3.4), (centre(next), 3.8),
+                                                                   (centre(next), 5.0), (CGPoint(x: 20, y: send.frame.minY + 10), 5.8)], lift: 6.8)]) {
+            for wait in [2.6, 1.8] {
+                Thread.sleep(forTimeInterval: wait)
+                seen.append(tags.count == 1 ? (tags.firstMatch.label, tags.firstMatch.frame) : nil)
+            }
+            Thread.sleep(forTimeInterval: 1.8)
             afterwards = tags.count
         }
-        let tag = try XCTUnwrap(named, "a tag names the option under the finger")
-        XCTAssertEqual(tag.count, 1)
-        XCTAssertEqual(tag.label, "Photos")
-        XCTAssertLessThanOrEqual(tag.frame.maxX, optionsLeft, "the tag stands left of the options: \(tag.frame) against \(frames)")
-        XCTAssertEqual(tag.frame.midY, target.midY, accuracy: 3, "level with the option it names")
-        XCTAssertEqual(afterwards, 0, "no tag once the finger has left the option")
-        XCTAssertLessThanOrEqual(target.width, 44, "an option is an icon alone, not a labelled cell")
+        let onPhotos = try XCTUnwrap(seen.first ?? nil, "a tag names the option under the finger")
+        XCTAssertEqual(onPhotos.label, "Photos")
+        XCTAssertLessThanOrEqual(onPhotos.frame.maxX, optionsLeft, "the tag stands left of the options: \(onPhotos.frame) against \(frames)")
+        XCTAssertEqual(onPhotos.frame.midY, photos.midY, accuracy: 3, "level with the option it names")
+        let onNext = try XCTUnwrap(seen.last ?? nil, "a disabled option is named too")
+        XCTAssertEqual(onNext.label, "Next scratch")
+        XCTAssertEqual(afterwards, 0, "no tag once the finger has left the options")
+        XCTAssertLessThanOrEqual(photos.width, 44, "an option is an icon alone, not a labelled cell")
     }
 
     /// SCRATCH-61c: a finger that leaves the open options downward gets the down pull back, with its arrow, and releasing it enters read mode.
