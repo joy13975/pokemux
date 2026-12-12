@@ -112,7 +112,7 @@ final class KeysPanelTests: XCTestCase {
     /// The panel holds the whole library under its handle row, with no tabs; a library key sends at once, and Add saves a key shortcut onto
     /// the strip or a text shortcut that pastes its text and presses Enter (INPUT-66, INPUT-109).
     func testTheLibraryAddsAKeyShortcutAndATextShortcutThatPressesEnter() throws {
-        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE", customizations: "{}")
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         Fixture.showShortcuts(app)
         let esc = app.buttons["key-Esc"]
         let strip = esc.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -162,7 +162,7 @@ final class KeysPanelTests: XCTestCase {
     /// Holding a strip key starts arranging: keys wiggle with a remove badge, the panel opens with Done, a library key dragged onto a strip
     /// key takes its place, and Done ends it (INPUT-110).
     func testHoldingAKeyArrangesTheStripFromTheLibrary() throws {
-        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE", customizations: "{}")
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         Fixture.showShortcuts(app)
         app.buttons["key-Esc"].press(forDuration: 1)
         XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 3), "holding a key opens the panel to arrange the strip")
