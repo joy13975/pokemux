@@ -66,13 +66,14 @@ struct ScratchpadLayer<Shortcuts: View>: View {
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(scratchpad.editing ? Theme.blue : Theme.line, lineWidth: 1))
     }
 
-    /// The box's top: stowed, the Scratchpad icon and the draft's first line across the bar; open, the grip row with the icon in blue. Both
+    /// The box's top: stowed, the Scratchpad icon and the draft's first line across the bar; open, the grip row with a grab bar. Both
     /// pull the Scratchpad (SCRATCH-9 to SCRATCH-19); a tap opens a stowed one to write in and stows an open one.
     private var handle: some View {
         // A container, not a Group: a Group would hand the gesture to each branch, and the swap a pull makes would cancel it.
         ZStack {
             if showsEditor {
-                WebIcon(name: .scratchpad, size: 16).foregroundStyle(Theme.blue).frame(maxWidth: .infinity)
+                // A grab bar, as on a system sheet: the row is a handle, and an icon there told nothing.
+                Capsule().fill(Theme.muted).frame(width: 36, height: 5).frame(maxWidth: .infinity)
             } else {
                 HStack(spacing: 8) {
                     WebIcon(name: .scratchpad, size: 16).foregroundStyle(Theme.muted)
