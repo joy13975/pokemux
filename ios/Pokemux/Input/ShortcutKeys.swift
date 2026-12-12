@@ -1,13 +1,19 @@
 import Foundation
 
-/// The shortcut strip's keys, custom shortcuts, and their rules (input.md INPUT-40, INPUT-43, INPUT-67, INPUT-74).
+/// The shortcut strip's keys, the library and its custom shortcuts, and their rules (input.md INPUT-40, INPUT-43, INPUT-67, INPUT-74, INPUT-109).
 enum ShortcutKeys {
+    /// A library key: a default or panel key, or a custom shortcut. Its id is what the strip saves (INPUT-109).
     struct Key: Equatable, Identifiable {
-        var key: String
-        var label: String
-        var id: String
-        init(_ key: String) { self.key = key; label = key; id = "default-\(key)" }
-        init(shortcut: Customizations.Shortcut) { key = shortcut.key; label = shortcut.name; id = "custom-\(shortcut.id)" }
+        let id: String
+        let label: String
+        let content: Customizations.Shortcut.Content
+        init(_ key: String) { id = "default-\(key)"; label = key; content = .key(key) }
+        init(shortcut: Customizations.Shortcut) { id = Self.customId(shortcut.id); label = shortcut.name; content = shortcut.content }
+
+        static func customId(_ id: String) -> String { "custom-\(id)" }
+        var custom: Bool { id.hasPrefix(Self.customId("")) }
+        /// The key or chord it sends; nil for a text shortcut.
+        var key: String? { if case .key(let key) = content { key } else { nil } }
     }
 
     /// `defaultKeyGroups` in index.html.
@@ -64,10 +70,14 @@ enum ShortcutKeys {
         return result + [0, 1, 2].filter { !result.contains($0) }
     }
 
-    /// The strip's groups: the defaults in saved order, then the custom shortcuts as a last group.
-    static func groups(saved: [[String]]?, custom: [Customizations.Shortcut]) -> [[Key]] {
-        var groups = order(saved: saved).map { defaults[$0].map(Key.init) }
-        if !custom.isEmpty { groups.append(custom.map(Key.init(shortcut:))) }
-        return groups
+    /// Every key there is: the default strip keys, the panel keys, then the custom shortcuts (INPUT-109).
+    static func library(_ record: Customizations) -> [Key] {
+        (defaults.flatMap { $0 } + panelKeys).map(Key.init) + record.customShortcuts.map(Key.init(shortcut:))
+    }
+
+    /// The strip's keys in the order the user arranged; a deleted shortcut's id is skipped.
+    static func strip(_ record: Customizations) -> [Key] {
+        let byId = Dictionary(library(record).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return record.stripIds.compactMap { byId[$0] }
     }
 }

@@ -24,9 +24,9 @@ struct SettingsDialog: View {
                 slider("Text size", value: Double(record.typingSize), range: 10...22, step: 1, shown: "\(record.typingSize)px") { value in
                     settings.update { $0.typingSize = Int(value) }
                 }
-                toggle("Block text selection", isOn: record.blockSelection) { value in settings.update { $0.blockSelection = value } }
-                toggle("Reset to text size when keyboard closes", isOn: record.restoreOverview) { value in settings.update { $0.restoreOverview = value } }
-                toggle("Confirm Ctrl-C", isOn: record.confirmInterrupt) { value in settings.update { $0.confirmInterrupt = value } }
+                CheckboxRow(title: "Block text selection", isOn: record.blockSelection) { value in settings.update { $0.blockSelection = value } }
+                CheckboxRow(title: "Reset to text size when keyboard closes", isOn: record.restoreOverview) { value in settings.update { $0.restoreOverview = value } }
+                CheckboxRow(title: "Confirm Ctrl-C", isOn: record.confirmInterrupt) { value in settings.update { $0.confirmInterrupt = value } }
 
                 heading("TUI scrolling")
                 slider("Sensitivity", value: record.scrollSensitivity, range: 0.5...4, step: 0.25, shown: "\(record.scrollSensitivity.formatted())×") { value in
@@ -57,7 +57,12 @@ struct SettingsDialog: View {
                 }
                 ForEach(0..<5, id: \.self) { slot in
                     let current = record.floatingFunctionList[slot]
-                    let custom = record.customShortcuts.map { ("key:\($0.key)", "\($0.name) · \($0.key)") } + record.customSnippets.map { ("snippet:\($0.id)", "Snippet · \($0.name)") }
+                    let custom = record.customShortcuts.map { shortcut in
+                        switch shortcut.content {
+                        case .key(let key): ("key:\(key)", "\(shortcut.name) · \(key)")
+                        case .text: ("snippet:\(shortcut.id)", "Text · \(shortcut.name)")
+                        }
+                    }
                     let options = Self.functions.map { ($0.value, $0.title) } + custom
                     select("Function \(slot + 1)", value: current, options: options + (options.contains { $0.0 == current } ? [] : [(current, "Removed action")])) { value in
                         settings.update {
@@ -74,23 +79,6 @@ struct SettingsDialog: View {
     private func heading(_ title: String) -> some View {
         Text(title).font(.system(size: 11)).foregroundStyle(Theme.muted).padding(.top, 20).padding(.bottom, 4)
             .accessibilityAddTraits(.isHeader)
-    }
-
-    /// A label that fills the row and a 24 × 24 checkbox 12 to its right, 16 above (STYLE-86).
-    private func toggle(_ title: String, isOn: Bool, set: @escaping (Bool) -> Void) -> some View {
-        Button { set(!isOn) } label: {
-            HStack(spacing: 12) {
-                Text(title).font(.system(size: 13)).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-                RoundedRectangle(cornerRadius: 5).fill(isOn ? Theme.action : Theme.paper).frame(width: 24, height: 24)
-                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(isOn ? Theme.blue : Theme.line, lineWidth: 1))
-                    .overlay { if isOn { Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(.white) } }
-            }
-            .frame(minHeight: 44)
-        }
-        .padding(.top, 16)
-        .accessibilityElement(children: .ignore).accessibilityLabel(title)
-        .accessibilityValue(isOn ? "On" : "Off").accessibilityAddTraits(.isButton)
     }
 
     private func slider(_ title: String, value: Double, range: ClosedRange<Double>, step: Double, shown: String, set: @escaping (Double) -> Void) -> some View {
@@ -125,5 +113,28 @@ struct SettingsDialog: View {
             .accessibilityLabel(title).accessibilityValue(options.first { $0.0 == value }?.1 ?? value)
         }
         .padding(.top, 16)
+    }
+}
+
+/// A label that fills the row and a 24 × 24 checkbox 12 to its right, 16 above (STYLE-86).
+struct CheckboxRow: View {
+    let title: String
+    let isOn: Bool
+    let set: (Bool) -> Void
+
+    var body: some View {
+        Button { set(!isOn) } label: {
+            HStack(spacing: 12) {
+                Text(title).font(.system(size: 13)).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                RoundedRectangle(cornerRadius: 5).fill(isOn ? Theme.action : Theme.paper).frame(width: 24, height: 24)
+                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(isOn ? Theme.blue : Theme.line, lineWidth: 1))
+                    .overlay { if isOn { Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(.white) } }
+            }
+            .frame(minHeight: 44)
+        }
+        .padding(.top, 16)
+        .accessibilityElement(children: .ignore).accessibilityLabel(title)
+        .accessibilityValue(isOn ? "On" : "Off").accessibilityAddTraits(.isButton)
     }
 }

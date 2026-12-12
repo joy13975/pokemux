@@ -629,7 +629,7 @@ final class ScratchpadTests: XCTestCase {
         app.buttons["Scratchpad"].tap()
         let editor = app.textViews["scratch-text"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
-        editor.tap()
+        app.buttons["dock-action"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         editor.typeText("echo stashed_$((6*7))")

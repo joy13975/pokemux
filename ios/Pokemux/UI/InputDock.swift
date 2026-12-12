@@ -10,8 +10,8 @@ enum DockMetrics {
     /// Keys stretch so whole columns fill the dock's inner width (styling.md STYLE-108).
     static func keyWidth(dockWidth: CGFloat, gutter: CGFloat) -> CGFloat {
         let width = dockWidth - 2 * (gutter + padding)
-        let columns = (width / (minKeyWidth + gap)).rounded(.up)
-        return (width - (columns - 1) * gap) / columns
+        let columns = max(1, (width / (minKeyWidth + gap)).rounded(.up))
+        return max(0, (width - (columns - 1) * gap) / columns)
     }
 }
 
@@ -154,7 +154,8 @@ func grip(icon: WebIcon.Name, open: Bool, label: String) -> some View {
     .frame(height: DockMetrics.gripHeight)
 }
 
-/// `.keybar`: the key groups in a grid that fills columns first and scrolls sideways, and a fixed Enter column (INPUT-39 to INPUT-43).
+/// `.keybar`: the arranged keys in a grid that fills columns first and scrolls sideways, and a fixed Enter column (INPUT-39 to INPUT-43,
+/// INPUT-109).
 struct ShortcutStrip: View {
     @ObservedObject var model: AppModel
     @ObservedObject var keyboard: KeyboardState
@@ -164,25 +165,26 @@ struct ShortcutStrip: View {
     let gutter: CGFloat
     @State private var moreKeys = false
 
-    /// The saved group order, then the custom shortcuts as a last group.
-    private var keys: [ShortcutKeys.Key] {
-        ShortcutKeys.groups(saved: settings.record.groupOrder, custom: settings.record.customShortcuts).flatMap { $0 }
-    }
-
     var body: some View {
         GeometryReader { proxy in
             let keyWidth = DockMetrics.keyWidth(dockWidth: proxy.size.width + 2 * (gutter + DockMetrics.padding), gutter: gutter)
+            let keys = ShortcutKeys.strip(settings.record)
             HStack(spacing: DockMetrics.gap) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHGrid(rows: Array(repeating: GridItem(.fixed(keyHeight), spacing: DockMetrics.gap), count: rows), spacing: DockMetrics.gap) {
-                        ForEach(keys) { key in KeyCap(model: model, keyboard: keyboard, key: key, width: keyWidth, height: keyHeight) }
+                        ForEach(Array(keys.enumerated()), id: \.element.id) { index, key in
+                            KeyCap(model: model, keyboard: keyboard, key: key, width: keyWidth, height: keyHeight, place: .strip(index))
+                        }
                     }
                     .onGeometryChange(for: Bool.self) { geometry in
                         geometry.frame(in: .named("strip")).maxX > proxy.size.width - DockMetrics.actionWidth - DockMetrics.gap + 3
                     } action: { moreKeys = $0 }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    // A key dropped past the last one goes last.
+                    .onDrop(of: [.plainText], delegate: KeyDrop(keyboard: keyboard, settings: settings, index: keys.count))
                 }
                 .overlay(alignment: .trailing) { if moreKeys { moreKeysCue } }
-                KeyCap(model: model, keyboard: keyboard, key: ShortcutKeys.Key("Enter"), width: DockMetrics.actionWidth, height: proxy.size.height)
+                KeyCap(model: model, keyboard: keyboard, key: ShortcutKeys.Key("Enter"), width: DockMetrics.actionWidth, height: proxy.size.height, place: nil)
             }
             .coordinateSpace(name: "strip")
         }
@@ -200,48 +202,155 @@ struct ShortcutStrip: View {
     }
 }
 
-/// One key of the strip or the panel: Mac symbols for Tab, the modifiers and Del, names for the rest, a chord as its modifier symbols then
-/// its base key, and a custom shortcut by its name, cut with an ellipsis (INPUT-43).
+/// One key of the strip or the library: Mac symbols for Tab, the modifiers and Del, names for the rest, a chord as its modifier symbols
+/// then its base key, and a custom shortcut by its name, cut with an ellipsis (INPUT-43). Holding a strip or library key starts arranging
+/// the strip; while arranging, keys wiggle, drag onto the strip, a strip key has a remove badge and a custom one opens its form (INPUT-110).
 struct KeyCap: View {
+    enum Place: Equatable { case strip(Int), library }
+
     @ObservedObject var model: AppModel
     @ObservedObject var keyboard: KeyboardState
     let key: ShortcutKeys.Key
     let width: CGFloat
     let height: CGFloat
+    /// Where the key sits; nil for Enter, which is never arranged.
+    let place: Place?
+
+    private var arranging: Bool { keyboard.arranging && place != nil }
+    private var badged: Bool { arranging && (place != .library || key.custom) }
 
     var body: some View {
-        let isCustom = key.id.hasPrefix("custom-")
-        let mode = Modifier(rawValue: key.key).flatMap { keyboard.modifiers.mode($0) }
-        Button { press() } label: {
-            label.frame(width: width, height: height).modifier(KeyChrome(mode: mode, danger: key.key == "Ctrl-C"))
+        let mode = key.key.flatMap(Modifier.init(rawValue:)).flatMap { keyboard.modifiers.mode($0) }
+        let button = Button { arranging ? edit() : press() } label: {
+            // A badge takes the key's top-left corner while arranging; the label centers in the room beside it.
+            label.padding(.leading, badged ? 14 : 0).frame(width: width, height: height).modifier(KeyChrome(mode: mode, danger: key.key == "Ctrl-C"))
         }
-        .buttonStyle(.plain).disabled(!model.connected).opacity(model.connected ? 1 : 0.45)
+        Group {
+            if place == nil { button.buttonStyle(.plain) }
+            else { button.buttonStyle(TapPress(hold: { withAnimation(Motion.settle) { keyboard.arranging = true } }, lifts: arranging)) }
+        }
+        .disabled(!model.connected && !arranging).opacity(model.connected || arranging ? 1 : 0.45)
         .accessibilityLabel(key.label)
-        .accessibilityIdentifier(isCustom ? "shortcut-\(key.label)" : "key-\(key.key)")
+        .accessibilityIdentifier((place == .library ? "library-" : "") + (key.custom ? "shortcut-\(key.label)" : "key-\(key.key ?? "")"))
+        .modifier(Arranging(on: arranging, key: key, place: place, keyboard: keyboard, settings: model.settings))
     }
 
-    /// The web client's `sendKey`: a modifier key cycles its modifier; any other key goes out with the armed modifiers in front.
     private func press() {
-        if let modifier = Modifier(rawValue: key.key) { keyboard.modifiers.tap(modifier); return }
-        model.inputTarget?.send(.key(InputRouting.key(key.key, modifiers: keyboard.modifiers.consume())))
+        keyboard.press(key).forEach { model.inputTarget?.send($0) }
+        // A text shortcut tapped in the panel closes it, as inserting a snippet did (INPUT-63).
+        if key.key == nil, place == .library { keyboard.panelOpen = false }
+    }
+
+    private func edit() {
+        guard key.custom else { return }
+        model.dialog = .shortcutForm(id: String(key.id.dropFirst(ShortcutKeys.Key.customId("").count)))
     }
 
     @ViewBuilder private var label: some View {
-        if key.label != key.key {
-            Text(key.label).font(.mono(12)).lineLimit(1).truncationMode(.tail)
-        } else if case .chord(let modifiers, let base) = ShortcutKeys.parts(of: key.key) {
+        if let name = key.key, key.label == name, case .chord(let modifiers, let base) = ShortcutKeys.parts(of: name) {
             HStack(spacing: 2) {
                 ForEach(modifiers, id: \.self) { icon($0.rawValue) }
                 Text(base).font(.mono(12))
             }
-        } else if WebIcon.keyPaths[key.key] != nil || Modifier(rawValue: key.key) != nil {
-            icon(key.key)
+        } else if let name = key.key, key.label == name, WebIcon.keyPaths[name] != nil || Modifier(rawValue: name) != nil {
+            icon(name)
         } else {
-            Text(key.key).font(.mono(12)).lineLimit(1)
+            Text(key.label).font(.mono(12)).lineLimit(1).truncationMode(.tail)
         }
     }
 
     private func icon(_ name: String) -> some View { WebIcon(name: .key(name), size: 18, lineWidth: name == "Shift" ? 2 : 1.8) }
+}
+
+/// While arranging: the key wiggles and lifts into a drag; a strip key takes drops and has a remove badge; a custom key has an edit badge.
+private struct Arranging: ViewModifier {
+    let on: Bool
+    let key: ShortcutKeys.Key
+    let place: KeyCap.Place?
+    @ObservedObject var keyboard: KeyboardState
+    @ObservedObject var settings: Settings
+
+    func body(content: Content) -> some View {
+        if on {
+            content
+                .overlay(alignment: .topLeading) {
+                    if case .strip = place { badge("xmark", "Remove \(key.label)") { withAnimation(Motion.settle) { settings.update { $0.unplace(key.id) } } } }
+                    else if key.custom { badge("pencil", "Edit \(key.label)", action: nil) }
+                }
+                .phaseAnimator([-1.5, 1.5]) { view, angle in view.rotationEffect(.degrees(angle)) } animation: { _ in .easeInOut(duration: 0.12) }
+                .onDrag {
+                    keyboard.dragging = key.id
+                    return NSItemProvider(object: "pokemux-key:\(key.id)" as NSString)
+                }
+                .onDrop(of: [.plainText], delegate: KeyDrop(keyboard: keyboard, settings: settings, index: { if case .strip(let index) = place { index } else { nil } }()))
+        } else {
+            content
+        }
+    }
+
+    /// A 16 pt round badge 2 pt inside the key's top-left corner, in a 28 pt touch area that stays inside the key: one that overhung the
+    /// key lost taps in the strip's first column.
+    private func badge(_ icon: String, _ label: String, action: (() -> Void)?) -> some View {
+        let mark = Image(systemName: icon).font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.chrome)
+            .frame(width: 16, height: 16).background(Theme.muted, in: Circle()).padding(2).frame(width: 28, height: 28, alignment: .topLeading)
+        return Group {
+            if let action {
+                Button(action: action) { mark.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(label)
+            } else {
+                mark.allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+/// Fires on a tap gesture, which fails once the finger travels, so a drag that carries the button along with it (the panel's handle) fires
+/// nothing, as Button's own tracking would. A 0.5 s `hold` runs instead of the tap. `lifts` leaves only the tap, so nothing competes with
+/// a drag lift.
+struct TapPress: PrimitiveButtonStyle {
+    var hold: (() -> Void)? = nil
+    var lifts = false
+
+    func makeBody(configuration: Configuration) -> some View { Pressable(configuration: configuration, hold: hold, lifts: lifts) }
+
+    private struct Pressable: View {
+        let configuration: Configuration
+        let hold: (() -> Void)?
+        let lifts: Bool
+        @State private var pressed = false
+
+        var body: some View {
+            if lifts {
+                configuration.label.onTapGesture { configuration.trigger() }
+            } else {
+                configuration.label
+                    .opacity(pressed ? 0.7 : 1)
+                    .onTapGesture { configuration.trigger() }
+                    .onLongPressGesture(minimumDuration: hold == nil ? .infinity : 0.5, perform: { hold?() }) { pressed = $0 }
+            }
+        }
+    }
+}
+
+/// A key dragged over a strip key takes that key's place and the rest shift, as app icons do; over a library key it does nothing.
+private struct KeyDrop: DropDelegate {
+    let keyboard: KeyboardState
+    let settings: Settings
+    /// The strip position this target stands for; nil for a library key.
+    let index: Int?
+
+    func validateDrop(info: DropInfo) -> Bool { keyboard.dragging != nil }
+
+    func dropEntered(info: DropInfo) {
+        guard let id = keyboard.dragging, let index else { return }
+        withAnimation(Motion.settle) { settings.update { $0.place(id, at: index) } }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: index == nil ? .cancel : .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        keyboard.dragging = nil
+        return index != nil
+    }
 }
 
 /// `.key`, `.key.active`, `.key.locked` and `.key.danger` (STYLE-110 to STYLE-113).
