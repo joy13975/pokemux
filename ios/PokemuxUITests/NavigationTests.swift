@@ -114,7 +114,7 @@ final class NavigationTests: XCTestCase {
         Fixture.hideKeyboard(app)
 
         app.buttons["Scratchpad"].tap()
-        Fixture.showKeyboard(app)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         openByLongSwipe()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3), "the Scratchpad's keyboard steps aside too")
         try shot("drawer-scratch-open")

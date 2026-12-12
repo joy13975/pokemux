@@ -90,10 +90,13 @@ struct InputDock: View {
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelFrame = $0 }
                     .padding(.bottom, 4)
             }
-            ShortcutStrip(model: model, keyboard: keyboard, settings: settings, rows: rows, keyHeight: keyHeight, gutter: gutter)
-                .frame(height: stripHeight, alignment: .top)
-                .frame(height: shownHeight, alignment: .top)
-                .clipped()
+            // A stowed strip is not there at all: clipped to nothing, its keys would still take touches over the row below.
+            if shownHeight > 0 {
+                ShortcutStrip(model: model, keyboard: keyboard, settings: settings, rows: rows, keyHeight: keyHeight, gutter: gutter)
+                    .frame(height: stripHeight, alignment: .top)
+                    .frame(height: shownHeight, alignment: .top)
+                    .clipped()
+            }
         }
         .padding(.horizontal, DockMetrics.padding)
         // The gap above the strip opens with it, so a stowed strip takes no height at all.

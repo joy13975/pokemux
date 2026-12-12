@@ -83,29 +83,27 @@ final class KeysPanelTests: XCTestCase {
     func testDraggingTheStripDownPastItsMinimumPushesTheScratchpadClosed() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         Fixture.showShortcuts(app)
-        app.buttons["Scratchpad"].tap()
+        Fixture.openScratchpad(app)
         let editor = app.textViews["scratch-text"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 3))
         let compact = editor.frame.height
-        let grip = app.buttons["Shortcuts"]
-        let strip = Double(app.buttons["key-Esc"].frame.height) * 2 + 2 + 20
         let lock = NSLock(); var heights = [CGFloat]()
         let sampled = DispatchGroup()
         DispatchQueue.global().async(group: sampled) {
             for _ in 0..<14 { Thread.sleep(forTimeInterval: 0.2); let h = editor.frame.height; lock.lock(); heights.append(h); lock.unlock() }
         }
-        // 28 pt past the minimum: the editor is shorter while held and springs back on release.
-        let start = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        // 28 pt past the minimum: the editor is shorter while held and springs back on release. The drags start on the strip: the
+        // Shortcuts button sits at the bottom edge, with no room below it for the push.
+        let start = app.buttons["key-Esc"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 74 + 28)), withVelocity: .slow, thenHoldForDuration: 1.5)
         sampled.wait()
         lock.lock(); let held = heights; lock.unlock()
         XCTAssertTrue(held.contains { abs($0 - (compact - 28)) < 14 }, "the editor follows the finger down once the strip is stowed: compact \(compact), \(held)")
         Thread.sleep(forTimeInterval: 1)
         XCTAssertEqual(editor.frame.height, compact, accuracy: 3, "under 40 past the minimum springs back")
-        _ = strip
         // A long drag closes it.
-        let again = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
-        again.press(forDuration: 0.1, thenDragTo: again.withOffset(CGVector(dx: 0, dy: 74 + 120)))
+        Fixture.showShortcuts(app)
+        let again = app.buttons["key-Esc"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        again.press(forDuration: 0.1, thenDragTo: again.withOffset(CGVector(dx: 0, dy: 74 + 80)))
         XCTAssertTrue(editor.waitForNonExistence(timeout: 4) || editor.frame.height < 5, "past 40 beyond the minimum the Scratchpad closes")
     }
 

@@ -113,7 +113,7 @@ struct TabStrip: View {
             Text(tabLabel(tab.title)).lineLimit(1)
             if unread { Circle().fill(Theme.amber).frame(width: 6, height: 6).accessibilityLabel("Unread notification") }
         }
-        .font(.system(size: 11, weight: selected ? .semibold : .regular))
+        .font(.system(size: 13, weight: selected ? .semibold : .regular))
         .foregroundStyle(selected ? Theme.ink : Theme.muted)
         .padding(.horizontal, 12)
         .frame(minHeight: 45)

@@ -56,6 +56,14 @@ enum Fixture {
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the Keyboard toggle must hide the keyboard")
     }
 
+    /// Opens the Scratchpad without the keyboard, as a short pull up on it does; a tap would bring the keyboard up for it (SCRATCH-19a).
+    static func openScratchpad(_ app: XCUIApplication) {
+        let box = app.buttons["Scratchpad"], start = box.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -60)))
+        XCTAssertTrue(app.textViews["scratch-text"].waitForExistence(timeout: 3), "a pull up opens the Scratchpad")
+        XCTAssertEqual(box.value as? String, "Expanded")
+    }
+
     /// A long swipe right from the screen's left edge area opens the sidebar (navigation.md NAV-5).
     static func openSidebar(_ app: XCUIApplication) {
         let window = app.windows.firstMatch

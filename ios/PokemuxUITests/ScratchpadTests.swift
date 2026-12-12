@@ -67,13 +67,9 @@ final class ScratchpadTests: XCTestCase {
 
         box.tap()
         let editor = app.textViews["scratch-text"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "a tap on the stowed box opens the Scratchpad to type in")
         XCTAssertEqual(box.value as? String, "Expanded")
-        XCTAssertFalse(app.keyboards.firstMatch.exists, "opening the Scratchpad does not bring the keyboard up (SCRATCH-6)")
         XCTAssertEqual(action.frame.minY, box.frame.minY, accuracy: 0.5, "the action button grows to the top of the open box")
-        XCTAssertEqual(action.frame.maxY, row[2].maxY, accuracy: 0.5, "and keeps its bottom where the thumb is")
-        editor.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         editor.typeText("first line\nsecond")
         try shot("dock-open")
         box.tap()
@@ -85,7 +81,6 @@ final class ScratchpadTests: XCTestCase {
     func testTappingAThumbnailShowsItLargerAndOnlyTheCrossRemovesIt() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         app.buttons["Scratchpad"].tap()
-        app.buttons["dock-action"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         UIPasteboard.general.items = [0.2, 0.6].map { [UTType.png.identifier: solid($0)] }
         pasteIntoEditor(app)
@@ -111,7 +106,6 @@ final class ScratchpadTests: XCTestCase {
     func testPastedImagesWaitAsThumbnailsThatRemoveReorderScrollAndSend() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         app.buttons["Scratchpad"].tap()
-        app.buttons["dock-action"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         let shades: [CGFloat] = [0.1, 0.25, 0.4, 0.55, 0.7, 0.85, 1.0, 0.0]
         UIPasteboard.general.items = shades.map { [UTType.png.identifier: solid($0)] }
@@ -151,7 +145,6 @@ final class ScratchpadTests: XCTestCase {
     func testAMislabelledImageBesideAnotherAndWordsIsSentWhole() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         app.buttons["Scratchpad"].tap()
-        app.buttons["dock-action"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         let jpeg = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).jpegData(withCompressionQuality: 0.8) { UIColor.red.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 40, height: 40)) }
         UIPasteboard.general.items = [[UTType.png.identifier: jpeg], [UTType.png.identifier: solid(0.4)], [UTType.utf8PlainText.identifier: "mixed-media-words"]]
@@ -198,8 +191,8 @@ final class ScratchpadTests: XCTestCase {
     func testATapOnTheScratchpadTextBringsTheKeyboardUp() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         let editor = app.textViews["scratch-text"]
-        app.buttons["Scratchpad"].tap()
-        XCTAssertTrue(editor.waitForExistence(timeout: 3) && editor.isHittable)
+        Fixture.openScratchpad(app)
+        XCTAssertTrue(editor.isHittable)
         Thread.sleep(forTimeInterval: 1)
         // A coordinate tap: the element's own tap scrolls it to visible first and sometimes taps nothing for a view this near the screen's bottom edge.
         editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
@@ -240,8 +233,7 @@ final class ScratchpadTests: XCTestCase {
             XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "a pull down puts the keyboard away")
             Thread.sleep(forTimeInterval: 1)
         }
-        grip.tap()
-        XCTAssertTrue(editor.waitForExistence(timeout: 3))
+        Fixture.openScratchpad(app)
         readMode()
         XCTAssertFalse(editor.isHittable, "read mode folds the Scratchpad")
 
@@ -290,16 +282,15 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the button put the keyboard away")
         XCTAssertEqual(action.label, "Show keyboard")
 
-        app.buttons["Scratchpad"].tap()
+        Fixture.openScratchpad(app)
         let editor = app.textViews["scratch-text"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 5))
         XCTAssertEqual(action.label, "Show keyboard", "an open Scratchpad with nothing written still offers the keyboard")
         action.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "with the Scratchpad open the button brings the keyboard up for its editor")
         Thread.sleep(forTimeInterval: 1); editor.typeText("echo action_$((6*7))")
         XCTAssertEqual(action.label, "Send", "written text is what the button sends, keyboard out or not")
-        let open = action.frame, keyboardSlot = app.buttons["Scratchpad"].frame
-        XCTAssertLessThan(open.minY, keyboardSlot.minY, "the button reaches up beside both grips to where the keyboard button was")
+        let open = action.frame
+        XCTAssertEqual(open.minY, app.buttons["Scratchpad"].frame.minY, accuracy: 0.5, "the button reaches up to the top of the open Scratchpad")
         try shot("action-1-send")
         editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20))
         XCTAssertEqual(action.label, "Hide keyboard", "the text is gone and the keyboard is still out")
@@ -389,8 +380,7 @@ final class ScratchpadTests: XCTestCase {
     func testPullingTheGripFollowsTheFingerUpToTheLargeViewAndBackDown() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         let grip = app.buttons["Scratchpad"], editor = app.textViews["scratch-text"]
-        grip.tap()
-        XCTAssertTrue(editor.waitForExistence(timeout: 3))
+        Fixture.openScratchpad(app)
         let compact = editor.frame.height
         func pull(_ dy: CGFloat) -> [CGFloat] {
             let start = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
@@ -413,9 +403,8 @@ final class ScratchpadTests: XCTestCase {
     /// A vertical swipe inside the text resizes like the grip when the text fits (SCRATCH-14a).
     func testASwipeInsideTheTextThatFitsResizesLikeTheGrip() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
-        app.buttons["Scratchpad"].tap()
+        Fixture.openScratchpad(app)
         let editor = app.textViews["scratch-text"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 3))
         let compact = editor.frame.height
         func swipe(_ dy: CGFloat) -> [CGFloat] {
             let start = editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy < 0 ? 0.9 : 0.1))
@@ -437,7 +426,6 @@ final class ScratchpadTests: XCTestCase {
     func testTextThatScrollsScrollsBeforeASwipeResizes() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         app.buttons["Scratchpad"].tap()
-        Fixture.showKeyboard(app)
         let editor = app.textViews["scratch-text"]
         XCTAssertTrue(editor.waitForExistence(timeout: 3))
         editor.tap()
@@ -464,8 +452,7 @@ final class ScratchpadTests: XCTestCase {
     func testOnePullFromStowedFollowsTheFingerToTheLargeView() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         let grip = app.buttons["Scratchpad"], editor = app.textViews["scratch-text"]
-        grip.tap()
-        XCTAssertTrue(editor.waitForExistence(timeout: 3))
+        Fixture.openScratchpad(app)
         let compact = editor.frame.height
         grip.tap()
         XCTAssertTrue(editor.waitForNonExistence(timeout: 3) || editor.frame.height < 5, "a tap stows it")
@@ -483,7 +470,6 @@ final class ScratchpadTests: XCTestCase {
         Fixture.showShortcuts(app)
         app.buttons["Scratchpad"].tap()
         XCTAssertTrue(app.textViews["scratch-text"].waitForExistence(timeout: 3))
-        app.buttons["dock-action"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         let send = app.buttons["dock-action"]
@@ -523,11 +509,7 @@ final class ScratchpadTests: XCTestCase {
     private func pullCoversKeys(terminal: Bool) throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         let editor = app.textViews["scratch-text"], send = app.buttons["dock-action"]
-        if !terminal {
-            app.buttons["Scratchpad"].tap()
-            XCTAssertTrue(editor.waitForExistence(timeout: 3))
-        }
-        send.tap()
+        if terminal { send.tap() } else { app.buttons["Scratchpad"].tap() }
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         let resting = send.frame
@@ -560,7 +542,6 @@ final class ScratchpadTests: XCTestCase {
         app.buttons["Scratchpad"].tap()
         let editor = app.textViews["scratch-text"], send = app.buttons["dock-action"]
         XCTAssertTrue(editor.waitForExistence(timeout: 3))
-        send.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         editor.typeText("echo tap_$((6*7))")
@@ -581,7 +562,6 @@ final class ScratchpadTests: XCTestCase {
         app.buttons["Scratchpad"].tap()
         let editor = app.textViews["scratch-text"], send = app.buttons["dock-action"]
         XCTAssertTrue(editor.waitForExistence(timeout: 3))
-        send.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         editor.typeText("echo up_$((6*7))")
@@ -612,7 +592,6 @@ final class ScratchpadTests: XCTestCase {
         app.buttons["Scratchpad"].tap()
         let editor = app.textViews["scratch-text"], send = app.buttons["dock-action"]
         XCTAssertTrue(editor.waitForExistence(timeout: 3))
-        send.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         editor.typeText("echo left_$((6*7))")
@@ -637,7 +616,6 @@ final class ScratchpadTests: XCTestCase {
         app.buttons["Scratchpad"].tap()
         let editor = app.textViews["scratch-text"], send = app.buttons["dock-action"]
         XCTAssertTrue(editor.waitForExistence(timeout: 3))
-        send.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         editor.typeText("echo slant")
@@ -658,7 +636,6 @@ final class ScratchpadTests: XCTestCase {
         app.buttons["Scratchpad"].tap()
         let editor = app.textViews["scratch-text"], send = app.buttons["dock-action"]
         XCTAssertTrue(editor.waitForExistence(timeout: 3))
-        send.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         editor.typeText("echo held")
@@ -675,7 +652,6 @@ final class ScratchpadTests: XCTestCase {
         app.buttons["Scratchpad"].tap()
         let editor = app.textViews["scratch-text"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
-        app.buttons["dock-action"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         editor.typeText("echo stashed_$((6*7))")
@@ -691,8 +667,7 @@ final class ScratchpadTests: XCTestCase {
     /// finger; a disabled option gets its tag too.
     func testAnOptionIsNamedByATagOnlyWhileTheFingerIsOnIt() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
-        app.buttons["Scratchpad"].tap()
-        XCTAssertTrue(app.textViews["scratch-text"].waitForExistence(timeout: 5))
+        Fixture.openScratchpad(app)
         let frames = try optionFrames(app), send = app.buttons["dock-action"]
         let photos = try XCTUnwrap(frames["Photo library"]), next = try XCTUnwrap(frames["Next scratch"])
         let optionsLeft = frames.values.map(\.minX).min() ?? 0
@@ -727,7 +702,6 @@ final class ScratchpadTests: XCTestCase {
         app.buttons["Scratchpad"].tap()
         let send = app.buttons["dock-action"]
         XCTAssertTrue(app.textViews["scratch-text"].waitForExistence(timeout: 3))
-        send.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         let samples = sampleArrow(app) {
@@ -803,10 +777,9 @@ final class ScratchpadTests: XCTestCase {
     private func pullGripWithKeyboard(terminalKeyboard: Bool) throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         let grip = app.buttons["Scratchpad"], editor = app.textViews["scratch-text"]
-        if terminalKeyboard { app.buttons["dock-action"].tap(); XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5)) }
-        grip.tap()
-        XCTAssertTrue(editor.waitForExistence(timeout: 3))
-        if !terminalKeyboard { app.buttons["dock-action"].tap() }
+        // A tap on the stowed box gives the editor the keyboard; a pull leaves it with the terminal.
+        if terminalKeyboard { app.buttons["dock-action"].tap(); XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5)); Fixture.openScratchpad(app) }
+        else { grip.tap() }
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         let compact = editor.frame.height, gripBefore = grip.frame.midY
@@ -827,9 +800,8 @@ final class ScratchpadTests: XCTestCase {
     func testThePasteOptionInsertsTextOrAttachesImages() throws {
         UIPasteboard.general.items = []
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
-        app.buttons["Scratchpad"].tap()
+        Fixture.openScratchpad(app)
         let editor = app.textViews["scratch-text"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 5))
         func paste() throws {
             // The Scratchpad grows when a thumbnail joins it, which moves Send and the options with it.
             try choose("Paste", from: try optionFrames(app), app)
@@ -865,8 +837,7 @@ final class ScratchpadTests: XCTestCase {
     /// Photos and Files are Send options too: each opens its picker.
     func testThePhotosAndFilesOptionsOpenTheirPickers() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
-        app.buttons["Scratchpad"].tap()
-        XCTAssertTrue(app.textViews["scratch-text"].waitForExistence(timeout: 5))
+        Fixture.openScratchpad(app)
         for (option, picker) in [("Photo library", "Photos picker"), ("Files", "Files picker")] {
             try choose(option, from: try optionFrames(app), app)
             let cancel = app.buttons["Cancel"]
@@ -880,9 +851,8 @@ final class ScratchpadTests: XCTestCase {
     /// A maximized Scratchpad leaves no room above the action button, so the options stand over its editor, wholly beside the button and on screen.
     func testMaximizedTheOptionsStandOverTheEditorBesideTheActionButton() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
-        app.buttons["Scratchpad"].tap()
+        Fixture.openScratchpad(app)
         let editor = app.textViews["scratch-text"], send = app.buttons["dock-action"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 5))
         try choose("Expand scratchpad", from: try optionFrames(app), app)
         Thread.sleep(forTimeInterval: 1)
         let frames = try optionFrames(app, shot: "scratch-maximized-menu")
@@ -901,11 +871,9 @@ final class ScratchpadTests: XCTestCase {
         let editor = app.textViews["scratch-text"]
         try shot("scratch-0-stowed")
         app.buttons["Scratchpad"].tap()
-        XCTAssertTrue(editor.waitForExistence(timeout: 3) && editor.isHittable, "the grip opens the Scratchpad")
-        XCTAssertFalse(app.keyboards.firstMatch.exists, "opening the Scratchpad does not open the keyboard")
+        XCTAssertTrue(editor.waitForExistence(timeout: 3) && editor.isHittable, "a tap opens the Scratchpad")
 
-        app.buttons["dock-action"].tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "with the Scratchpad open the toggle focuses its editor")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "a tap opens the Scratchpad with the keyboard for its editor")
         UIPasteboard.general.string = "clear; echo scratch_sent_$((6*7))"
         pasteIntoEditor(app)
         XCTAssertEqual(editor.value as? String, "clear; echo scratch_sent_$((6*7))", "text paste stays in the draft")

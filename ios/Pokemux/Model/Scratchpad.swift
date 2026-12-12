@@ -130,6 +130,14 @@ final class Scratchpad: ObservableObject {
         size = .stowed
     }
 
+    /// A tap on the stowed Scratchpad opens it to write in: the keyboard comes up for the editor, taken over from the terminal if the
+    /// terminal had it (SCRATCH-19a).
+    func compose(keyboard: KeyboardState) {
+        size = .compact
+        keyboard.wanted = false
+        editing = true
+    }
+
     /// One step up or down, as a pull or an arrow key moves it (SCRATCH-13, SCRATCH-16).
     func step(up: Bool, keyboard: KeyboardState) {
         switch (size, up) {

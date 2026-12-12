@@ -67,9 +67,10 @@ struct ScratchpadLayer<Shortcuts: View>: View {
     }
 
     /// The box's top: stowed, the Scratchpad icon and the draft's first line across the bar; open, the grip row with the icon in blue. Both
-    /// open on a tap and pull the Scratchpad (SCRATCH-7 to SCRATCH-19).
+    /// pull the Scratchpad (SCRATCH-9 to SCRATCH-19); a tap opens a stowed one to write in and stows an open one.
     private var handle: some View {
-        Group {
+        // A container, not a Group: a Group would hand the gesture to each branch, and the swap a pull makes would cancel it.
+        ZStack {
             if showsEditor {
                 WebIcon(name: .scratchpad, size: 16).foregroundStyle(Theme.blue).frame(maxWidth: .infinity)
             } else {
@@ -83,7 +84,7 @@ struct ScratchpadLayer<Shortcuts: View>: View {
         }
         .frame(height: showsEditor ? DockMetrics.gripHeight : DockMetrics.barHeight)
         .contentShape(Rectangle())
-        .onTapGesture { if scratchpad.isOpen { scratchpad.stow(keyboard: keyboard) } else { scratchpad.size = .compact } }
+        .onTapGesture { if scratchpad.isOpen { scratchpad.stow(keyboard: keyboard) } else { scratchpad.compose(keyboard: keyboard) } }
         .gesture(gripDrag.trackingTouch($gripTouch, completed: $gripDone))
         .onTouchCancelled(gripTouch, completed: $gripDone) { withAnimation(Motion.settle) { pull = nil } }
         .accessibilityElement()

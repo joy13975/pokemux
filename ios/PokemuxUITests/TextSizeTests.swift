@@ -59,8 +59,7 @@ final class TextSizeTests: XCTestCase {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         let file = "/tmp/pmx/cols-open.txt"
         try? FileManager.default.removeItem(atPath: file)
-        app.buttons["Scratchpad"].tap()
-        XCTAssertTrue(app.textViews["scratch-text"].waitForExistence(timeout: 3))
+        Fixture.openScratchpad(app)
         let window = app.windows.firstMatch
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.3)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.3)))
         app.buttons["Settings"].tap()
