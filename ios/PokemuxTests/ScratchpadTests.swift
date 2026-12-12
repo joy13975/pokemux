@@ -255,6 +255,17 @@ final class ScratchpadTabTests: XCTestCase {
         XCTAssertEqual(pad.text, "beta")
     }
 
+    /// Stash keeps the draft as the previous entry without sending it, and leaves the editor empty; Prev scratch brings it back.
+    func testStashMovesTheDraftIntoTheHistoryWithoutSendingIt() {
+        let pad = fresh()
+        pad.show(tab: "a"); pad.text = "for later"
+        pad.stash()
+        XCTAssertEqual(pad.text, "", "the editor is empty")
+        XCTAssertTrue(pad.history.canBrowse(by: -1))
+        pad.browse(by: -1)
+        XCTAssertEqual(pad.text, "for later", "the stashed draft is the previous entry")
+    }
+
     func testEachTabKeepsItsOwnHistoryAndAttachments() async {
         let pad = fresh()
         let target = SlowTarget(); target.releaseAtOnce = true

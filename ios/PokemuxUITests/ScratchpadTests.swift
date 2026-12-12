@@ -106,7 +106,7 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertTrue(last.waitForNonExistence(timeout: 3), "removing one leaves seven")
         XCTAssertEqual(try shade(first), after[1] * 1, accuracy: 0.03, "the second moved up to lead")
 
-        app.buttons["dock-action"].tap()
+        pullUpToSend(app)
         XCTAssertTrue(first.waitForNonExistence(timeout: 20), "a delivered send clears the strip")
         try shot("attach-3-sent")
     }
@@ -121,7 +121,7 @@ final class ScratchpadTests: XCTestCase {
         UIPasteboard.general.items = [[UTType.png.identifier: jpeg], [UTType.png.identifier: solid(0.4)], [UTType.utf8PlainText.identifier: "mixed-media-words"]]
         pasteIntoEditor(app)
         XCTAssertTrue(app.descendants(matching: .any)["attachment-2"].waitForExistence(timeout: 5))
-        app.buttons["dock-action"].tap()
+        pullUpToSend(app)
         XCTAssertTrue(app.descendants(matching: .any)["attachment-1"].waitForNonExistence(timeout: 20), "a delivered send clears the strip")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'matching content type'")).firstMatch.exists, "no refusal")
         try shot("attach-4-mislabelled")
@@ -269,17 +269,23 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertEqual(action.label, "Hide keyboard", "the text is gone and the keyboard is still out")
     }
 
-    private static let optionLabels = ["Prev scratch", "Next scratch", "Photo library", "Files", "Paste", "Expand scratchpad", "Send without Enter", "Send and press Enter"]
+    /// Sends the draft with a pull up on the action button, which leaves the Scratchpad and the keyboard as they are (SCRATCH-61c).
+    private func pullUpToSend(_ app: XCUIApplication) {
+        let start = app.buttons["dock-action"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -90)), withVelocity: .slow, thenHoldForDuration: 0.5)
+    }
 
-    /// Rests a finger on Send until the options are up, measures each option and shoots the screen, then lifts over the terminal, because a
-    /// release over Send would send the draft (SCRATCH-63).
+    private static let optionLabels = ["Prev scratch", "Next scratch", "Stash", "Photo library", "Files", "Paste", "Expand scratchpad", "Send without Enter", "Send and press Enter"]
+
+    /// Rests a finger on Send until the options are up, measures each option and shoots the screen, then lifts over the editor beside Send,
+    /// because a release over Send would send the draft (SCRATCH-63) and a pull up would too (SCRATCH-61c).
     private func optionFrames(_ app: XCUIApplication, shot name: String? = nil) throws -> [String: CGRect] {
         let send = app.buttons["dock-action"]
         var frames = [String: CGRect]()
-        // The finger waits on Send until the options have opened, then leaves straight up past them, which has no pull, so the release
+        // The finger waits on Send until the options have opened, then leaves to the left under them, which has no pull, so the release
         // acts on nothing (SCRATCH-61c, SCRATCH-63).
         let held = CGPoint(x: send.frame.midX, y: send.frame.midY)
-        try MultiTouch.play([MultiTouch.Finger(down: held, moves: [(held, 3), (CGPoint(x: held.x, y: 60), 4.4)], lift: 4.5)]) {
+        try MultiTouch.play([MultiTouch.Finger(down: held, moves: [(held, 3), (CGPoint(x: 20, y: send.frame.minY + 10), 4.4)], lift: 4.5)]) {
             Thread.sleep(forTimeInterval: 2)
             frames = Dictionary(uniqueKeysWithValues: Self.optionLabels.map { label in let option = app.descendants(matching: .any)[label].firstMatch; return (label, option.exists ? option.frame : .zero) })
             if let name { try? shot(name) }
@@ -447,7 +453,7 @@ final class ScratchpadTests: XCTestCase {
         // A short pull leaves the keyboard.
         drag(24, hold: 0.1)
         XCTAssertTrue(app.keyboards.firstMatch.exists, "a pull under 40 pt leaves the keyboard")
-        XCTAssertFalse(app.otherElements["scratch-options"].exists || app.staticTexts["Paste"].exists, "a drag down never opens the options")
+        XCTAssertFalse(app.descendants(matching: .any)["Paste"].exists, "a drag down never opens the options")
 
         // A long one: while held the arrow is there and armed; released, the keyboard goes.
         let resting = send.frame
@@ -505,41 +511,20 @@ final class ScratchpadTests: XCTestCase {
         }
     }
 
-    /// SCRATCH-61b, SCRATCH-61c: a drag left on Send with a draft shows the arrow coming out of Send's leading edge, clear of the finger.
-    /// Under 20% of the shorter side it sends nothing; past it, releasing sends the draft and folds the keyboard, the Scratchpad and the
-    /// shortcut strip.
-    func testADragLeftOnSendSendsTheDraftAndEntersReadModeWithAnArrowThatShowsTheProgress() throws {
+    /// SCRATCH-39a: a tap on Send sends the draft with Enter and enters read mode: the keyboard, the Scratchpad and the shortcut strip fold.
+    func testATapOnSendSendsTheDraftAndEntersReadMode() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         Fixture.showShortcuts(app)
         app.buttons["Scratchpad"].tap()
-        let editor = app.textViews["scratch-text"]
+        let editor = app.textViews["scratch-text"], send = app.buttons["dock-action"]
         XCTAssertTrue(editor.waitForExistence(timeout: 3))
-        let send = app.buttons["dock-action"]
         send.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
-        editor.typeText("echo swipe_$((6*7))")
+        editor.typeText("echo tap_$((6*7))")
         XCTAssertEqual(send.label, "Send")
-        let editorFrame = editor.frame, sendFrame = send.frame
-        let window = app.windows.firstMatch.frame
-        let threshold = 0.2 * min(window.width, window.height)
-        func drag(_ dx: CGFloat, hold: TimeInterval) {
-            let start = send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: -dx, dy: 0)), withVelocity: .slow, thenHoldForDuration: hold)
-        }
-
-        drag(threshold * 0.5, hold: 0.1)
-        XCTAssertEqual(editor.value as? String, "echo swipe_$((6*7))", "a drag short of the threshold sends nothing")
-        XCTAssertTrue(app.keyboards.firstMatch.exists)
-        XCTAssertFalse(app.staticTexts["Paste"].exists, "a drag left never opens the options")
-
-        let samples = sampleArrow(app) { drag(threshold * 1.8, hold: 2.0) }
-        let arrow = try XCTUnwrap(samples.last(where: { $0.label == "Send and read" }), "the arrow shows while the pull is held: \(samples)")
-        let icon = try XCTUnwrap(arrow.icon, "the arrow carries its icon")
-        XCTAssertLessThanOrEqual(icon.maxX, sendFrame.minX, "the arrow comes out of Send's leading edge, its icon clear of the button: icon \(icon), Send \(sendFrame)")
-        XCTAssertTrue(icon.minX > editorFrame.minX && icon.minY >= editorFrame.minY - 3 && icon.maxY <= editorFrame.maxY + 3, "and stands inside the text area \(editorFrame): \(icon)")
+        send.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard folds")
-        XCTAssertFalse(app.descendants(matching: .any)["send-pull-arrow"].exists, "the arrow goes with the release")
         XCTAssertFalse(editor.isHittable, "the Scratchpad folds")
         XCTAssertEqual(app.buttons["Shortcuts"].value as? String, "Collapsed", "the shortcut strip folds")
         app.buttons["Scratchpad"].tap()
@@ -547,8 +532,9 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertEqual(editor.value as? String, "", "the delivered draft is gone")
     }
 
-    /// SCRATCH-61c: the direction chooses the pull, within 45° of left. A drag up and to the left at 27° above left is the send pull, where it used to open the options.
-    func testADragWithin45DegreesOfLeftIsTheSendPull() throws {
+    /// SCRATCH-61c: a pull up on Send with a draft shows the arrow above Send, clear of the finger. Under 40 pt it sends nothing; past it,
+    /// releasing sends the draft and leaves the Scratchpad and the keyboard open.
+    func testAPullUpOnSendSendsTheDraftAndKeepsTheScratchpadOpenWithAnArrowThatShowsTheProgress() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         app.buttons["Scratchpad"].tap()
         let editor = app.textViews["scratch-text"], send = app.buttons["dock-action"]
@@ -556,13 +542,47 @@ final class ScratchpadTests: XCTestCase {
         send.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
-        editor.typeText("echo diagonal")
-        func drag(_ dx: CGFloat, _ dy: CGFloat, hold: TimeInterval) {
+        editor.typeText("echo up_$((6*7))")
+        func drag(_ dy: CGFloat, hold: TimeInterval) {
             let start = send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: dx, dy: dy)), withVelocity: .slow, thenHoldForDuration: hold)
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)), withVelocity: .slow, thenHoldForDuration: hold)
         }
-        let shallow = sampleArrow(app) { drag(-120, -60, hold: 2.0) }
-        XCTAssertTrue(shallow.contains { $0.label == "Send and read" }, "a drag 27° above left is the send pull: \(shallow)")
+
+        drag(-24, hold: 0.1)
+        XCTAssertEqual(editor.value as? String, "echo up_$((6*7))", "a pull short of 40 pt sends nothing")
+        XCTAssertFalse(app.descendants(matching: .any)["Paste"].exists, "a drag up never opens the options")
+
+        let samples = sampleArrow(app) { drag(-90, hold: 2.0) }
+        let arrow = try XCTUnwrap(samples.last(where: { $0.label == "Send and keep open" }), "the arrow shows while the pull is held: \(samples)")
+        let icon = try XCTUnwrap(arrow.icon, "the arrow carries its icon")
+        XCTAssertLessThanOrEqual(icon.maxY, arrow.button.minY, "the arrow comes out of Send's top edge, its icon clear of the finger: icon \(icon), Send \(arrow.button)")
+        XCTAssertTrue((arrow.button.minX...arrow.button.maxX).contains(icon.midX), "and points straight up from Send: icon \(icon), Send \(arrow.button)")
+        wait(for: [expectation(for: NSPredicate(format: "value == %@", ""), evaluatedWith: editor)], timeout: 5)
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard stays")
+        XCTAssertTrue(editor.isHittable, "and so does the Scratchpad")
+        XCTAssertFalse(app.descendants(matching: .any)["send-pull-arrow"].exists, "the arrow goes with the release")
+    }
+
+    /// SCRATCH-61c: a drag left on Send is no pull. The options open, no arrow shows, and a release over nothing sends nothing.
+    func testADragLeftOnSendOpensTheOptionsWithoutAnArrow() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        app.buttons["Scratchpad"].tap()
+        let editor = app.textViews["scratch-text"], send = app.buttons["dock-action"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 3))
+        send.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        editor.typeText("echo left")
+        let held = CGPoint(x: send.frame.midX, y: send.frame.midY)
+        var options = false, arrow = true
+        try MultiTouch.play([MultiTouch.Finger(down: held, moves: [(CGPoint(x: held.x - 120, y: held.y), 0.6)], lift: 3)]) {
+            Thread.sleep(forTimeInterval: 1.5)
+            options = app.descendants(matching: .any)["Paste"].exists
+            arrow = app.descendants(matching: .any)["send-pull-arrow"].exists
+        }
+        XCTAssertTrue(options, "a drag left opens the options")
+        XCTAssertFalse(arrow, "and shows no arrow")
+        XCTAssertEqual(editor.value as? String, "echo left", "a release over nothing sends nothing")
     }
 
     /// SCRATCH-61c: the arrow points straight along its pull however the finger slants; only its faint shadow follows the slant.
@@ -575,19 +595,18 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         editor.typeText("echo slant")
-        let threshold = 0.2 * min(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height)
         let samples = sampleArrow(app, shot: "slant") {
             let start = send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: -0.75 * threshold, dy: -0.375 * threshold)), withVelocity: .slow, thenHoldForDuration: 1.5)
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: -20, dy: -30)), withVelocity: .slow, thenHoldForDuration: 1.5)
         }
         let held = try XCTUnwrap(samples.last, "the arrow shows: \(samples)")
         let icon = try XCTUnwrap(held.icon, "the arrow carries its icon")
-        XCTAssertEqual(held.label, "Send and read")
-        XCTAssertEqual(icon.midY, held.frame.midY, accuracy: 2, "the icon lies on the arrow's level middle, not up the slant: icon \(icon), arrow \(held.frame)")
-        XCTAssertEqual(editor.value as? String, "echo slant", "a drag short of the threshold sends nothing")
+        XCTAssertEqual(held.label, "Send and keep open")
+        XCTAssertEqual(icon.midX, held.button.midX, accuracy: 2, "the icon lies straight up from where the finger began, not along the slant: icon \(icon), Send \(held.button)")
+        XCTAssertEqual(editor.value as? String, "echo slant", "a pull short of 40 pt sends nothing")
     }
 
-    /// SCRATCH-61c: once the options are out the pull arrow stays away, even where the finger, on its way to them, lies nearer left than up.
+    /// SCRATCH-61c: once the options are out the pull arrow stays away, even where the finger, on its way to them, lies nearer up than left.
     func testHoldingOpenTheOptionsKeepsThePullArrowAway() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         app.buttons["Scratchpad"].tap()
@@ -597,14 +616,53 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         editor.typeText("echo held")
-        let samples = sampleArrow(app) {
-            let start = send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            // 56° from up, the left pull's angle and far past its threshold, ending on Send without Enter in the options' bottom row.
-            start.press(forDuration: 1.5, thenDragTo: start.withOffset(CGVector(dx: -150, dy: -100)), withVelocity: .slow, thenHoldForDuration: 1.0)
-        }
+        let frames = try optionFrames(app)
+        let samples = sampleArrow(app) { try? choose("Send without Enter", from: frames, app) }
         XCTAssertTrue(samples.isEmpty, "no arrow while the options are out: \(samples)")
-        XCTAssertTrue(app.keyboards.firstMatch.exists, "the release ran the option, not the send-and-read pull, so the keyboard stays")
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "the release ran the option, not the send pull, so the keyboard stays")
         wait(for: [expectation(for: NSPredicate(format: "value == %@", ""), evaluatedWith: editor)], timeout: 5)  // Send without Enter delivered the draft
+    }
+
+    /// Stash keeps the draft in the history without sending it, empties the editor and says so; Prev scratch brings it back.
+    func testTheStashOptionKeepsTheDraftForLaterWithoutSendingIt() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        app.buttons["Scratchpad"].tap()
+        let editor = app.textViews["scratch-text"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        editor.tap(); editor.typeText("echo stashed_$((6*7))")
+        try choose("Stash", from: try optionFrames(app), app)
+        XCTAssertTrue(app.staticTexts["Stashed. Prev scratch brings it back."].waitForExistence(timeout: 3), "a toast says it worked")
+        try shot("stash-toast")
+        XCTAssertEqual(editor.value as? String, "", "the editor is empty")
+        try choose("Prev scratch", from: try optionFrames(app), app)
+        XCTAssertEqual(editor.value as? String, "echo stashed_$((6*7))", "Prev scratch brings the stashed draft back")
+    }
+
+    /// SCRATCH-77f: an option is an icon alone, and a tag names it only while the finger is on it, left of the options and clear of the finger.
+    func testAnOptionIsNamedByATagOnlyWhileTheFingerIsOnIt() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        app.buttons["Scratchpad"].tap()
+        XCTAssertTrue(app.textViews["scratch-text"].waitForExistence(timeout: 5))
+        let frames = try optionFrames(app), send = app.buttons["dock-action"]
+        let target = try XCTUnwrap(frames["Photo library"]), optionsLeft = frames.values.map(\.minX).min() ?? 0
+        let tags = app.descendants(matching: .any).matching(identifier: "option-tag")
+        let held = CGPoint(x: send.frame.midX, y: send.frame.midY)
+        var named: (count: Int, label: String, frame: CGRect)?, afterwards = -1
+        try MultiTouch.play([MultiTouch.Finger(down: held, moves: [(held, 1.2), (CGPoint(x: target.midX, y: target.midY), 1.8), (CGPoint(x: target.midX, y: target.midY), 3.4), (CGPoint(x: 20, y: send.frame.minY + 10), 4.2)], lift: 5.4)]) {
+            // The finger slides between its points, so it rests on the option from 1.8 s to 3.4 s and has left it by 4.2 s.
+            Thread.sleep(forTimeInterval: 2.6)
+            try? shot("option-tag")
+            if tags.count > 0 { named = (tags.count, tags.firstMatch.label, tags.firstMatch.frame) }
+            Thread.sleep(forTimeInterval: 2.0)
+            afterwards = tags.count
+        }
+        let tag = try XCTUnwrap(named, "a tag names the option under the finger")
+        XCTAssertEqual(tag.count, 1)
+        XCTAssertEqual(tag.label, "Photos")
+        XCTAssertLessThanOrEqual(tag.frame.maxX, optionsLeft, "the tag stands left of the options: \(tag.frame) against \(frames)")
+        XCTAssertEqual(tag.frame.midY, target.midY, accuracy: 3, "level with the option it names")
+        XCTAssertEqual(afterwards, 0, "no tag once the finger has left the option")
+        XCTAssertLessThanOrEqual(target.width, 44, "an option is an icon alone, not a labelled cell")
     }
 
     /// SCRATCH-61c: a finger that leaves the open options downward gets the down pull back, with its arrow, and releasing it enters read mode.
@@ -624,26 +682,32 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "and releasing it enters read mode")
     }
 
-    /// SCRATCH-61b: with nothing to send a drag left still enters read mode, with the read-mode icon, and sends nothing.
-    func testADragLeftWithNothingToSendEntersReadMode() throws {
+    /// SCRATCH-61c: with the Scratchpad stowed, a pull left on the button shows the Enter arrow left of it and, past 40 pt, presses Enter in the
+    /// terminal: the command typed there runs. A shorter pull presses nothing.
+    func testAPullLeftOnTheStowedButtonPressesEnter() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
-        Fixture.showShortcuts(app)
-        app.buttons["Scratchpad"].tap()
-        let editor = app.textViews["scratch-text"], send = app.buttons["dock-action"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 3))
+        let send = app.buttons["dock-action"]
         send.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
-        XCTAssertEqual(send.label, "Hide keyboard", "an empty draft leaves nothing to send")
-        let threshold = 0.2 * min(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height)
-        let samples = sampleArrow(app) {
+        let marker = "/tmp/pmx-enter-\(UUID().uuidString)"
+        app.typeText("touch \(marker)")
+        func drag(_ dx: CGFloat, hold: TimeInterval) {
             let start = send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: -1.8 * threshold, dy: 0)), withVelocity: .slow, thenHoldForDuration: 2.0)
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)), withVelocity: .slow, thenHoldForDuration: hold)
         }
-        XCTAssertTrue(samples.contains { $0.label == "Read mode" }, "the arrow says what the pull does: \(samples)")
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard folds")
-        XCTAssertFalse(editor.isHittable, "the Scratchpad folds")
-        XCTAssertEqual(app.buttons["Shortcuts"].value as? String, "Collapsed", "the shortcut strip folds")
+        drag(-24, hold: 0.1)
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker), "a pull short of 40 pt presses nothing")
+
+        let samples = sampleArrow(app, shot: "enter") { drag(-90, hold: 2.0) }
+        let arrow = try XCTUnwrap(samples.last(where: { $0.label == "Press Enter" }), "the arrow shows while the pull is held: \(samples)")
+        let icon = try XCTUnwrap(arrow.icon, "the arrow carries its icon")
+        XCTAssertLessThanOrEqual(icon.maxX, arrow.button.minX, "the arrow comes out of the button's leading edge, its icon clear of the finger: icon \(icon), button \(arrow.button)")
+        let ran = expectation(for: NSPredicate { _, _ in FileManager.default.fileExists(atPath: marker) }, evaluatedWith: nil)
+        wait(for: [ran], timeout: 5)
+        try? FileManager.default.removeItem(atPath: marker)
+        XCTAssertEqual(app.buttons["Scratchpad"].value as? String, "Collapsed", "the Scratchpad stays stowed")
     }
 
     /// SCRATCH-61c: a pull up from the stowed button shows the arrow above it with the Scratchpad icon, and the arrow is gone with the release.
@@ -743,7 +807,7 @@ final class ScratchpadTests: XCTestCase {
 
         UIPasteboard.general.items = []
         app.buttons["attachment-remove-1"].tap()
-        app.buttons["dock-action"].tap()
+        pullUpToSend(app)
         let emptied = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == ''"), object: editor)
         XCTAssertEqual(XCTWaiter().wait(for: [emptied], timeout: 10), .completed, "sending empties the draft, so the next test starts clean")
     }
@@ -796,10 +860,10 @@ final class ScratchpadTests: XCTestCase {
         pasteIntoEditor(app)
         XCTAssertEqual(editor.value as? String, "clear; echo scratch_sent_$((6*7))", "text paste stays in the draft")
         try shot("scratch-1-draft")
-        app.buttons["dock-action"].tap()
+        pullUpToSend(app)
         Thread.sleep(forTimeInterval: 2)
         XCTAssertEqual(editor.value as? String, "", "a delivered send leaves an empty draft")
-        XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard stays open after Send")
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard stays open after a pull up sends")
         try shot("scratch-2-sent")
 
         let png = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData { context in
@@ -814,17 +878,17 @@ final class ScratchpadTests: XCTestCase {
         app.buttons["attachment-remove-1"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["attachment-1"].waitForNonExistence(timeout: 3), "× removes it")
 
-        // Hold Send: the options stand in two columns of four, wholly above the action button and the Scratchpad's top border.
+        // Hold Send: the options stand in three columns of three, left of the action button and above the Scratchpad's top border.
         let send = app.buttons["dock-action"]
         let frames = try optionFrames(app, shot: "scratch-4-menu")
-        XCTAssertEqual(Set(frames.keys).count, 8)
+        XCTAssertEqual(Set(frames.keys).count, 9)
         for (label, frame) in frames {
             XCTAssertFalse(frame.isEmpty, "\(label) is on screen while Send is held")
-            XCTAssertLessThanOrEqual(frame.maxY, send.frame.minY, "\(label) leaves Send, under the finger, uncovered")
+            XCTAssertLessThanOrEqual(frame.maxX, send.frame.minX, "\(label) leaves Send, under the finger, and the way up from it uncovered")
             XCTAssertLessThan(frame.maxY, editor.frame.minY, "\(label) is above the Scratchpad's top border")
         }
-        XCTAssertEqual(Set(frames.values.map { Int($0.minX.rounded()) }).count, 2, "two columns")
-        XCTAssertEqual(Set(frames.values.map { Int($0.minY.rounded()) }).count, 4, "four rows")
+        XCTAssertEqual(Set(frames.values.map { Int($0.minX.rounded()) }).count, 3, "three columns")
+        XCTAssertEqual(Set(frames.values.map { Int($0.minY.rounded()) }).count, 3, "three rows")
         XCTAssertLessThan(try XCTUnwrap(frames["Prev scratch"]).minY, try XCTUnwrap(frames["Send and press Enter"]).minY, "the sends are the row nearest the finger")
         // Slide onto the top-left option, Prev scratch: the editor shows the sent text again.
         try choose("Prev scratch", from: frames, app)

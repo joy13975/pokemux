@@ -1,9 +1,9 @@
 import CoreGraphics
 
-/// The drags on the action button that act on release: down enters read mode, left sends and then enters it (or only enters it when
-/// there is nothing to send), up opens the Scratchpad. Each shows the pull arrow, which tells how far it has to go.
+/// The drags on the action button that act on release: down enters read mode; up sends and keeps the Scratchpad open, or opens a stowed
+/// one; left presses Enter while the Scratchpad is stowed. Each shows the pull arrow, which tells how far it has to go.
 enum SendPull {
-    enum Action { case readMode, sendAndRead, openScratchpad }
+    enum Action { case readMode, send, openScratchpad, enter }
 
     /// The way a drag on Send lies, which chooses its pull (scratchpad.md SCRATCH-61c).
     enum Zone {
@@ -32,7 +32,7 @@ enum SendPull {
     enum Mode: Equatable { case none, menu, pull(Zone, Action) }
 
     /// Decided afresh at every move, so the pull follows the finger across a zone's border. A finger in the open options' reach (`inMenu`,
-    /// `optionsHold`) keeps them; otherwise a zone with no pull (`action` nil), a drag right, or a hold opens them while the Scratchpad is open.
+    /// `optionsHold`) keeps them; otherwise a zone with no pull (`action` nil), a drag sideways, or a hold opens them while the Scratchpad is open.
     static func mode(_ translation: CGSize, held: Bool, inMenu: Bool, menuAvailable: Bool, action: (Zone) -> Action?) -> Mode {
         if inMenu { return .menu }
         if let zone = zone(translation), let chosen = action(zone) { return .pull(zone, chosen) }
@@ -57,21 +57,8 @@ enum SendPull {
         return hull.indices.allSatisfy { cross(hull[$0], hull[($0 + 1) % hull.count], point) >= 0 }
     }
 
-    /// How far a drag to the left goes before releasing acts (scratchpad.md SCRATCH-61b).
-    static func sendDistance(shorterSide: CGFloat) -> CGFloat { DockMetrics.sendSwipeShare * shorterSide }
-
-    private static func commit(_ zone: Zone, shorterSide: CGFloat) -> CGFloat {
-        zone == .left ? sendDistance(shorterSide: shorterSide) : DockMetrics.commitDistance
-    }
-
-    static func progress(_ distance: CGFloat, commit: CGFloat) -> CGFloat { min(1, max(0, distance / commit)) }
-
-    static func isArmed(_ translation: CGSize, zone: Zone, shorterSide: CGFloat) -> Bool {
-        zone.distance(translation) >= commit(zone, shorterSide: shorterSide)
-    }
-
-    static func state(_ translation: CGSize, zone: Zone, action: Action, shorterSide: CGFloat) -> State {
-        State(progress: progress(zone.distance(translation), commit: commit(zone, shorterSide: shorterSide)),
-              armed: isArmed(translation, zone: zone, shorterSide: shorterSide), action: action, zone: zone)
+    static func state(_ translation: CGSize, zone: Zone, action: Action) -> State {
+        let distance = zone.distance(translation)
+        return State(progress: min(1, max(0, distance / DockMetrics.commitDistance)), armed: distance >= DockMetrics.commitDistance, action: action, zone: zone)
     }
 }

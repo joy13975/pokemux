@@ -7,7 +7,7 @@
 ^Pokemux/Input/(KeyboardState|InputRouting|TerminalInputView|ShortcutKeys|KeyRepeat)\.swift$	KeyboardTests KeysPanelTests ScratchpadTests TextSizeTests
 ^Pokemux/Input/(GestureMath|SwipeHaptics|ContactMonitor|HapticPlayer)\.swift$	GestureTests NavigationTests FloatingTests
 ^Pokemux/Input/(SendPull|EditorSwipe|Clipboard)\.swift$	ScratchpadTests TextSizeTests
-^Pokemux/UI/ScratchpadView\.swift$	ScratchpadTests TextSizeTests
+^Pokemux/UI/(ScratchpadView|PullArrow)\.swift$	ScratchpadTests TextSizeTests
 ^Pokemux/Model/Scratchpad\.swift$	ScratchpadTests
 ^Pokemux/(UI/(FloatingControls|FloatingGeometry)|Model/FloatingState)\.swift$	FloatingTests GestureTests
 ^Pokemux/UI/(KeysPanel|InputDock|StripPull)\.swift$	KeysPanelTests ScratchpadTests GestureTests

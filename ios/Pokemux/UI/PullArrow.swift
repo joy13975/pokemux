@@ -16,10 +16,9 @@ enum PullArrow {
     /// along it the icon's centre lies.
     struct Placement: Equatable { var base: CGPoint; var direction: CGVector; var length: CGFloat; var iconDistance: CGFloat }
 
-    /// The arrow in the button's own space, straight along its zone, `start` being where the contact began and `finger` where it is, and
-    /// `textTop` and `textBottom` the text area's edges, which a sideways arrow's base stays inside.
-    static func placement(zone: SendPull.Zone, button: CGSize, textTop: CGFloat, textBottom: CGFloat, start: CGPoint, finger: CGPoint) -> Placement {
-        let o = origin(button: button, textTop: textTop, textBottom: textBottom, start: start)
+    /// The arrow in the button's own space, straight along its zone, `start` being where the contact began and `finger` where it is.
+    static func placement(zone: SendPull.Zone, button: CGSize, start: CGPoint, finger: CGPoint) -> Placement {
+        let o = origin(button: button, start: start)
         let base = switch zone {
         case .left: CGPoint(x: 0, y: o.y)
         case .up: CGPoint(x: o.x, y: 0)
@@ -30,8 +29,8 @@ enum PullArrow {
 
     /// The shadow arrow, pointing at the finger at any angle from where that line from the contact leaves the button, so it slides round a
     /// corner as the finger turns, and on a zone's axis it lies along the arrow's middle.
-    static func shadow(button: CGSize, textTop: CGFloat, textBottom: CGFloat, start: CGPoint, finger: CGPoint) -> Placement {
-        let o = origin(button: button, textTop: textTop, textBottom: textBottom, start: start)
+    static func shadow(button: CGSize, start: CGPoint, finger: CGPoint) -> Placement {
+        let o = origin(button: button, start: start)
         let dx = finger.x - start.x, dy = finger.y - start.y, d = max(hypot(dx, dy), .ulpOfOne)
         let u = CGVector(dx: dx / d, dy: dy / d)
         func exit(_ p: CGFloat, _ v: CGFloat, _ size: CGFloat) -> CGFloat { v > 0 ? (size - p) / v : v < 0 ? -p / v : .infinity }
@@ -39,11 +38,12 @@ enum PullArrow {
         return reaching(finger, from: CGPoint(x: o.x + t * u.dx, y: o.y + t * u.dy), along: u)
     }
 
-    /// The contact held inside the button's width and its text area, where a base sits level with or across from it.
-    private static func origin(button: CGSize, textTop: CGFloat, textBottom: CGFloat, start: CGPoint) -> CGPoint {
+    /// The contact held half a base's width inside the button's edges, where a base sits level with or across from it; a button shorter than
+    /// a base centres a sideways one on itself.
+    private static func origin(button: CGSize, start: CGPoint) -> CGPoint {
         let half = thickness / 2
-        let y = max(textTop + half, min(start.y, textBottom - half))
-        return CGPoint(x: min(max(start.x, half), button.width - half), y: min(max(y, 0), button.height))
+        let y = button.height < thickness ? button.height / 2 : min(max(start.y, half), button.height - half)
+        return CGPoint(x: min(max(start.x, half), button.width - half), y: y)
     }
 
     private static func reaching(_ finger: CGPoint, from base: CGPoint, along u: CGVector) -> Placement {
@@ -112,12 +112,10 @@ private struct ShadowArrowShape: Shape {
     }
 }
 
-/// What the arrow is drawn from: the pull, the button's size, the text area's edges and the contact, all in the button's space.
+/// What the arrow is drawn from: the pull, the button's size and the contact, all in the button's space.
 struct PullArrowDrawing: Equatable {
     let state: SendPull.State
     let button: CGSize
-    let textTop: CGFloat
-    let textBottom: CGFloat
     let start: CGPoint
     let finger: CGPoint
 }
@@ -127,13 +125,13 @@ struct PullArrowView: View {
     let drawing: PullArrowDrawing
 
     private var label: String {
-        switch drawing.state.action { case .readMode: "Read mode"; case .sendAndRead: "Send and read"; case .openScratchpad: "Open Scratchpad" }
+        switch drawing.state.action { case .readMode: "Read mode"; case .send: "Send and keep open"; case .openScratchpad: "Open Scratchpad"; case .enter: "Press Enter" }
     }
 
     var body: some View {
         let state = drawing.state, half = PullArrow.thickness / 2
-        let placed = PullArrow.placement(zone: state.zone, button: drawing.button, textTop: drawing.textTop, textBottom: drawing.textBottom, start: drawing.start, finger: drawing.finger)
-        let trail = PullArrow.shadow(button: drawing.button, textTop: drawing.textTop, textBottom: drawing.textBottom, start: drawing.start, finger: drawing.finger)
+        let placed = PullArrow.placement(zone: state.zone, button: drawing.button, start: drawing.start, finger: drawing.finger)
+        let trail = PullArrow.shadow(button: drawing.button, start: drawing.start, finger: drawing.finger)
         let angle = atan2(placed.direction.dy, placed.direction.dx)
         // The arrow's frame is the arrow before it turns, its base's middle at the frame's left-middle; the outline and the icon are placed turned.
         ZStack(alignment: .topLeading) {
@@ -151,8 +149,9 @@ struct PullArrowView: View {
                 Group {
                     switch state.action {
                     case .readMode: Image(systemName: "keyboard.chevron.compact.down").font(.system(size: 24))
-                    case .sendAndRead: Image(systemName: "paperplane").font(.system(size: 24))
+                    case .send: Image(systemName: "paperplane").font(.system(size: 24))
                     case .openScratchpad: WebIcon(name: .scratchpad, size: 24)
+                    case .enter: Image(systemName: "return").font(.system(size: 24))
                     }
                 }
                 .accessibilityHidden(true)

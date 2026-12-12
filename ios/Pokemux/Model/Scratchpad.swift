@@ -223,6 +223,14 @@ final class Scratchpad: ObservableObject {
         save()
     }
 
+    /// Keeps the draft as the previous history entry, as a send would, without sending it, and empties the editor. Attachments stay.
+    func stash() {
+        guard !sending, !text.isEmpty else { return }
+        save()
+        current.finishSend(text, from: history.index, attachments: [])
+        save()
+    }
+
     /// Delivers the attachments in strip order, pastes the draft, then presses Enter if asked. Attachments and draft stay when delivery
     /// fails; history moves on only for a sent draft.
     /// Whether everything reached the terminal.
