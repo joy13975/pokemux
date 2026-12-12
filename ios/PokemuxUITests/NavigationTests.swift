@@ -371,18 +371,18 @@ final class NavigationTests: XCTestCase {
         let tab = tabs.firstMatch.exists ? tabs.firstMatch : app.buttons.matching(NSPredicate(format: "label == 'Terminal'")).firstMatch
         XCTAssertTrue(tab.waitForExistence(timeout: 5), "tabs are in the strip")
         try shot("nav-6-tabs")
-        tab.press(forDuration: 0.8)
-        XCTAssertTrue(app.buttons["Close tab"].waitForExistence(timeout: 3), "a hold shows the tab's actions")
-        XCTAssertTrue(app.buttons["Rename"].exists && app.buttons["Move left"].exists && app.buttons["Move right"].exists)
-        try shot("nav-7-tab-actions")
-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).tap()
-        XCTAssertTrue(app.buttons["Close tab"].waitForNonExistence(timeout: 3))
         tab.doubleTap()
-        let field = app.textFields["name-field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 3), "a double tap opens Rename tab")
+        XCTAssertTrue(app.textFields["name-field"].waitForExistence(timeout: 3), "a double tap opens Rename tab")
         XCTAssertTrue(app.staticTexts["Rename tab"].exists)
         try shot("nav-8-rename-tab")
         app.buttons["Cancel"].tap()
+        // The system menu never reports its animation done, so any touch sent while it is open waits 60 s; the test ends with it open.
+        // A touch through SpringBoard's screen opens it without waiting for the app to idle afterwards.
+        let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard").coordinate(withNormalizedOffset: .zero)
+        screen.withOffset(CGVector(dx: tab.frame.midX, dy: tab.frame.midY)).press(forDuration: 0.8)
+        XCTAssertTrue(app.buttons["Close tab"].waitForExistence(timeout: 3), "a hold shows the tab's actions")
+        XCTAssertTrue(app.buttons["Rename"].exists && app.buttons["Move left"].exists && app.buttons["Move right"].exists)
+        try shot("nav-7-tab-actions")
     }
 
     /// A request to the fixture's server as the signed-in app.
