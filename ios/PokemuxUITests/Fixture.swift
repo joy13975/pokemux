@@ -19,6 +19,26 @@ enum Fixture {
         return app
     }
 
+    /// A request to the fixture's server as the signed-in app.
+    static func api(_ method: String, _ path: String, _ body: [String: Any]? = nil) throws -> [String: Any] {
+        var request = URLRequest(url: URL(string: "\(try env("PMX_ORIGIN"))/api/\(path)")!)
+        request.httpMethod = method
+        request.setValue("pokemux=\(try env("PMX_SESSION"))", forHTTPHeaderField: "Cookie")
+        if let body {
+            request.setValue(try env("PMX_ORIGIN"), forHTTPHeaderField: "Origin")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        var result: (Data?, URLResponse?, Error?) = (nil, nil, nil)
+        let done = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: request) { result = ($0, $1, $2); done.signal() }.resume()
+        done.wait()
+        let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
+        let data = try XCTUnwrap(result.0, "\(path) failed: \(String(describing: result.2))")
+        XCTAssertEqual(status, 200, "\(path): \(String(decoding: data, as: UTF8.self))")
+        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
     /// Only the dock's keyboard toggle opens the keyboard; a tap on the terminal does not (input.md INPUT-3, INPUT-5).
     static func showKeyboard(_ app: XCUIApplication) {
         app.buttons["dock-action"].tap()

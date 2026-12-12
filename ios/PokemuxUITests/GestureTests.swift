@@ -244,11 +244,10 @@ final class GestureTests: XCTestCase {
         // 150 characters that differ from one another, so a cut, a repeat or a swap shows in the address.
         let tail = (0..<15).map { "seg\($0)-\(String(repeating: String(UnicodeScalar(UInt8(97 + $0))), count: 4))" }.joined(separator: "/")
         let expected = "/artifact/" + tail + "?x=1&y=2"
-        Fixture.showKeyboard(app)
-        app.typeText("clear; U='http://localhost:\(port)\(expected)'; \(command)\n")
-        Thread.sleep(forTimeInterval: 2)
-        Fixture.hideKeyboard(app)
-        Thread.sleep(forTimeInterval: 1)
+        // Through the server: typing the 200 characters on the keyboard takes 6 s, and keyboard typing has tests of its own.
+        _ = try Fixture.api("POST", "action", ["action": "input", "workspace_id": try Fixture.env("PMX_WORKSPACE"), "surface_id": try Fixture.env("PMX_SHELL_SURFACE"),
+                                               "text": "clear; U='http://localhost:\(port)\(expected)'; \(command)\r"])
+        Thread.sleep(forTimeInterval: 1.5)
         try shot("link-\(shape)-0-before")
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         var seen = try openedPaths().count
@@ -261,11 +260,11 @@ final class GestureTests: XCTestCase {
             XCTAssertEqual(paths.last, expected, "\(shape): tap \(tap) must open the whole link")
             seen = paths.count
             if tap == 0 { try shot("link-\(shape)-1-after-tap") }
-            safari.terminate()
             app.activate()
             XCTAssertTrue(app.buttons["dock-action"].waitForExistence(timeout: 10))
             Thread.sleep(forTimeInterval: 0.5)
         }
+        safari.terminate()
     }
 
     func testTappingALinkThatTheTerminalWrapsOpensTheWholeLink() throws {
