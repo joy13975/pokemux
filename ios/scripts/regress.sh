@@ -33,15 +33,15 @@ if [ "$full" = 0 ] && [ -f "$verified" ] && git merge-base --is-ancestor "$(cat 
   fi
 fi
 echo "scope: $scope"
-# Measured: the unit tests take about 25 s, and each launch of the UI test runner with its fixture about 25 s more. A test never
-# measured counts 30 s; a class counts the sum of its tests.
+# Measured: the unit tests take about 25 s, and each class's launch of the UI test runner with its fixture about 25 s more. A test
+# never measured counts 30 s; a whole class counts the sum of its tests.
 estimate="$(python3 - "$durations" ${tests} $([ "$connection" = 1 ] && echo ConnectionTests) <<'PY'
 import sys
 known = {}
 for line in open(sys.argv[1]) if __import__("os").path.exists(sys.argv[1]) else []:
     seconds, name = line.rstrip("\n").split("\t"); known[name] = float(seconds)
 names = sys.argv[2:]
-total = 25 + (25 if names else 0) + (25 if "ConnectionTests" in names else 0)
+total = 25 + 25 * len({name.split("/")[0] for name in names})
 for name in names:
     total += known.get(name, 30) if "/" in name else (sum(v for k, v in known.items() if k.startswith(name + "/")) or 300)
 print(round(total))
@@ -97,16 +97,16 @@ if [ -n "$tests" ] || [ "$connection" = 1 ]; then
   stop_fixture() { [ -z "$fixture" ] || { kill -TERM "$fixture" 2>/dev/null; wait "$fixture" 2>/dev/null || true; fixture=""; }; }
 
 
-# The app is built once, and every selected test runs in one launch with one fixture; each test starts the app without the saved data
-# of the one before (Fixture.launch), and a test that adds to the fixture's workspace removes what it added.
+# The app is built once; each class then runs on a fresh install with a fixture of its own, because what one class leaves behind
+# (tabs in the workspace, terminal text, a saved sign-in) changes the next one.
 xcodebuild build-for-testing -project Pokemux.xcodeproj -scheme PokemuxUI -destination "platform=iOS Simulator,id=$device" \
   -derivedDataPath build CODE_SIGNING_ALLOWED=NO > "$work/build.log" 2>&1 || { record failed 0 "the UI tests did not build; see $work/build.log"; finished=1; exit 1; }
-if [ -n "$tests" ]; then
-  start_fixture ui
-  NO_BUILD=1 ONLY="$tests" bash scripts/sim-ui.sh "$work/ui" "$device" >> "$work/results.log" || true
+for class in $(printf '%s\n' $tests | cut -d/ -f1 | sort -u); do
+  start_fixture "$class"
+  NO_BUILD=1 ONLY="$(printf '%s\n' $tests | grep -E "^$class(/|$)" | tr '\n' ' ')" bash scripts/sim-ui.sh "$work/ui/$class" "$device" >> "$work/results.log" || true
   stop_fixture
-  cp -R "$(ls -dt build/Logs/Test/*.xcresult | head -1)" "$work/ui/" # the failure screenshots and view hierarchies live in it
-fi
+  cp -R "$(ls -dt build/Logs/Test/*.xcresult | head -1)" "$work/ui/$class/" # the failure screenshots and view hierarchies live in it
+done
 
 # ConnectionTests waits for the server to go away and tells us so by writing this file; it runs last because it ends the fixture.
 if [ "$connection" = 1 ]; then
