@@ -125,7 +125,9 @@ struct PullArrowView: View {
     let drawing: PullArrowDrawing
 
     private var label: String {
-        switch drawing.state.action { case .readMode: "Read mode"; case .send: "Send and keep open"; case .openScratchpad: "Open Scratchpad"; case .enter: "Press Enter" }
+        switch drawing.state.action {
+        case .readMode: "Read mode"; case .send: "Send and keep open"; case .sendAndRead: "Send and read"; case .openScratchpad: "Open Scratchpad"; case .enter: "Press Enter"
+        }
     }
 
     var body: some View {
@@ -149,7 +151,7 @@ struct PullArrowView: View {
                 Group {
                     switch state.action {
                     case .readMode: Image(systemName: "keyboard.chevron.compact.down").font(.system(size: 24))
-                    case .send: Image(systemName: "paperplane").font(.system(size: 24))
+                    case .send, .sendAndRead: SendIcon(pressesEnter: true, size: 24)
                     case .openScratchpad: WebIcon(name: .scratchpad, size: 24)
                     case .enter: Image(systemName: "return").font(.system(size: 24))
                     }

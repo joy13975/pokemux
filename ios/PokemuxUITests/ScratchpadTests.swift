@@ -282,10 +282,10 @@ final class ScratchpadTests: XCTestCase {
     private func optionFrames(_ app: XCUIApplication, shot name: String? = nil) throws -> [String: CGRect] {
         let send = app.buttons["dock-action"]
         var frames = [String: CGRect]()
-        // The finger waits on Send until the options have opened, then leaves to the left under them, which has no pull, so the release
-        // acts on nothing (SCRATCH-61c, SCRATCH-63).
+        // The finger waits on Send until the options have opened, then moves into the gap between Send and them, which keeps them open,
+        // so the release acts on nothing (SCRATCH-61c, SCRATCH-63).
         let held = CGPoint(x: send.frame.midX, y: send.frame.midY)
-        try MultiTouch.play([MultiTouch.Finger(down: held, moves: [(held, 3), (CGPoint(x: 20, y: send.frame.minY + 10), 4.4)], lift: 4.5)]) {
+        try MultiTouch.play([MultiTouch.Finger(down: held, moves: [(held, 3), (CGPoint(x: send.frame.minX - 3, y: send.frame.minY - 4), 4.4)], lift: 4.5)]) {
             Thread.sleep(forTimeInterval: 2)
             frames = Dictionary(uniqueKeysWithValues: Self.optionLabels.map { label in let option = app.descendants(matching: .any)[label].firstMatch; return (label, option.exists ? option.frame : .zero) })
             if let name { try? shot(name) }
@@ -563,8 +563,9 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["send-pull-arrow"].exists, "the arrow goes with the release")
     }
 
-    /// SCRATCH-61c: a drag left on Send is no pull. The options open, no arrow shows, and a release over nothing sends nothing.
-    func testADragLeftOnSendOpensTheOptionsWithoutAnArrow() throws {
+    /// SCRATCH-61c: a pull left on Send with a draft shows the "Send and read" arrow; past 40 pt, releasing sends the draft with Enter and
+    /// folds the keyboard and the Scratchpad, as a tap does.
+    func testAPullLeftOnSendSendsTheDraftAndEntersReadMode() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         app.buttons["Scratchpad"].tap()
         let editor = app.textViews["scratch-text"], send = app.buttons["dock-action"]
@@ -572,17 +573,20 @@ final class ScratchpadTests: XCTestCase {
         send.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
-        editor.typeText("echo left")
-        let held = CGPoint(x: send.frame.midX, y: send.frame.midY)
-        var options = false, arrow = true
-        try MultiTouch.play([MultiTouch.Finger(down: held, moves: [(CGPoint(x: held.x - 120, y: held.y), 0.6)], lift: 3)]) {
-            Thread.sleep(forTimeInterval: 1.5)
-            options = app.descendants(matching: .any)["Paste"].exists
-            arrow = app.descendants(matching: .any)["send-pull-arrow"].exists
+        editor.typeText("echo left_$((6*7))")
+        let samples = sampleArrow(app, shot: "left") {
+            let start = send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: -90, dy: 0)), withVelocity: .slow, thenHoldForDuration: 1.5)
         }
-        XCTAssertTrue(options, "a drag left opens the options")
-        XCTAssertFalse(arrow, "and shows no arrow")
-        XCTAssertEqual(editor.value as? String, "echo left", "a release over nothing sends nothing")
+        let arrow = try XCTUnwrap(samples.last(where: { $0.label == "Send and read" }), "the arrow shows while the pull is held: \(samples)")
+        let icon = try XCTUnwrap(arrow.icon, "the arrow carries its icon")
+        XCTAssertLessThanOrEqual(icon.maxX, arrow.button.minX, "the arrow comes out of Send's leading edge: icon \(icon), Send \(arrow.button)")
+        XCTAssertFalse(app.descendants(matching: .any)["Paste"].exists, "a pull opens no options")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard folds")
+        XCTAssertFalse(editor.isHittable, "the Scratchpad folds")
+        app.buttons["Scratchpad"].tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 3))
+        XCTAssertEqual(editor.value as? String, "", "the draft was sent")
     }
 
     /// SCRATCH-61c: the arrow points straight along its pull however the finger slants; only its faint shadow follows the slant.

@@ -32,7 +32,7 @@ final class SendPullTests: XCTestCase {
     }
 
     func testTheOptionsAndAPullNeverShowTogether() {
-        XCTAssertEqual(mode(CGSize(width: -40, height: -10)), .menu, "a drag left opens the options")
+        XCTAssertEqual(mode(CGSize(width: -40, height: -10)), .menu, "a drag left with no left pull opens the options")
         XCTAssertEqual(mode(CGSize(width: -10, height: -80), inMenu: true), .menu, "a finger on its way to or in the options keeps them, whatever its angle")
         XCTAssertEqual(mode(CGSize(width: -10, height: -80)), .pull(.up, .send), "a finger that leaves them upward gets the send pull")
         XCTAssertEqual(mode(CGSize(width: 0, height: 100)), .pull(.down, .readMode), "and one that leaves them downward the down pull")

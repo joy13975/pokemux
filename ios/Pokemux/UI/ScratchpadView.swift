@@ -295,7 +295,8 @@ private struct ActionButton: View {
 
     private static let columns = 3, gap: CGFloat = 4, clearance: CGFloat = 6
 
-    private struct Item { let title: String, label: String, icon: String, enabled: Bool, run: () -> Void }
+    private enum Icon { case symbol(String), send(pressesEnter: Bool) }
+    private struct Item { let title: String, label: String, icon: Icon, enabled: Bool, run: () -> Void }
 
     /// Row by row from the top; the last row, the sends, is the one nearest the finger.
     private var items: [Item] {
@@ -303,20 +304,20 @@ private struct ActionButton: View {
         let maximized = scratchpad.size == .maximized
         let clipboard = UIPasteboard.general.hasStrings || UIPasteboard.general.hasImages
         return [
-            Item(title: "Prev scratch", label: "Prev scratch", icon: "arrow.uturn.backward", enabled: idle && scratchpad.history.canBrowse(by: -1)) { scratchpad.browse(by: -1) },
-            Item(title: "Next scratch", label: "Next scratch", icon: "arrow.uturn.forward", enabled: idle && scratchpad.history.canBrowse(by: 1)) { scratchpad.browse(by: 1) },
-            Item(title: "Stash", label: "Stash", icon: "tray.and.arrow.down", enabled: idle && !scratchpad.text.isEmpty) {
+            Item(title: "Prev scratch", label: "Prev scratch", icon: .symbol("arrow.uturn.backward"), enabled: idle && scratchpad.history.canBrowse(by: -1)) { scratchpad.browse(by: -1) },
+            Item(title: "Next scratch", label: "Next scratch", icon: .symbol("arrow.uturn.forward"), enabled: idle && scratchpad.history.canBrowse(by: 1)) { scratchpad.browse(by: 1) },
+            Item(title: "Stash", label: "Stash", icon: .symbol("tray.and.arrow.down"), enabled: idle && !scratchpad.text.isEmpty) {
                 scratchpad.stash(); model.toast("Stashed. Prev scratch brings it back.")
             },
-            Item(title: "Photos", label: "Photo library", icon: "photo", enabled: idle) { choosesPhotos() },
-            Item(title: "Files", label: "Files", icon: "folder", enabled: idle) { choosesFiles() },
-            Item(title: "Paste", label: "Paste", icon: "doc.on.clipboard", enabled: idle && clipboard) { pastes() },
+            Item(title: "Photos", label: "Photo library", icon: .symbol("photo"), enabled: idle) { choosesPhotos() },
+            Item(title: "Files", label: "Files", icon: .symbol("folder"), enabled: idle) { choosesFiles() },
+            Item(title: "Paste", label: "Paste", icon: .symbol("doc.on.clipboard"), enabled: idle && clipboard) { pastes() },
             Item(title: maximized ? "Shrink" : "Expand", label: maximized ? "Shrink scratchpad" : "Expand scratchpad",
-                 icon: maximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", enabled: true) {
+                 icon: .symbol(maximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"), enabled: true) {
                 scratchpad.size = maximized ? .compact : .maximized
             },
-            Item(title: "Send without Enter", label: "Send without Enter", icon: "paperplane", enabled: canSend) { send(pressEnter: false) },
-            Item(title: "Send and press Enter", label: "Send and press Enter", icon: "return", enabled: canSend) { send(pressEnter: true) },
+            Item(title: "Send without Enter", label: "Send without Enter", icon: .send(pressesEnter: false), enabled: canSend) { send(pressEnter: false) },
+            Item(title: "Send and press Enter", label: "Send and press Enter", icon: .send(pressesEnter: true), enabled: canSend) { send(pressEnter: true) },
         ]
     }
 
@@ -425,7 +426,12 @@ private struct ActionButton: View {
     /// An icon alone; the option under the finger is named by `tag`.
     private func cell(_ index: Int) -> some View {
         let item = items[index], on = hovered == index && item.enabled
-        return Image(systemName: item.icon).font(.system(size: 16, weight: .semibold))
+        return Group {
+            switch item.icon {
+            case .symbol(let name): Image(systemName: name).font(.system(size: 16, weight: .semibold))
+            case .send(let enter): SendIcon(pressesEnter: enter, size: 16, weight: .semibold)
+            }
+        }
             .foregroundStyle(on ? Color.white : item.enabled ? Theme.ink : Theme.ink.opacity(0.45))
             .frame(width: itemHeight, height: itemHeight)
             .background(on ? Theme.action : Theme.paper, in: RoundedRectangle(cornerRadius: 8))
@@ -454,6 +460,7 @@ private struct ActionButton: View {
                 if let ended, ended.armed {
                     switch ended.action {
                     case .send: keyboard.uncoverKeys(resign: false); send(pressEnter: true)
+                    case .sendAndRead: sendAndRead()
                     case .enter: model.inputTarget?.send(.key(InputRouting.key("Enter", modifiers: keyboard.modifiers.consume())))
                     case .readMode: enterReadMode()
                     case .openScratchpad: break  // only the stowed pull, which returned above, opens it
@@ -512,12 +519,16 @@ private struct ActionButton: View {
     }
 
     /// What a pull each way does. Down enters read mode while the keyboard is out. Up sends and keeps the Scratchpad open when there is
-    /// something to send. Left presses Enter while the Scratchpad is stowed. Without one, the drag opens the options.
+    /// something to send. Left sends and enters read mode as a tap does, or with nothing to send only enters it; with the Scratchpad
+    /// stowed it presses Enter. Without one, the drag opens the options.
     private func pullAction(_ zone: SendPull.Zone) -> SendPull.Action? {
+        let sends = action == .send && scratchpad.canSend(to: model.inputTarget)
         switch zone {
         case .down: return keyboard.visible ? .readMode : nil
-        case .up: return action == .send && scratchpad.canSend(to: model.inputTarget) ? .send : nil
-        case .left: return scratchpad.isOpen || !model.connected ? nil : .enter
+        case .up: return sends ? .send : nil
+        case .left:
+            if !scratchpad.isOpen { return model.connected ? .enter : nil }
+            return sends ? .sendAndRead : keyboard.visible ? .readMode : nil
         }
     }
 
@@ -713,5 +724,19 @@ private struct ScratchEditor: UIViewRepresentable {
         // Focus follows the model; a stow that hands the keyboard to the terminal leaves the terminal to take first responder.
         if scratchpad.editing, !view.isFirstResponder, view.window != nil { view.becomeFirstResponder() }
         if !scratchpad.editing, view.isFirstResponder, !keyboard.wanted { view.resignFirstResponder() }
+    }
+}
+
+/// The send icon: a paper plane, with a small return sign at its lower right when the send presses Enter (SCRATCH-77f).
+struct SendIcon: View {
+    let pressesEnter: Bool
+    let size: CGFloat
+    var weight = Font.Weight.regular
+
+    var body: some View {
+        Image(systemName: "paperplane").font(.system(size: size, weight: weight))
+            .overlay(alignment: .bottomTrailing) {
+                if pressesEnter { Image(systemName: "return").font(.system(size: size * 0.5, weight: .bold)).offset(x: size * 0.35, y: size * 0.2) }
+            }
     }
 }

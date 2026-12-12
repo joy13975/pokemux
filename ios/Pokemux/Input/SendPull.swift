@@ -1,9 +1,10 @@
 import CoreGraphics
 
 /// The drags on the action button that act on release: down enters read mode; up sends and keeps the Scratchpad open, or opens a stowed
-/// one; left presses Enter while the Scratchpad is stowed. Each shows the pull arrow, which tells how far it has to go.
+/// one; left sends and enters read mode, or presses Enter while the Scratchpad is stowed. Each shows the pull arrow, which tells how far
+/// it has to go.
 enum SendPull {
-    enum Action { case readMode, send, openScratchpad, enter }
+    enum Action { case readMode, send, sendAndRead, openScratchpad, enter }
 
     /// The way a drag on Send lies, which chooses its pull (scratchpad.md SCRATCH-61c).
     enum Zone {
