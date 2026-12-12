@@ -342,7 +342,7 @@ private struct ActionButton: View {
             .onChange(of: drawing) { _, new in coveredArrow.drawing = new }
             .animation(Motion.settle, value: action)
             .onChange(of: pull != nil) { _, pulling in scratchpad.sendPulling = pulling }
-            .opacity(scratchpad.sending || (!model.connected && !send) ? 0.45 : 1)
+            .opacity(!model.connected && !send && !scratchpad.sending ? 0.45 : 1)
             .contentShape(Rectangle())
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("scratch-send")) } action: { sendFrame = $0 }
             .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { buttonTop = $0.y; coveredArrow.buttonOrigin = $0 }
@@ -360,7 +360,7 @@ private struct ActionButton: View {
             }
             .coordinateSpace(name: "scratch-send")
             .accessibilityElement()
-            .accessibilityLabel(label)
+            .accessibilityLabel(scratchpad.sending ? "Sending" : label)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { perform() }
             .accessibilityActions { ForEach(items.indices, id: \.self) { index in Button(items[index].label) { if items[index].enabled { items[index].run() } } } }
@@ -369,7 +369,9 @@ private struct ActionButton: View {
     }
 
     @ViewBuilder private func content(send: Bool, canSend: Bool, keyboardShown: Bool) -> some View {
-        if send {
+        if scratchpad.sending {
+            ProgressView().controlSize(.small).tint(Theme.ink)
+        } else if send {
             Text("Send").font(.system(size: 12, weight: .semibold)).foregroundStyle(canSend ? Color.white : Theme.muted)
         } else {
             if keyboardShown {

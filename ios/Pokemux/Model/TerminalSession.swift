@@ -40,6 +40,9 @@ final class TerminalSession: ObservableObject {
     private var scrollsInFlight = 0, lastScrollStart = ContinuousClock.now
     private struct ScrollRun: Equatable { var sign: Int, col: Int, row: Int }
     private var lastScroll: ScrollRun?
+    private var awaitingFrame = true
+    @Published private var holdingFrame = false
+    var updating: Bool { awaitingFrame || holdingFrame }
     private var liveStamp = 0, paintedStamp = 0
     /// The painted grid is the latest frame (a selection needs the screen as the terminal last drew it, TERM-107).
     var paintedIsCurrent: Bool { paintedStamp == liveStamp }
@@ -193,6 +196,7 @@ final class TerminalSession: ObservableObject {
     }
 
     private func setConnected(_ value: Bool, lost isLost: Bool = false) {
+        awaitingFrame = true
         connected = value
         lost = value ? false : (isLost || lost)
         onConnection?(value)
@@ -207,7 +211,11 @@ final class TerminalSession: ObservableObject {
             restartLease(claim: !fitPendingOnStream)
         case "terminal.render_grid":
             let frame = try client.decode(RenderFrame.self, from: event.data)
-            if try live.apply(frame) { liveStamp += 1; paintIfPhoneSized() }
+            let changed = try live.apply(frame)
+            guard changed || (awaitingFrame && live.matches(frame)) else { return }
+            awaitingFrame = false
+            if changed { liveStamp += 1 }
+            paintIfPhoneSized()
         case "phone.fit":
             let answer = try client.decode(PhoneFitEvent.self, from: event.data)
             fitPendingOnStream = false
@@ -237,9 +245,13 @@ final class TerminalSession: ObservableObject {
     /// While a fit is active, a frame of another size is not painted: the last phone-sized frame stays until one matches (TERM-135).
     private func paintIfPhoneSized() {
         if let fitted, live.columns != fitted.columns || live.rows != fitted.rows {
-            if FrameHold.holds(columns: live.columns, rows: live.rows, fitted: fitted, fittedFor: Date().timeIntervalSince(max(fittedAt, wantedAt))) { return }
+            if FrameHold.holds(columns: live.columns, rows: live.rows, fitted: fitted, fittedFor: Date().timeIntervalSince(max(fittedAt, wantedAt))) {
+                if !holdingFrame { holdingFrame = true }
+                return
+            }
             if !announcedMismatch { announcedMismatch = true; toast("cmux has not resized the terminal to the phone fit (\(live.columns) × \(live.rows), not \(fitted.columns) × \(fitted.rows))") }
         }
+        if holdingFrame { holdingFrame = false }
         grid = live.snapshot()
         paintedStamp = liveStamp
         revision += 1
@@ -270,7 +282,7 @@ final class TerminalSession: ObservableObject {
 
     private func pause() {
         paused = true; leaseTask?.cancel(); leaseTask = nil
-        fitted = nil; grid = live.snapshot(); revision += 1
+        fitted = nil; paintIfPhoneSized()
     }
 
     private func runLease(fit: StreamFit, claim initialClaim: Bool) async {
