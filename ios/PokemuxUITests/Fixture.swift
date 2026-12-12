@@ -39,6 +39,12 @@ enum Fixture {
         return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
     }
 
+    /// Types `text` into the fixture surface named by `surfaceKey` through the server, for setup that is not about the keyboard: typing
+    /// a command on the simulator's keyboard costs 6 s or more.
+    static func input(_ text: String, to surfaceKey: String) throws {
+        _ = try api("POST", "action", ["action": "input", "workspace_id": try env("PMX_WORKSPACE"), "surface_id": try env(surfaceKey), "text": text])
+    }
+
     /// Only the dock's keyboard toggle opens the keyboard; a tap on the terminal does not (input.md INPUT-3, INPUT-5).
     static func showKeyboard(_ app: XCUIApplication) {
         app.buttons["dock-action"].tap()

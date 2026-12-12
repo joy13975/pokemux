@@ -8,10 +8,8 @@ final class SelectionTests: XCTestCase {
 
     func testHoldDragCopyAndOutsidePressClosesIt() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
-        Fixture.showKeyboard(app)
-        app.typeText("clear; for i in 01 02 03 04 05 06 07 08 09 10; do echo \"row$i abcdefghij klmnopqrst\"; done\n")
+        try Fixture.input("clear; for i in 01 02 03 04 05 06 07 08 09 10; do echo \"row$i abcdefghij klmnopqrst\"; done\r", to: "PMX_SHELL_SURFACE")
         Thread.sleep(forTimeInterval: 1.5)
-        Fixture.hideKeyboard(app)
         let window = app.windows.firstMatch
         try shot("sel-0-text")
 
@@ -55,10 +53,8 @@ final class SelectionTests: XCTestCase {
 
     func testTheSelectionPillSwitchesToNativeSelectionWhichSelectsAWordAndCopies() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
-        Fixture.showKeyboard(app)
-        app.typeText("clear; for i in 01 02 03 04 05; do echo \"line$i alpha bravo charlie\"; done\n")
+        try Fixture.input("clear; for i in 01 02 03 04 05; do echo \"line$i alpha bravo charlie\"; done\r", to: "PMX_SHELL_SURFACE")
         Thread.sleep(forTimeInterval: 1.5)
-        Fixture.hideKeyboard(app)
         let window = app.windows.firstMatch
         let handle = app.otherElements["Floating functions"].exists ? app.otherElements["Floating functions"] : app.buttons["Floating functions"]
         handle.tap()
@@ -93,10 +89,8 @@ final class SelectionTests: XCTestCase {
         // The shell tab is shared: interrupt a program an earlier test left running and leave its alternate screen.
         Fixture.showShortcuts(app)
         app.buttons["key-Ctrl-C"].tap()
-        Fixture.showKeyboard(app)
-        app.typeText("printf '\\033[?1000l\\033[?1006l\\033[?1049l'; clear; seq 1 300\n")
+        try Fixture.input("printf '\\033[?1000l\\033[?1006l\\033[?1049l'; clear; seq 1 300\r", to: "PMX_SHELL_SURFACE")
         Thread.sleep(forTimeInterval: 1.5)
-        Fixture.hideKeyboard(app)
         let window = app.windows.firstMatch
         func dragDown() {
             let before = XCUIScreen.main.screenshot().pngRepresentation
@@ -156,10 +150,8 @@ final class SelectionTests: XCTestCase {
         // The shell tab is shared: interrupt a `cat` an earlier test left running and reset the mouse reporting it enabled.
         Fixture.showShortcuts(app)
         app.buttons["key-Ctrl-C"].tap()
-        Fixture.showKeyboard(app)
-        app.typeText("printf '\\033[?1000l\\033[?1006l\\033[?1049l'; printf 'POKEMUX_REFERENCE_FILE_BODY\\n' > /tmp/pmxref.txt; printf '\\033[?1049h\\033[H/tmp/pmxref.txt'; read x; printf '\\033[2J\\033[H/tmp/pmx-no.txt'; cat\n")
+        try Fixture.input("printf '\\033[?1000l\\033[?1006l\\033[?1049l'; printf 'POKEMUX_REFERENCE_FILE_BODY\\n' > /tmp/pmxref.txt; printf '\\033[?1049h\\033[H/tmp/pmxref.txt'; read x; printf '\\033[2J\\033[H/tmp/pmx-no.txt'; cat\r", to: "PMX_SHELL_SURFACE")
         Thread.sleep(forTimeInterval: 2)
-        Fixture.hideKeyboard(app)
         let handle = app.otherElements["Floating functions"].exists ? app.otherElements["Floating functions"] : app.buttons["Floating functions"]
         handle.tap()
         app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Switch to native selection'")).firstMatch.tap()
@@ -183,10 +175,8 @@ final class SelectionTests: XCTestCase {
 
         // The selection survived the viewer; a press outside closes it. Enter makes the program repaint the screen with the missing path.
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
-        Fixture.showKeyboard(app)
-        app.typeText("\n")
+        try Fixture.input("\r", to: "PMX_SHELL_SURFACE")
         Thread.sleep(forTimeInterval: 1)
-        Fixture.hideKeyboard(app)
         let missing = selectPath(app)
         missing.press(forDuration: 0.9)
         XCTAssertTrue(app.staticTexts["Selected file is unavailable on the Mac"].waitForExistence(timeout: 5), "the server's 404 message is shown")
@@ -198,10 +188,8 @@ final class SelectionTests: XCTestCase {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         Fixture.showShortcuts(app)
         app.buttons["key-Ctrl-C"].tap()
-        Fixture.showKeyboard(app)
-        app.typeText("printf '\\033[?1000l\\033[?1006l\\033[?1049l'; printf 'POKEMUX_REFERENCE_FILE_BODY\\n' > /tmp/pmxref.txt; printf '\\033[?1049h\\033[H/tmp/pmxref.txt'; read x; printf '\\033[2J\\033[H/tmp/pmx-no.txt'; cat\n")
+        try Fixture.input("printf '\\033[?1000l\\033[?1006l\\033[?1049l'; printf 'POKEMUX_REFERENCE_FILE_BODY\\n' > /tmp/pmxref.txt; printf '\\033[?1049h\\033[H/tmp/pmxref.txt'; read x; printf '\\033[2J\\033[H/tmp/pmx-no.txt'; cat\r", to: "PMX_SHELL_SURFACE")
         Thread.sleep(forTimeInterval: 2)
-        Fixture.hideKeyboard(app)
         let origin = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
         let onPath = origin.withOffset(CGVector(dx: 60, dy: 125))
         let preview = app.navigationBars["pmxref"], body = app.textViews.matching(NSPredicate(format: "label == 'POKEMUX_REFERENCE_FILE_BODY'")).firstMatch
@@ -213,10 +201,8 @@ final class SelectionTests: XCTestCase {
         app.buttons["close"].tap()
         XCTAssertTrue(preview.waitForNonExistence(timeout: 3))
 
-        Fixture.showKeyboard(app)
-        app.typeText("\n")
+        try Fixture.input("\r", to: "PMX_SHELL_SURFACE")
         Thread.sleep(forTimeInterval: 1)
-        Fixture.hideKeyboard(app)
         onPath.tap()
         XCTAssertFalse(preview.waitForExistence(timeout: 2), "a path the Mac does not have opens nothing")
         XCTAssertFalse(app.staticTexts["Selected file is unavailable on the Mac"].exists, "and the tap says nothing")

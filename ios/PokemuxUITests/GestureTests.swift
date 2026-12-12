@@ -134,10 +134,8 @@ final class GestureTests: XCTestCase {
     private func wheelDrag(secondFinger: Bool, zoomed: Bool, name: String) throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         let window = app.windows.firstMatch
-        Fixture.showKeyboard(app)
-        app.typeText("printf '\\033[?1049h\\033[?1000h\\033[?1006h'; seq 1 60 | sed 's/$/ ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz/'; cat -v\n")
+        try Fixture.input("printf '\\033[?1049h\\033[?1000h\\033[?1006h'; seq 1 60 | sed 's/$/ ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz/'; cat -v\r", to: "PMX_SHELL_SURFACE")
         Thread.sleep(forTimeInterval: 2)
-        Fixture.hideKeyboard(app)
         if zoomed { window.pinch(withScale: 2.4, velocity: 2); Thread.sleep(forTimeInterval: 1) }
         try shot("\(name)-0-before")
         let frame = window.frame
@@ -165,9 +163,7 @@ final class GestureTests: XCTestCase {
     func testAZoomedTerminalPansBeforeItPullsTheSidebar() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         let window = app.windows.firstMatch
-        Fixture.showKeyboard(app)
-        app.typeText("clear; echo 0123456789012345678901234567890123456789012345678901234567890123456789\n")
-        Fixture.hideKeyboard(app)
+        try Fixture.input("clear; echo 0123456789012345678901234567890123456789012345678901234567890123456789\r", to: "PMX_SHELL_SURFACE")
         window.pinch(withScale: 2.4, velocity: 2)
         Thread.sleep(forTimeInterval: 1)
         try shot("pan-0-zoomed")
@@ -186,10 +182,8 @@ final class GestureTests: XCTestCase {
 
     func testWheelGoesToAFullScreenApplicationThatTakesTheMouse() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
-        Fixture.showKeyboard(app)
-        app.typeText("printf '\\033[?1049h\\033[?1000h\\033[?1006h'; cat -v\n")
+        try Fixture.input("printf '\\033[?1049h\\033[?1000h\\033[?1006h'; cat -v\r", to: "PMX_SHELL_SURFACE")
         Thread.sleep(forTimeInterval: 2)
-        Fixture.hideKeyboard(app)
         try shot("wheel-0-before")
         drag(app, from: CGVector(dx: 0.5, dy: 0.3), to: CGVector(dx: 0.5, dy: 0.7))
         Thread.sleep(forTimeInterval: 1)
@@ -201,10 +195,8 @@ final class GestureTests: XCTestCase {
     func testPinchChangesTheTextSize() throws {
         let app = try Fixture.launch()
         let terminal = app.windows.firstMatch
-        Fixture.showKeyboard(app)
-        app.typeText("size\n")
+        try Fixture.input("size\r", to: "PMX_SURFACE")
         Thread.sleep(forTimeInterval: 1)
-        Fixture.hideKeyboard(app)
         try shot("pinch-0-before")
         terminal.pinch(withScale: 1.6, velocity: 1)
         Thread.sleep(forTimeInterval: 1.5)
@@ -217,10 +209,8 @@ final class GestureTests: XCTestCase {
     func testATapClicksAFullScreenApplicationThatTakesTheMouse() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
         let terminal = app.windows.firstMatch
-        Fixture.showKeyboard(app)
-        app.typeText("clear; printf '\\033[?1049h\\033[?1000h\\033[?1006h'; cat -v\n")
+        try Fixture.input("clear; printf '\\033[?1049h\\033[?1000h\\033[?1006h'; cat -v\r", to: "PMX_SHELL_SURFACE")
         Thread.sleep(forTimeInterval: 2)
-        Fixture.hideKeyboard(app)
         Thread.sleep(forTimeInterval: 1)
         terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.4)).tap()
         Thread.sleep(forTimeInterval: 1.5)
@@ -244,9 +234,7 @@ final class GestureTests: XCTestCase {
         // 150 characters that differ from one another, so a cut, a repeat or a swap shows in the address.
         let tail = (0..<15).map { "seg\($0)-\(String(repeating: String(UnicodeScalar(UInt8(97 + $0))), count: 4))" }.joined(separator: "/")
         let expected = "/artifact/" + tail + "?x=1&y=2"
-        // Through the server: typing the 200 characters on the keyboard takes 6 s, and keyboard typing has tests of its own.
-        _ = try Fixture.api("POST", "action", ["action": "input", "workspace_id": try Fixture.env("PMX_WORKSPACE"), "surface_id": try Fixture.env("PMX_SHELL_SURFACE"),
-                                               "text": "clear; U='http://localhost:\(port)\(expected)'; \(command)\r"])
+        try Fixture.input("clear; U='http://localhost:\(port)\(expected)'; \(command)\r", to: "PMX_SHELL_SURFACE")
         Thread.sleep(forTimeInterval: 1.5)
         try shot("link-\(shape)-0-before")
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
@@ -281,10 +269,8 @@ final class GestureTests: XCTestCase {
 
     func testSymbolGlyphsDrawAsTextAndOnlyEmojiPresentationAsEmoji() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
-        Fixture.showKeyboard(app)
-        app.typeText("clear; printf '\\ue0a0 \\ue0b0 \\ue0b1 \\ue0b2 \\ue0b3\\n\\u23fa Writing \\u23fa\\ufe0e Text \\u23fa\\ufe0f Emoji\\n\\u273b \\u273d \\u2736 \\u2733 \\u2217 \\u00b7 \\u25cf \\u25d0 \\U0001F600\\n'\n")
+        try Fixture.input("clear; printf '\\ue0a0 \\ue0b0 \\ue0b1 \\ue0b2 \\ue0b3\\n\\u23fa Writing \\u23fa\\ufe0e Text \\u23fa\\ufe0f Emoji\\n\\u273b \\u273d \\u2736 \\u2733 \\u2217 \\u00b7 \\u25cf \\u25d0 \\U0001F600\\n'\r", to: "PMX_SHELL_SURFACE")
         Thread.sleep(forTimeInterval: 2)
-        Fixture.hideKeyboard(app)
         Thread.sleep(forTimeInterval: 1)
         try shot("glyphs")
     }
