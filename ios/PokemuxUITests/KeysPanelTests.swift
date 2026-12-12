@@ -43,6 +43,40 @@ final class KeysPanelTests: XCTestCase {
         XCTAssertGreaterThan(esc.frame.minY - customize.frame.minY, 130, "released, it settles out to its full height")
     }
 
+    /// INPUT-56: a drag in the panel's content scrolls it and never pulls the panel; only its handle, the tab row, does: up expands the panel,
+    /// down brings it back and then closes it.
+    func testOnlyThePanelsHandleResizesItAndUpExpandsIt() throws {
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        Fixture.showShortcuts(app)
+        let grip = app.buttons["Shortcuts"], customize = app.buttons["Customize"]
+        let start = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)))
+        XCTAssertTrue(customize.waitForExistence(timeout: 3))
+        customize.tap()
+        Thread.sleep(forTimeInterval: 1)
+        let rest = customize.frame.minY, strip = app.buttons["key-Esc"].frame.minY
+        func drag(from point: XCUICoordinate, _ dy: CGFloat) {
+            point.press(forDuration: 0.1, thenDragTo: point.withOffset(CGVector(dx: 0, dy: dy)), withVelocity: .slow, thenHoldForDuration: 0.3)
+            Thread.sleep(forTimeInterval: 1)
+        }
+        let content = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 120, dy: (rest + strip) / 2))
+        drag(from: content, -100)
+        drag(from: content, 150)
+        XCTAssertTrue(customize.exists, "scrolling the content down past its top leaves the panel open")
+        XCTAssertEqual(customize.frame.minY, rest, accuracy: 2, "and its size alone")
+        try shot("panel-0-rest")
+
+        let handle = customize.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        drag(from: handle, -200)
+        let expanded = customize.frame.minY
+        XCTAssertLessThan(expanded, rest - 40, "a pull up on the handle expands the panel upward: \(expanded) from \(rest)")
+        try shot("panel-1-expanded")
+        drag(from: customize.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), 60)
+        XCTAssertEqual(customize.frame.minY, rest, accuracy: 2, "a pull down from expanded brings it back to its resting height")
+        drag(from: customize.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), 120)
+        XCTAssertTrue(customize.waitForNonExistence(timeout: 3), "a pull down on the handle closes it")
+    }
+
     /// A drag down past the strip's minimum keeps going and pushes the Scratchpad down to closed (INPUT-54a).
     func testDraggingTheStripDownPastItsMinimumPushesTheScratchpadClosed() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")

@@ -30,6 +30,10 @@ struct InputDock: View {
     @State private var panelPull: CGFloat?
     /// The panel's own height, measured whenever it is on screen.
     @State private var panelHeight: CGFloat = 0
+    /// The panel's height with none of its content cut off.
+    @State private var panelNatural: CGFloat = 0
+    /// Where the panel is on screen, and how much of the dock's height it takes, as last laid out.
+    @State private var panelFrame = CGRect.zero
     @GestureState private var stripTouch = false
     @State private var stripDone = false
     @State private var dockHeight: CGFloat = 0
@@ -40,6 +44,18 @@ struct InputDock: View {
     private var keyHeight: CGFloat { landscape && keyboard.visible ? DockMetrics.landscapeTypingKeyHeight : DockMetrics.keyHeight }
     private var stripHeight: CGFloat { CGFloat(rows) * keyHeight + CGFloat(rows - 1) * DockMetrics.gap }
     private var gutter: CGFloat { landscape && keyboard.visible ? DockMetrics.railGutter : 0 }
+    /// The panel at rest is at most min(260, 40% of the visible height) (STYLE-116).
+    private var panelRestLimit: CGFloat { min(260, space * 0.4) }
+    /// Expanded, it may grow until the terminal keeps two lines under the top bar, as a maximized Scratchpad does (SCRATCH-25).
+    private var panelExpandedLimit: CGFloat {
+        let line = CGFloat(model.settings.record.typingSize) * TerminalCanvasView.leading
+        return max(panelRestLimit, space - (model.floating.dockHeight - panelFrame.height) - 2 * (TerminalCanvasView.blockPadding + line))
+    }
+    private var panelRest: CGFloat { min(panelNatural, panelRestLimit) }
+    private var panelMax: CGFloat { min(panelNatural, panelExpandedLimit) }
+    private var panelState: StripPull.Panel { !keyboard.panelOpen ? .closed : keyboard.panelExpanded ? .expanded : .rest }
+    /// Where the panel settles once a pull lets go.
+    private var panelSettled: CGFloat { !keyboard.panelOpen ? 0 : keyboard.panelExpanded ? panelMax : panelRest }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -57,12 +73,15 @@ struct InputDock: View {
         let shownHeight = stripPull ?? (keyboard.stripShown ? stripHeight : 0)
         return VStack(spacing: 0) {
             if keyboard.panelOpen || panelPull != nil {
-                KeysPanel(model: model, keyboard: keyboard, settings: settings, gutter: gutter, space: space)
+                KeysPanel(model: model, keyboard: keyboard, settings: settings, gutter: gutter,
+                          maxHeight: keyboard.panelExpanded || (panelPull ?? 0) > panelRest ? panelExpandedLimit : panelRestLimit,
+                          naturalHeight: { panelNatural = $0 })
                     .fixedSize(horizontal: false, vertical: true)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
                     // Pulled out of the strip's top edge: the panel keeps its own size and shows from the top as the frame grows.
                     .frame(height: panelPull.map { min($0, panelHeight) } ?? (panelHeight > 0 ? panelHeight : nil), alignment: .top)
                     .clipShape(PullClip(clips: panelPull != nil))
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelFrame = $0 }
                     .padding(.bottom, 4)
             }
             ShortcutStrip(model: model, keyboard: keyboard, settings: settings, rows: rows, keyHeight: keyHeight, gutter: gutter)
@@ -79,36 +98,41 @@ struct InputDock: View {
         .background(Theme.chrome)
         .overlay(alignment: .top) { Theme.line.frame(height: 1) }
         .simultaneousGesture(stripDrag.trackingTouch($stripTouch, completed: $stripDone))
-        .onTouchCancelled(stripTouch, completed: $stripDone) { withAnimation(Motion.settle, completionCriteria: .removed) { stripPull = nil; scratchpad.finishPush(by: 0, keyboard: keyboard); if panelPull != nil { panelPull = keyboard.panelOpen ? panelHeight : 0 } } completion: { panelPull = nil } }
+        .onTouchCancelled(stripTouch, completed: $stripDone) { withAnimation(Motion.settle, completionCriteria: .removed) { stripPull = nil; scratchpad.finishPush(by: 0, keyboard: keyboard); if panelPull != nil { panelPull = panelSettled } } completion: { panelPull = nil } }
         .accessibilityElement(children: .contain)
     }
 
-    /// Down from the strip stows it and up from the grip shows it, committing at 40 (INPUT-53); a shorter drag springs back.
+    /// Down from the strip stows it and up from the grip shows it, committing at 40 (INPUT-53); a shorter drag springs back. With the panel
+    /// open only its handle resizes it; a drag in its content scrolls the content (INPUT-56).
     private var stripDrag: some Gesture {
         // Measured on screen: the strip's own coordinates move as it grows or shrinks under the finger.
         DragGesture(minimumDistance: DockMetrics.slop, coordinateSpace: .global)
             .onChanged { value in
                 let dy = value.translation.height
                 guard abs(dy) >= abs(value.translation.width) || stripPull != nil else { return }
-                let pull = StripPull.heights(shown: keyboard.stripShown, panelOpen: keyboard.panelOpen, dy: dy, stripHeight: stripHeight, panelHeight: panelHeight)
+                guard stripPull != nil || !keyboard.panelOpen || !panelFrame.contains(value.startLocation)
+                        || value.startLocation.y < panelFrame.minY + KeysPanel.handleHeight else { return }
+                let pull = StripPull.heights(shown: keyboard.stripShown, panel: panelState, dy: dy, stripHeight: stripHeight, panelRest: panelRest, panelMax: panelMax)
                 stripPull = pull.strip; panelPull = pull.panel
                 scratchpad.push(by: pull.push)
             }
             .onEnded { value in
                 guard stripPull != nil else { return }
-                let pushed = StripPull.heights(shown: keyboard.stripShown, panelOpen: keyboard.panelOpen, dy: value.translation.height, stripHeight: stripHeight, panelHeight: panelHeight).push
+                let pushed = StripPull.heights(shown: keyboard.stripShown, panel: panelState, dy: value.translation.height, stripHeight: stripHeight, panelRest: panelRest, panelMax: panelMax).push
                 // The panel settles where the pull leaves it: out to its full height when it opened, back into the strip when it did not.
                 withAnimation(Motion.settle, completionCriteria: .removed) {
-                    switch StripPull.landing(shown: keyboard.stripShown, panelOpen: keyboard.panelOpen, dy: value.translation.height, stripHeight: stripHeight) {
+                    switch StripPull.landing(shown: keyboard.stripShown, panel: panelState, dy: value.translation.height, stripHeight: stripHeight, panelRest: panelRest, panelMax: panelMax) {
                     case .stay: break
                     case .showStrip: keyboard.stripShown = true
                     case .stowStrip: keyboard.stripShown = false
                     case .openPanel: keyboard.panelOpen = true
                     case .closePanel: keyboard.panelOpen = false
+                    case .expandPanel: keyboard.panelExpanded = true
+                    case .restPanel: keyboard.panelExpanded = false
                     }
                     stripPull = nil
                     scratchpad.finishPush(by: pushed, keyboard: keyboard)
-                    if panelPull != nil { panelPull = keyboard.panelOpen ? panelHeight : 0 }
+                    if panelPull != nil { panelPull = panelSettled }
                 } completion: { panelPull = nil }
             }
     }

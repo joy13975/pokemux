@@ -6,17 +6,25 @@ struct KeysPanel: View {
     @ObservedObject var keyboard: KeyboardState
     @ObservedObject var settings: Settings
     let gutter: CGFloat
-    /// The visible height the panel may take part of: min(260, 40%) (STYLE-116).
-    let space: CGFloat
+    /// The panel's height limit: min(260, 40% of the visible height) at rest (STYLE-116), more when expanded (INPUT-56).
+    let maxHeight: CGFloat
+    /// The panel's height with nothing cut off, which bounds how far its handle can expand it.
+    let naturalHeight: (CGFloat) -> Void
+
+    /// The tab row, which is also the handle a pull resizes the panel by (INPUT-56).
+    static let handleHeight: CGFloat = 42
 
     private var record: Customizations { settings.record }
 
     var body: some View {
         VStack(spacing: 0) {
             tabs
-            ScrollView { content.padding(4).frame(maxWidth: .infinity, alignment: .leading) }
-                .frame(maxHeight: min(260, space * 0.4) - 40)
-                .fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                content.padding(4).frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { naturalHeight($0 + Self.handleHeight) }
+            }
+            .frame(maxHeight: maxHeight - Self.handleHeight)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, DockMetrics.padding)
         .background(Theme.chrome, in: UnevenRoundedRectangle(topLeadingRadius: 10, topTrailingRadius: 10))
@@ -43,7 +51,7 @@ struct KeysPanel: View {
             Button { keyboard.panelOpen = false } label: { Image(systemName: "xmark").font(.system(size: 15)).foregroundStyle(Theme.ink).frame(width: 36, height: 36) }
                 .accessibilityLabel("Close")
         }
-        .padding(.top, 3).padding(.bottom, 3)
+        .frame(height: Self.handleHeight)
         .gesture(DragGesture(minimumDistance: 20).onEnded { value in
             // A swipe of 40 or more along the tab bar moves to the next or previous category (INPUT-60).
             guard abs(value.translation.width) >= 40, abs(value.translation.width) > abs(value.translation.height) else { return }
