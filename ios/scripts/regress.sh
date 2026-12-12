@@ -64,27 +64,35 @@ if [ -n "$classes" ] || [ "$connection" = 1 ]; then
   if pgrep -f tests/browser-fixture.mjs >/dev/null; then
     echo "another browser fixture is running (pid $(pgrep -f tests/browser-fixture.mjs | head -1)); stop it first" >&2; exit 1
   fi
-  rm -f "$root"/state/browser-fixture-*
   export POKEMUX_TEST_STATUS_FILE="$work/fixture-test-status.json"
-  (cd "$root" && POKEMUX_CANARY_SHELL=1 POKEMUX_CANARY_GLYPHS=1 exec /opt/homebrew/bin/node tests/browser-fixture.mjs > "$work/fixture.log" 2>&1) & fixture=$!
-  for _ in $(seq 60); do [ -f "$root/state/browser-fixture-info.json" ] && break; kill -0 "$fixture" || { cat "$work/fixture.log" >&2; exit 1; }; sleep 1; done
-  [ -f "$root/state/browser-fixture-info.json" ] || { echo "the fixture published no info file in 60 s" >&2; exit 1; }
-  
+  # Each class gets a fixture of its own, because what one class leaves in the workspace (tabs, terminal text) changes the next one.
+  start_fixture() {
+    rm -f "$root"/state/browser-fixture-*
+    (cd "$root" && POKEMUX_CANARY_SHELL=1 POKEMUX_CANARY_GLYPHS=1 exec /opt/homebrew/bin/node tests/browser-fixture.mjs > "$work/fixture-$1.log" 2>&1) & fixture=$!
+    for _ in $(seq 60); do [ -f "$root/state/browser-fixture-info.json" ] && break; kill -0 "$fixture" || { cat "$work/fixture-$1.log" >&2; exit 1; }; sleep 1; done
+    [ -f "$root/state/browser-fixture-info.json" ] || { echo "the fixture published no info file in 60 s" >&2; exit 1; }
+  }
+  stop_fixture() { [ -z "$fixture" ] || { kill -TERM "$fixture" 2>/dev/null; wait "$fixture" 2>/dev/null || true; fixture=""; }; }
+
+
 # The app is built once; every class then runs on a fresh install, because what one test leaves behind (a saved sign-in, a text size, an
 # answered paste prompt) changes the next one.
 xcodebuild build-for-testing -project Pokemux.xcodeproj -scheme PokemuxUI -destination "platform=iOS Simulator,id=$device" \
   -derivedDataPath build CODE_SIGNING_ALLOWED=NO > "$work/build.log" 2>&1 || { record failed 0 "the UI tests did not build; see $work/build.log"; finished=1; exit 1; }
 for class in $classes; do
+  start_fixture "$class"
   NO_BUILD=1 ONLY="$class" bash scripts/sim-ui.sh "$work/ui/$class" "$device" >> "$work/results.log" || true
+  stop_fixture
   cp -R "$(ls -dt build/Logs/Test/*.xcresult | head -1)" "$work/ui/$class/" # the failure screenshots and view hierarchies live in it
 done
 
 # ConnectionTests waits for the server to go away and tells us so by writing this file; it runs last because it ends the fixture.
 if [ "$connection" = 1 ]; then
   rm -f /tmp/pmx/connection-ready; mkdir -p /tmp/pmx
+  start_fixture ConnectionTests
   NO_BUILD=1 ONLY=ConnectionTests bash scripts/sim-ui.sh "$work/ui/ConnectionTests" "$device" >> "$work/results.log" & connection_run=$!
   while kill -0 "$connection_run" 2>/dev/null && [ ! -f /tmp/pmx/connection-ready ]; do sleep 1; done
-  [ ! -f /tmp/pmx/connection-ready ] || { kill -TERM "$fixture" 2>/dev/null; wait "$fixture" 2>/dev/null || true; fixture=""; }
+  [ ! -f /tmp/pmx/connection-ready ] || stop_fixture
   wait "$connection_run" || true
 fi
 fi
