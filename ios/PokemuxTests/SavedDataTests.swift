@@ -50,27 +50,23 @@ final class SavedDataTests: XCTestCase {
 @MainActor
 final class SavedDataLaunchTests: XCTestCase {
     private let keys = [Scratchpad.defaultsKey, Customizations.defaultsKey]
-    private var kept = [String: Data]()
-
-    override func setUp() {
-        for key in keys {
-            kept[key] = UserDefaults.standard.data(forKey: key)
-            UserDefaults.standard.set(Data("not json".utf8), forKey: key)
-        }
-    }
-
-    override func tearDown() {
-        for key in keys {
-            UserDefaults.standard.removeObject(forKey: SavedData<Customizations>.asideKey(key))
-            if let data = kept[key] { UserDefaults.standard.set(data, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
-        }
-    }
 
     func testTheAppLaunchesOverUnreadableDraftsAndCustomizationsAndToastsBoth() {
-        let model = AppModel()
+        let defaults = UserDefaults.empty(#function)
+        for key in keys { defaults.set(Data("not json".utf8), forKey: key) }
+        let model = AppModel(defaults: defaults)
         XCTAssertEqual(model.toastHistory.count, 2)
         XCTAssertEqual(model.scratchpad.text, "")
         XCTAssertEqual(model.settings.record, Customizations())
-        for key in keys { XCTAssertNotNil(UserDefaults.standard.data(forKey: SavedData<Customizations>.asideKey(key))) }
+        for key in keys { XCTAssertNotNil(defaults.data(forKey: SavedData<Customizations>.asideKey(key))) }
+    }
+}
+
+extension UserDefaults {
+    /// A store of the test's own, emptied: the app's real one outlives a reinstall on the simulator, so a UI test would inherit it.
+    static func empty(_ name: String) -> UserDefaults {
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return defaults
     }
 }

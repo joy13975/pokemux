@@ -59,8 +59,7 @@ final class ScratchpadAttachmentTests: XCTestCase {
     }
 
     private func scratchpad(attaching shades: [CGFloat] = []) -> (Scratchpad, [UUID]) {
-        UserDefaults.standard.removeObject(forKey: Scratchpad.defaultsKey)
-        let scratchpad = Scratchpad()
+        let scratchpad = Scratchpad(defaults: .empty(#function))
         for shade in shades { XCTAssertTrue(scratchpad.attach(png(shade))) }
         return (scratchpad, scratchpad.attachments.map(\.id))
     }
@@ -234,10 +233,7 @@ final class ScratchpadTabTests: XCTestCase {
         func toggleZoom() {}
     }
 
-    private func fresh() -> Scratchpad {
-        UserDefaults.standard.removeObject(forKey: Scratchpad.defaultsKey)
-        return Scratchpad()
-    }
+    private func fresh(_ defaults: UserDefaults = .empty("ScratchpadTests")) -> Scratchpad { Scratchpad(defaults: defaults) }
 
     private func png() -> Data {
         UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData { UIColor.gray.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 8, height: 8)) }
@@ -281,12 +277,12 @@ final class ScratchpadTabTests: XCTestCase {
     }
 
     func testDraftsSurviveARestartButAttachmentsDoNot() {
-        let pad = fresh()
+        let defaults = UserDefaults.empty(#function), pad = fresh(defaults)
         pad.show(tab: "a"); pad.text = "alpha"
         XCTAssertTrue(pad.attach(png()))
         pad.show(tab: "b"); pad.text = "beta"
         pad.save()
-        let restarted = Scratchpad()
+        let restarted = Scratchpad(defaults: defaults)
         restarted.show(tab: "a")
         XCTAssertEqual(restarted.text, "alpha")
         XCTAssertTrue(restarted.attachments.isEmpty)

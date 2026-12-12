@@ -13,8 +13,8 @@ final class Settings: ObservableObject {
     /// Set when the saved customizations could not be read and were set aside.
     let startupProblem: String?
 
-    init() {
-        let store = SavedData<Customizations>(key: Customizations.defaultsKey, name: "customizations")
+    init(defaults: UserDefaults) {
+        let store = SavedData<Customizations>(key: Customizations.defaultsKey, name: "customizations", defaults: defaults)
         let loaded = store.load()
         saved = store
         record = loaded.value ?? Customizations()

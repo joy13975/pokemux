@@ -48,7 +48,8 @@ final class FloatingTests: XCTestCase {
 
         // The Keyboard pill opens the keyboard without touching the terminal.
         handle.tap()
-        (app.buttons["Show keyboard"].exists ? app.buttons["Show keyboard"] : app.otherElements["Show keyboard"]).tap()
+        // The dock's action button also reads "Show keyboard" (SCRATCH-39a); this is the pill.
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Show keyboard' AND identifier != 'dock-action'")).firstMatch.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the Show keyboard pill opens the keyboard")
         try shot("float-2-keyboard")
 

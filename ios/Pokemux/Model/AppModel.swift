@@ -42,7 +42,7 @@ final class AppModel: ObservableObject {
     let keyboard = KeyboardState()
     /// The fingers on the screen (gestures.md GEST-69).
     let contacts = ContactMonitor()
-    let scratchpad = Scratchpad()
+    let scratchpad: Scratchpad
     let settings: Settings
     let floating: FloatingState
     /// The tab on screen; the dock and the Scratchpad send to it.
@@ -60,14 +60,16 @@ final class AppModel: ObservableObject {
     private var pendingStart = PokemuxConfig.debugStart
     #endif
 
-    init() {
+    /// `defaults` holds the drafts and customizations; tests pass their own, because the simulator keeps the app's across a reinstall.
+    init(defaults: UserDefaults) {
         let origin = PokemuxConfig.origin
         #if DEBUG
         PokemuxConfig.installDebugSession()
         #endif
         client = PokemuxClient(origin: origin)
         login = AppLogin(origin: origin)
-        let settings = Settings()
+        scratchpad = Scratchpad(defaults: defaults)
+        let settings = Settings(defaults: defaults)
         self.settings = settings
         floating = FloatingState(settings: settings)
         scratchpad.onOpenChange = { [weak self] open in self?.activeSession?.followsCursor = open }

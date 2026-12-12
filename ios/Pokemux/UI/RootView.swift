@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct RootView: View {
-    @StateObject private var model = AppModel()
+    @StateObject private var model = AppModel(defaults: .standard)
     @State private var width: CGFloat = 390
     @State private var paneHeight: CGFloat = 0
     @Environment(\.scenePhase) private var scenePhase

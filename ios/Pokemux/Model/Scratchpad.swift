@@ -94,8 +94,8 @@ final class Scratchpad: ObservableObject {
     /// Set when the saved drafts could not be read and were set aside.
     let startupProblem: String?
 
-    init() {
-        let store = SavedData<[String: ScratchpadHistory]>(key: Self.defaultsKey, name: "Scratchpad drafts")
+    init(defaults: UserDefaults) {
+        let store = SavedData<[String: ScratchpadHistory]>(key: Self.defaultsKey, name: "Scratchpad drafts", defaults: defaults)
         let loaded = store.load()
         saved = store
         startupProblem = loaded.problem
