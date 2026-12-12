@@ -10,7 +10,9 @@ struct FloatingLayer: View {
     @ObservedObject var settings: Settings
 
     private static let space = "floating"
-    private static let pill = Color(hex: 0x52617a), handleFill = Color(hex: 0x253449), halo = Color(hex: 0x80aaff).opacity(0.145)
+    fileprivate static func handleFill(active: Bool) -> Color {
+        Color(hex: 0x253449).opacity(active ? 1 : 0.45)
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -173,11 +175,11 @@ private struct HandleAndPills: View {
     }
 
     private var handle: some View {
-        Circle().fill(Color(hex: 0x253449)).frame(width: 44, height: 44)
+        Circle().fill(FloatingLayer.handleFill(active: press != nil || floating.expanded || model.desktop != nil)).frame(width: 44, height: 44)
             .overlay(Circle().stroke(mode == .move ? Theme.blue : Color(hex: 0x52617a), lineWidth: mode == .move ? 2 : 1))
             .overlay(Circle().stroke(mode == .move ? Color(hex: 0x80aaff).opacity(0.145) : .clear, lineWidth: 5).padding(-5))
             .overlay(WebIcon(name: .command, size: 24, lineWidth: 2).foregroundStyle(Theme.ink))
-            .shadow(color: .black.opacity(0.53), radius: 6, y: 2)
+            .shadow(color: press == nil ? .clear : .black.opacity(0.53), radius: 6, y: 2)
             .contentShape(Circle())
             .tracked(floating, as: "handle")
             .gesture(drag.trackingTouch($handleTouch, completed: $handleDone))
@@ -273,7 +275,7 @@ private struct Joystick: View {
     var body: some View {
         let open = floating.wingsOpen
         let tint = floating.latched ? Theme.amber : open ? Theme.blue : Color(hex: 0x52617a)
-        RoundedRectangle(cornerRadius: 13).fill(open ? Theme.wash : Color(hex: 0x253449)).frame(width: 44, height: 44)
+        RoundedRectangle(cornerRadius: 13).fill(open ? Theme.wash : FloatingLayer.handleFill(active: press != nil)).frame(width: 44, height: 44)
             .overlay(RoundedRectangle(cornerRadius: 13).stroke(floating.latched ? Theme.amber : open ? Theme.blue : Color(hex: 0x52617a), lineWidth: 1))
             .overlay {
                 ZStack {
@@ -283,7 +285,7 @@ private struct Joystick: View {
                 .frame(width: 44, height: 44).foregroundStyle(floating.latched ? Theme.amber : open ? Theme.blue : Theme.ink)
             }
             .overlay(RoundedRectangle(cornerRadius: 13).stroke(held && !moving ? Theme.blue : .clear, lineWidth: 2).padding(-5))
-            .shadow(color: .black.opacity(0.53), radius: 6, y: 2)
+            .shadow(color: press == nil ? .clear : .black.opacity(0.53), radius: 6, y: 2)
             .contentShape(RoundedRectangle(cornerRadius: 13))
             .tracked(floating, as: "joystick")
             .position(center)
@@ -366,7 +368,7 @@ private struct WingsView: View {
                             .frame(width: 24, height: 24).scaleEffect(glyph / 24).frame(width: glyph, height: glyph)
                             .rotationEffect(.degrees(rotation)).foregroundStyle(down ? Color.white : Theme.ink)
                     }
-                    .shadow(color: .black.opacity(0.53), radius: 6, y: 2)
+                    .shadow(color: press == nil ? .clear : .black.opacity(0.53), radius: 6, y: 2)
                     .contentShape(RoundedRectangle(cornerRadius: 10))
                     .tracked(floating, as: "wing\(index)")
                     .position(x: center.x + wing.dx * wing.distance * wings.stride, y: center.y + wing.dy * wing.distance * wings.stride)

@@ -45,10 +45,11 @@ final class ScratchpadAttachmentTests: XCTestCase {
     private final class Target: InputTarget {
         var connected = true
         var onKeyDelivered: ((String) -> Void)?
-        var delivered = [[TerminalSession.Input]]()
+        var delivered = [TerminalSession.Input]()
         var succeeds = true
+        var refuseEnter = false
         func send(_ input: TerminalSession.Input) {}
-        func deliver(_ inputs: [TerminalSession.Input]) async -> Bool { delivered.append(inputs); return succeeds }
+        func deliver(_ inputs: [TerminalSession.Input]) async -> Bool { delivered.append(contentsOf: inputs); return succeeds && !(refuseEnter && inputs.contains(.key("Enter"))) }
         func toggleZoom() {}
     }
 
@@ -122,13 +123,28 @@ final class ScratchpadAttachmentTests: XCTestCase {
         XCTAssertEqual(pad.attachments.first?.data, jpeg)
     }
 
+    func testUnconfirmedEnterDoesNotOfferToPasteTheSameWordsOrImagesAgain() async {
+        let target = Target()
+        target.refuseEnter = true
+        let (pad, _) = scratchpad(attaching: [0.2])
+        pad.text = "hello"
+        var warning = ""
+        pad.onProblem = { warning = $0 }
+        let sent = await pad.send(to: target, pressEnter: true, keyboard: KeyboardState())
+        XCTAssertFalse(sent)
+        XCTAssertTrue(pad.attachments.isEmpty)
+        XCTAssertTrue(pad.text.isEmpty)
+        XCTAssertTrue(pad.history.entries.contains("hello"))
+        XCTAssertTrue(warning.contains("Enter"))
+    }
+
     func testWhenAnImageIsRefusedNeitherTheTextNorEnterGoesAndTheDraftStays() async {
         let target = Target()
         target.succeeds = false
         let (pad, _) = scratchpad(attaching: [0.2, 0.8])
         pad.text = "look at these"
         await pad.send(to: target, pressEnter: true, keyboard: KeyboardState())
-        XCTAssertEqual(target.delivered, [[.image(png(0.2), type: "image/png"), .image(png(0.8), type: "image/png")]])
+        XCTAssertEqual(target.delivered, [.image(png(0.2), type: "image/png"), .image(png(0.8), type: "image/png")])
         XCTAssertEqual(pad.attachments.count, 2)
         XCTAssertEqual(pad.text, "look at these")
     }
@@ -195,7 +211,7 @@ final class ScratchpadAttachmentTests: XCTestCase {
         pad.move(ids[1], before: ids[0])
         pad.text = "look at these"
         await pad.send(to: target, pressEnter: true, keyboard: KeyboardState())
-        XCTAssertEqual(target.delivered, [[.image(png(0.9), type: "image/png"), .image(png(0.1), type: "image/png")], [.paste("look at these"), .key("Enter")]])
+        XCTAssertEqual(target.delivered, [.image(png(0.9), type: "image/png"), .image(png(0.1), type: "image/png"), .paste("look at these"), .key("Enter")])
         XCTAssertTrue(pad.attachments.isEmpty)
         XCTAssertEqual(pad.text, "")
     }
@@ -205,7 +221,7 @@ final class ScratchpadAttachmentTests: XCTestCase {
         let (pad, _) = scratchpad(attaching: [0.3])
         let before = pad.history
         await pad.send(to: target, pressEnter: false, keyboard: KeyboardState())
-        XCTAssertEqual(target.delivered, [[.image(png(0.3), type: "image/png")]])
+        XCTAssertEqual(target.delivered, [.image(png(0.3), type: "image/png")])
         XCTAssertEqual(pad.history, before)
     }
 
@@ -297,9 +313,7 @@ final class ScratchpadTabTests: XCTestCase {
         let sending = Task { await pad.send(to: target, pressEnter: true, keyboard: KeyboardState()) }
         while target.release == nil { await Task.yield() }
         pad.show(tab: "b"); pad.text = "typed in b"
-        // The images are delivered first and the words and Enter after them: two deliveries to let go.
-        target.release?.resume(); target.release = nil
-        while target.release == nil { await Task.yield() }
+        target.releaseAtOnce = true
         target.release?.resume()
         await sending.value
         XCTAssertEqual(pad.text, "typed in b", "the tab on screen is untouched")

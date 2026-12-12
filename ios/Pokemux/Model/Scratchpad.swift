@@ -231,9 +231,7 @@ final class Scratchpad: ObservableObject {
         save()
     }
 
-    /// Delivers the attachments in strip order, pastes the draft, then presses Enter if asked. Attachments and draft stay when delivery
-    /// fails; history moves on only for a sent draft.
-    /// Whether everything reached the terminal.
+    /// Retire each confirmed part on its original tab so retrying never repeats a confirmed paste.
     @discardableResult
     func send(to session: (any InputTarget)?, pressEnter: Bool, keyboard: KeyboardState) async -> Bool {
         guard canSend(to: session), let session else { return false }
@@ -241,16 +239,32 @@ final class Scratchpad: ObservableObject {
         _ = keyboard.modifiers.consume()
         let sent = text, from = history.index, sentAttachments = attachments, sentTab = tab
         sending = true
-        // The words and Enter go only once every image has reached the terminal, so a refused image leaves nothing half sent.
-        let words: [TerminalSession.Input] = (sent.isEmpty ? [] : [.paste(sent)]) + (pressEnter ? [.key("Enter")] : [])
-        var delivered = true
-        if !sentAttachments.isEmpty { delivered = await session.deliver(sentAttachments.map { .image($0.data, type: $0.type) }) }
-        if delivered, !words.isEmpty { delivered = await session.deliver(words) }
-        sending = false
-        guard delivered else { return false }
-        // The user may have moved to another tab while the send was running; the tab it was sent from is the one that changes.
-        if sentTab == tab { current.finishSend(sent, from: from, attachments: sentAttachments) } else { others[sentTab]?.finishSend(sent, from: from, attachments: sentAttachments) }
-        save()
+        defer { sending = false }
+        var accepted = [ScratchpadAttachment]()
+        for image in sentAttachments {
+            if await session.deliver([.image(image.data, type: image.type)]) { accepted.append(image) }
+        }
+        let imagesDone = accepted.count == sentAttachments.count
+        var pasted = false
+        if imagesDone && !sent.isEmpty { pasted = await session.deliver([.paste(sent)]) }
+        if pasted || !accepted.isEmpty {
+            let words = pasted ? sent : ""
+            if sentTab == tab { current.finishSend(words, from: from, attachments: accepted) }
+            else { others[sentTab]?.finishSend(words, from: from, attachments: accepted) }
+            save()
+        }
+        guard imagesDone else {
+            if !accepted.isEmpty { onProblem?("\(accepted.count) of \(sentAttachments.count) images confirmed. Check the terminal before retrying.") }
+            return false
+        }
+        guard sent.isEmpty || pasted else {
+            onProblem?(accepted.isEmpty ? "Paste unconfirmed. Check the terminal before retrying." : "Images sent. Paste unconfirmed. Check the terminal.")
+            return false
+        }
+        if pressEnter, !(await session.deliver([.key("Enter")])) {
+            onProblem?("Content pasted. Enter unconfirmed. Check the terminal.")
+            return false
+        }
         return true
     }
 }
