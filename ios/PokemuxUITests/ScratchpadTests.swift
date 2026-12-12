@@ -875,8 +875,7 @@ final class ScratchpadTests: XCTestCase {
         XCTAssertEqual(editor.value as? String, "clear; echo scratch_sent_$((6*7))", "text paste stays in the draft")
         try shot("scratch-1-draft")
         pullUpToSend(app)
-        Thread.sleep(forTimeInterval: 2)
-        XCTAssertEqual(editor.value as? String, "", "a delivered send leaves an empty draft")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: NSPredicate(format: "value == ''"), evaluatedWith: editor)], timeout: 5), .completed, "a delivered send leaves an empty draft")
         XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard stays open after a pull up sends")
         try shot("scratch-2-sent")
 
@@ -885,9 +884,8 @@ final class ScratchpadTests: XCTestCase {
         }
         UIPasteboard.general.items = [[UTType.png.identifier: png, UTType.utf8PlainText.identifier: "https://example.com/not-this"]]
         pasteIntoEditor(app)
-        Thread.sleep(forTimeInterval: 2)
+        XCTAssertTrue(app.descendants(matching: .any)["attachment-1"].waitForExistence(timeout: 5), "a pasted image waits as a thumbnail until Send")
         XCTAssertEqual(editor.value as? String, "", "an image paste leaves the draft untouched")
-        XCTAssertTrue(app.descendants(matching: .any)["attachment-1"].waitForExistence(timeout: 3), "a pasted image waits as a thumbnail until Send")
         try shot("scratch-3-image")
         app.buttons["attachment-remove-1"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["attachment-1"].waitForNonExistence(timeout: 3), "× removes it")
