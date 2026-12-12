@@ -9,7 +9,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
 status="$root/state/ios-test-status.json"
-commit="$(git rev-parse --short=8 HEAD)"
+# The commit under test, fixed at the start: a commit made while the run goes on has not been tested.
+tested="$(git rev-parse HEAD)"
+commit="${tested:0:8}"
 started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 work="$(mktemp -d)"
 all_classes="$(grep -ho 'final class [A-Za-z]*: XCTestCase' PokemuxUITests/*.swift | awk '{print substr($3, 1, length($3) - 1)}' | grep -vxE 'DesktopTests|ConnectionTests' | tr '\n' ' ')"
@@ -94,12 +96,12 @@ missing=(); for class in $classes $([ "$connection" = 1 ] && echo ConnectionTest
 failed=(${missing[@]+"${missing[@]}"}); while IFS= read -r name; do failed+=("$name"); done < <(sed -n "s/^Test Case '-\[\(.*\) \(.*\)\]' failed.*/\1.\2/p" "$work/results.log" | sed 's/^[A-Za-z]*\.//')
 grep -q "error:" "$work/results.log" && [ "${#failed[@]}" = 0 ] && failed=("an error with no failing case; see $work/results.log")
 if [ "${#failed[@]}" = 0 ]; then
-  record passed "$total"; git rev-parse HEAD > "$verified"; rm -f "$root/state/ios-failing-classes"
+  record passed "$total"; echo "$tested" > "$verified"; rm -f "$root/state/ios-failing-classes"
 else
   record failed "$total" "${failed[@]}"
   printf '%s\n' "${failed[@]}" | cut -d. -f1 | grep -xE "$(echo $all_classes ConnectionTests | tr ' ' '|')" | sort -u > "$root/state/ios-failing-classes" || true
   # Every class ran, so all but the failed ones are verified at this commit and the failed ones run again until they pass.
-  if [ "${#missing[@]}" = 0 ] && [ "${failed[0]}" != "an error with no failing case; see $work/results.log" ]; then git rev-parse HEAD > "$verified"; fi
+  if [ "${#missing[@]}" = 0 ] && [ "${failed[0]}" != "an error with no failing case; see $work/results.log" ]; then echo "$tested" > "$verified"; fi
 fi
 finished=1
 echo "recorded $(node -e 'console.log(require(process.argv[1]).state)' "$status") for $commit: $total tests, ${#failed[@]} failed; logs in $work"
