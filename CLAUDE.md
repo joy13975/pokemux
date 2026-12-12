@@ -27,7 +27,8 @@ Joy has rejected UI that was "thrown together". Every rule below comes from his 
 - Compare with the web client side by side when the change is a port. Different wrapping, size or radius is a defect.
 - Show a screenshot with the claim, and name the measured numbers you matched.
 - Keep a ledger of every request Joy made this session and its state. Do not lose one across a compaction. Say whether each fix is on his phone, not only merged.
-- Name the UI test classes a commit can break with a `Tests: ClassA ClassB` line in its message (`Tests: NONE` for none). `ios/scripts/regress.sh` runs the unit tests plus those classes plus any class that failed last time; without the line it maps the changed files (`ios/scripts/ui-test-map.txt`) and runs every class for an unmapped file. `regress.sh --full` runs everything.
+- Name the UI tests a commit can break with a `Tests: ClassA/testName ClassB/testName` line in its message (`Tests: NONE` for none; a bare class name runs the whole class). `ios/scripts/regress.sh` runs the unit tests plus those tests plus any test that failed last time; without the line it maps the changed files (`ios/scripts/ui-test-map.txt`) and runs every class for an unmapped file.
+- **No test run may take more than 2 minutes without Joy's permission, and he says the answer is basically no.** `regress.sh` estimates the run from the measured durations in `state/ios-ui-durations.tsv` and refuses one over 2 minutes; `--long` overrides it only with his permission. A slow test is a defect to fix: wait on a condition, never sleep or let a timeout expire.
 - Ask whether each real defect has siblings of the same kind, and fix them in the same change.
 
 ## Testing manners
