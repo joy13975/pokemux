@@ -312,8 +312,8 @@ final class ScratchpadTests: XCTestCase {
         // The finger waits on Send until the options have opened, then moves into the gap between Send and them, which keeps them open,
         // so the release acts on nothing (SCRATCH-61c, SCRATCH-63).
         let held = CGPoint(x: send.frame.midX, y: send.frame.midY)
-        try MultiTouch.play([MultiTouch.Finger(down: held, moves: [(held, 3), (CGPoint(x: send.frame.minX - 3, y: send.frame.minY - 4), 4.4)], lift: 4.5)]) {
-            Thread.sleep(forTimeInterval: 2)
+        try MultiTouch.play([MultiTouch.Finger(down: held, moves: [(held, 0.6), (CGPoint(x: send.frame.minX - 3, y: send.frame.minY - 4), 1.0)], lift: 3.5)]) {
+            Thread.sleep(forTimeInterval: 1.1)
             frames = Dictionary(uniqueKeysWithValues: Self.optionLabels.map { label in let option = app.descendants(matching: .any)[label].firstMatch; return (label, option.exists ? option.frame : .zero) })
             if let name { try? shot(name) }
         }
@@ -324,7 +324,7 @@ final class ScratchpadTests: XCTestCase {
     private func choose(_ label: String, from frames: [String: CGRect], _ app: XCUIApplication) throws {
         let send = app.buttons["dock-action"], target = try XCTUnwrap(frames[label])
         try MultiTouch.play([MultiTouch.Finger(down: CGPoint(x: send.frame.midX, y: send.frame.midY),
-                                               moves: [(CGPoint(x: send.frame.midX, y: send.frame.midY), 1.2), (CGPoint(x: target.midX, y: target.midY), 1.6)], lift: 2.2)])
+                                               moves: [(CGPoint(x: send.frame.midX, y: send.frame.midY), 0.6), (CGPoint(x: target.midX, y: target.midY), 1.0)], lift: 1.6)])
     }
 
     /// Each tab has its own Scratchpad draft: switching tabs swaps it, and switching back brings it back.
@@ -675,11 +675,11 @@ final class ScratchpadTests: XCTestCase {
         let held = CGPoint(x: send.frame.midX, y: send.frame.midY)
         func centre(_ frame: CGRect) -> CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
         var seen = [(label: String, frame: CGRect)?](), afterwards = -1
-        // The finger slides between its points: it rests on Photos from 1.8 s to 3.4 s, on Next scratch (disabled, as a fresh tab has no
-        // history) from 3.8 s to 5.0 s, and has left the options by 5.8 s.
-        try MultiTouch.play([MultiTouch.Finger(down: held, moves: [(held, 1.2), (centre(photos), 1.8), (centre(photos), 3.4), (centre(next), 3.8),
-                                                                   (centre(next), 5.0), (CGPoint(x: 20, y: send.frame.minY + 10), 5.8)], lift: 6.8)]) {
-            for wait in [2.6, 1.8] {
+        // The finger slides between its points: it rests on Photos from 1.2 s to 2.8 s, on Next scratch (disabled, as a fresh tab has no
+        // history) from 3.2 s to 4.4 s, and has left the options by 5.2 s.
+        try MultiTouch.play([MultiTouch.Finger(down: held, moves: [(held, 0.6), (centre(photos), 1.2), (centre(photos), 2.8), (centre(next), 3.2),
+                                                                   (centre(next), 4.4), (CGPoint(x: 20, y: send.frame.minY + 10), 5.2)], lift: 6.2)]) {
+            for wait in [2.0, 1.8] {
                 Thread.sleep(forTimeInterval: wait)
                 seen.append(tags.count == 1 ? (tags.firstMatch.label, tags.firstMatch.frame) : nil)
             }
@@ -706,7 +706,7 @@ final class ScratchpadTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         let samples = sampleArrow(app) {
             let start = send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            start.press(forDuration: 1.5, thenDragTo: start.withOffset(CGVector(dx: 0, dy: send.frame.height / 2 + 60)), withVelocity: .slow, thenHoldForDuration: 1.0)
+            start.press(forDuration: 0.6, thenDragTo: start.withOffset(CGVector(dx: 0, dy: send.frame.height / 2 + 60)), withVelocity: .slow, thenHoldForDuration: 1.0)
         }
         XCTAssertTrue(samples.contains { $0.label == "Read mode" }, "below Send the down pull's arrow is back: \(samples)")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "and releasing it enters read mode")
