@@ -149,12 +149,7 @@ final class NavigationTests: XCTestCase {
     /// navigation.md NAV-73, NAV-74: hold a tab 350 ms, drag it past another tab's midpoint, and it lands after it and becomes the selected tab.
     func testDraggingATabPastAnotherMovesItThereAndSelectsIt() throws {
         let app = try Fixture.launch()
-        func tabs() -> [XCUIElement] {
-            app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Terminal'")).allElementsBoundByIndex
-                .filter { $0.frame.minY < 140 && $0.frame.height > 30 }.sorted { $0.frame.minX < $1.frame.minX }
-                .reduce(into: [XCUIElement]()) { list, element in if list.last.map({ abs($0.frame.minX - element.frame.minX) < 2 }) != true { list.append(element) } }
-        }
-        let initial = tabs()
+        let initial = tabs(app)
         XCTAssertEqual(initial.count, 3, "the fixture workspace has three tabs")
         initial[0].tap()
         Thread.sleep(forTimeInterval: 1)
@@ -166,9 +161,33 @@ final class NavigationTests: XCTestCase {
         first.press(forDuration: 1.0, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.6)
         Thread.sleep(forTimeInterval: 1.5)
         try shot("tabdrag-1-after")
-        let after = tabs()
-        let selected = after.firstIndex { $0.value as? String == "selected" || $0.isSelected }
-        XCTAssertEqual(selected, 2, "the moved tab is now last and selected")
+        XCTAssertEqual(selectedTab(app), 2, "the moved tab is now last and selected")
+    }
+
+    /// The top bar's tabs, left to right.
+    private func tabs(_ app: XCUIApplication) -> [XCUIElement] {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Terminal'")).allElementsBoundByIndex
+            .filter { $0.frame.minY < 140 && $0.frame.height > 30 }.sorted { $0.frame.minX < $1.frame.minX }
+            .reduce(into: [XCUIElement]()) { list, element in if list.last.map({ abs($0.frame.minX - element.frame.minX) < 2 }) != true { list.append(element) } }
+    }
+
+    private func selectedTab(_ app: XCUIApplication) -> Int? { tabs(app).firstIndex { $0.value as? String == "selected" || $0.isSelected } }
+
+    /// NAV-29a: back in a workspace, the tab last shown there shows again, not cmux's selected tab (the first, as Pokemux never changes it).
+    func testReturningToAWorkspaceShowsTheTabLastShownThere() throws {
+        let app = try Fixture.launch()
+        try makeWorkspaces(["PmxTestReturn"])
+        tabs(app)[2].tap()
+        Fixture.openSidebar(app)
+        let other = app.staticTexts["PmxTestReturn"]
+        XCTAssertTrue(other.waitForExistence(timeout: 10))
+        other.tap()
+        wait(for: [expectation(for: NSPredicate { _, _ in self.tabs(app).count == 1 }, evaluatedWith: nil)], timeout: 5)
+        Fixture.openSidebar(app)
+        app.staticTexts["Pokemux live browser test"].tap()
+        wait(for: [expectation(for: NSPredicate { _, _ in self.tabs(app).count == 3 }, evaluatedWith: nil)], timeout: 5)
+        XCTAssertEqual(selectedTab(app), 2)
+        try shot("workspace-return")
     }
 
     /// navigation.md NAV-46, NAV-50, NAV-55: hold a workspace row, drop it above another, and cmux reorders them. The test makes its own two
