@@ -20,18 +20,32 @@ final class ReaderFlowTests: XCTestCase {
         let passage = app.textViews.matching(NSPredicate(format: "value CONTAINS %@", "Overlap decoding")).firstMatch
         XCTAssertTrue(passage.waitForExistence(timeout: 5))
         try shot("reader")
-        app.buttons["Search conversation"].tap()
+        let search = app.buttons["Search conversation"]
         let find = app.textFields["Find in conversation"]
+        search.tap()
+        XCTAssertTrue(find.waitForExistence(timeout: 3))
+        find.typeText("Command")
+        XCTAssertTrue(app.staticTexts["1/1"].waitForExistence(timeout: 3))
+        app.buttons["Close search"].tap()
+        let tool = app.textViews.matching(NSPredicate(format: "value == %@", "Command")).firstMatch
+        XCTAssertTrue(tool.waitForExistence(timeout: 3))
+        XCTAssertTrue(tool.isHittable)
+        try shot("tool-result")
+
+        search.tap()
         XCTAssertTrue(find.waitForExistence(timeout: 3))
         find.typeText("Overlap")
         XCTAssertTrue(app.staticTexts["1/1"].waitForExistence(timeout: 3))
         find.tap()
         find.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Overlap".count) + "Decoding")
         XCTAssertTrue(app.staticTexts["1/4"].waitForExistence(timeout: 3))
+        try shot("search-1")
         app.buttons["Next result"].tap()
         XCTAssertTrue(app.staticTexts["2/4"].waitForExistence(timeout: 3))
+        try shot("search-2")
         app.buttons["Next result"].tap()
         XCTAssertTrue(app.staticTexts["3/4"].waitForExistence(timeout: 3))
+        try shot("search-3")
         app.buttons["Next result"].tap()
         XCTAssertTrue(app.staticTexts["4/4"].waitForExistence(timeout: 3))
         try shot("search")

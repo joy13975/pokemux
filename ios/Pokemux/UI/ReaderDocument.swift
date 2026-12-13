@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ReaderPosition {
     var searching = false
-    fileprivate let progress = ReadingProgress()
+    let progress = ReadingProgress()
 }
 
 private struct Anchor {
@@ -10,29 +10,31 @@ private struct Anchor {
     let offset: CGFloat
 }
 
-private struct ReaderMatch: Equatable {
+struct ReaderMatch: Equatable {
     let row: String
     let range: NSRange
 }
 
 private extension ReaderMessage {
+    var toolDetailID: String { id + ":detail" }
+
     @MainActor var textRows: [(id: String, block: ReaderText)] {
-        if role == "tool" { return [(id + ":detail", ReaderText(ReaderPart(kind: .text, body: AttributedString(text))))] }
+        if role == "tool" { return [(toolDetailID, ReaderText(ReaderPart(kind: .text, body: AttributedString(text))))] }
         return ReaderText.prepare(text).enumerated().map { (id + ":part-\($0.offset)", $0.element) }
     }
 }
 
-@Observable private final class ReadingProgress {
-    @ObservationIgnored var anchor: Anchor? {
+@Observable final class ReadingProgress {
+    @ObservationIgnored fileprivate var anchor: Anchor? {
         didSet { if (oldValue == nil) != (anchor == nil) { following = anchor == nil } }
     }
     private(set) var following = true
-    var back: Anchor?
+    fileprivate var back: Anchor?
     var expanded = Set<String>()
     @ObservationIgnored var horizontal: [String: CGFloat] = [:]
     var query = ""
     var match = 0
-    @ObservationIgnored weak var table: ReaderTable?
+    @ObservationIgnored fileprivate weak var table: ReaderTable?
 }
 
 struct ReaderDocument: View {
@@ -96,7 +98,7 @@ struct ReaderDocument: View {
         .padding(.leading, ReaderText.margin).background(Theme.chrome)
     }
 
-    private var matches: [ReaderMatch] {
+    var matches: [ReaderMatch] {
         guard position.searching, !progress.query.isEmpty else { return [] }
         return messages.flatMap { message in
             message.textRows.flatMap { row in
@@ -113,7 +115,7 @@ private struct ReaderScroll: UIViewRepresentable {
     func updateUIView(_ table: ReaderTable, context: Context) { table.show(document, matches: matches) }
 }
 
-private final class ReaderTable: UITableView, UITableViewDataSource, UITableViewDelegate {
+final class ReaderTable: UITableView, UITableViewDataSource, UITableViewDelegate {
     enum Item {
         case earlier, author(String), text(ReaderText), photo(UIImage), tools([ReaderMessage])
     }
@@ -160,10 +162,11 @@ private final class ReaderTable: UITableView, UITableViewDataSource, UITableView
         let changed = rows.isEmpty || value.messages != document.messages || (value.loadOlder == nil) != (document.loadOlder == nil)
         document = value
         guard changed || searchChanged else { return }
+        let retainedDetail = nextQuery.isEmpty && result?.row == progress.anchor?.id ? result?.row : nil
         query = nextQuery
         result = found
         self.matches = Dictionary(grouping: matches, by: \.row)
-        rebuild()
+        rebuild(retaining: retainedDetail)
         if searchChanged, let found {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.result == found, self.selectingCell?.hasSelection != true,
@@ -176,12 +179,11 @@ private final class ReaderTable: UITableView, UITableViewDataSource, UITableView
                     self.progress.anchor = Anchor(id: found.row, offset: offset)
                     self.restore()
                 }
-                if self.contentOffset.y >= self.bottom - 1 { self.progress.anchor = nil }
             }
         }
     }
 
-    private func rebuild() {
+    private func rebuild(retaining detail: String? = nil) {
         rows.removeAll(keepingCapacity: true)
         if document.loadOlder != nil { rows.append(Row(id: "earlier", message: "", item: .earlier)) }
         var remaining = document.messages[...]
@@ -191,10 +193,22 @@ private final class ReaderTable: UITableView, UITableViewDataSource, UITableView
             if message.role == "tool" {
                 var tools = [message]
                 while remaining.first?.role == "tool" { tools.append(remaining.removeFirst()) }
-                add("tools", .tools(tools))
+                let groupID = "\(id):tools"
+                rows.append(Row(id: groupID, message: id, item: .tools(tools)))
+                if let detail, tools.contains(where: { $0.toolDetailID == detail }) {
+                    progress.expanded.insert(id)
+                }
                 if progress.expanded.contains(id) || !query.isEmpty {
                     for tool in tools {
                         for row in tool.textRows { rows.append(Row(id: row.id, message: tool.id, item: .text(row.block))) }
+                    }
+                } else {
+                    let group = Anchor(id: groupID, offset: 0)
+                    if let anchor = progress.anchor, tools.contains(where: { $0.toolDetailID == anchor.id }) {
+                        progress.anchor = group
+                    }
+                    if let back = progress.back, tools.contains(where: { $0.toolDetailID == back.id }) {
+                        progress.back = group
                     }
                 }
                 continue
