@@ -1,5 +1,5 @@
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { createInterface } from 'node:readline';
 import { createConnection } from 'node:net';
@@ -7,7 +7,8 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { readFile, writeFile, mkdir, rename, mkdtemp, rm } from 'node:fs/promises';
+import { glob, readFile, writeFile, mkdir, rename, mkdtemp, rm } from 'node:fs/promises';
+import { readerPage } from './reader.mjs';
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export const maxImageBytes = 10 * 1024 * 1024;
 export function imageKind(bytes) {
@@ -304,8 +305,33 @@ export class CmuxBridge extends EventEmitter {
     return { title: surface.title, processes: surface.tty ? await this.ttyProcesses(surface.tty) : [] };
   }
   async ttyProcesses(tty) {
-    const { stdout } = await promisify(execFile)('/bin/ps', ['-t', tty, '-o', 'pid=,comm=']);
-    return stdout.split('\n').map(line => line.trim().match(/^(\d+)\s+(.+)$/)).filter(Boolean).map(([, pid, command]) => ({ pid, command }));
+    const { stdout } = await promisify(execFile)('/bin/ps', ['-ww', '-t', tty, '-o', 'pid=,tpgid=,lstart=,comm='], { env: { LC_ALL: 'C', TZ: 'UTC' } });
+    return stdout.split('\n').map(line => line.trim().match(/^(\d+)\s+(-?\d+)\s+(.{24})\s+(.+)$/)).filter(Boolean)
+      .map(([, pid, group, started, command]) => ({ pid, foreground: pid === group, started, command }));
+  }
+  async boundAgent(target) {
+    const unavailable = new RequestError(409, 'Reader needs a live local Claude Code or Codex session in this tab.');
+    const { resume_binding: binding } = await this.rpc('surface.resume.get', target);
+    const session = binding?.checkpoint_id;
+    if (binding?.execution_location !== 'local' || !uuid.test(session) || !['codex','claude'].includes(binding.kind)) throw unavailable;
+    const { processes } = await this.tab(target);
+    const leader = processes.find(p => p.foreground);
+    if (!leader) throw unavailable;
+    if (binding.kind === 'codex') {
+      if (basename(leader.command) !== 'codex') throw unavailable;
+      const { stdout } = await promisify(execFile)('/usr/sbin/lsof', ['-nP', '-a', '-p', leader.pid, '-Fn']);
+      const root = join(homedir(), '.codex', 'sessions') + '/';
+      const file = stdout.split('\n').find(line => line.startsWith('n' + root) && line.endsWith('-' + session + '.jsonl'));
+      if (!file) throw unavailable;
+      return { session, agent: 'Codex', file: file.slice(1) };
+    }
+    const home = join(homedir(), '.claude');
+    const live = await loadJSON(join(home, 'sessions', leader.pid + '.json'), null);
+    if (live?.sessionId !== session || String(live.pid) !== leader.pid || live.procStart !== leader.started) throw unavailable;
+    const projects = join(home, 'projects');
+    const files = await Array.fromAsync(glob('*/' + session + '.jsonl', { cwd: projects }));
+    if (files.length !== 1) throw unavailable;
+    return { session, agent: 'Claude', file: join(projects, files[0]) };
   }
   /** The folder of the first shell among a terminal's processes; undefined when no shell is running on it. */
   async workingDirectory(processes) {
@@ -424,6 +450,11 @@ export class CmuxBridge extends EventEmitter {
     const operation = prior.then(async () => {
       const health = await this.target(body);
       const target = { workspace_id: body.workspace_id, surface_id: body.surface_id };
+      if (body.action === 'reader' || body.reader_session !== undefined) {
+        const agent = await this.boundAgent(target);
+        if ((body.reader_session !== undefined || body.before !== undefined || body.reader_revision !== undefined) && agent.session !== body.reader_session) throw new RequestError(409, 'The agent changed. Reopen Reader.');
+        if (body.action === 'reader') return readerPage(agent, body.before, body.reader_revision);
+      }
       if (body.action === 'viewport') return this.leasePhoneViewport(target, body);
       if (body.action === 'reorder') {
         if (!uuid.test(body.reference_surface_id || '') || body.reference_surface_id === body.surface_id || typeof body.after !== 'boolean') throw new RequestError(400, 'A sibling tab and reorder direction are required');

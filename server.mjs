@@ -180,7 +180,7 @@ export function application({ bridge, auth, updates, desktop = new DesktopEngine
             throw error;
           } finally { await file?.close(); }
         }
-        if (req.method === 'POST' && path === '/api/image') return json(await bridge.action({ action: 'image', workspace_id: url.searchParams.get('workspace'), surface_id: url.searchParams.get('surface'), type: req.headers['content-type']?.split(';')[0].trim().toLowerCase(), bytes: await bytes(req, maxImageBytes) }));
+        if (req.method === 'POST' && path === '/api/image') return json(await bridge.action({ action: 'image', ...(url.searchParams.has('reader_session') && {reader_session:url.searchParams.get('reader_session')}), workspace_id: url.searchParams.get('workspace'), surface_id: url.searchParams.get('surface'), type: req.headers['content-type']?.split(';')[0].trim().toLowerCase(), bytes: await bytes(req, maxImageBytes) }));
         if (req.method === 'GET' && path === '/api/tree') return json(await bridge.tree());
         if (terminalAction) return json(await bridge.action(command));
         if (req.method === 'POST' && path === '/api/manage') return json(await bridge.manage(await body(req)));

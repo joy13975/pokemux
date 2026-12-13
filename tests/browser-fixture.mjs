@@ -1,9 +1,9 @@
 import { homedir } from 'node:os';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFile, writeFile, unlink } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, unlink } from 'node:fs/promises';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { CmuxBridge, privateJSON } from '../bridge.mjs';
+import { CmuxBridge, RequestError, privateJSON } from '../bridge.mjs';
 import { Passkeys } from '../auth.mjs';
 import { application } from '../server.mjs';
 import { validateFixtureRPC } from './fixture-ownership.mjs';
@@ -17,7 +17,7 @@ const persistInfo=()=>privateJSON(info,{...metadata,ownedWorkspaceIds:[...owners
 function rememberTree(tree){for(const win of tree.windows)for(const ws of win.workspaces)if(ownership.workspaces.has(ws.id))for(const pane of ws.panes){ownership.panes.add(pane.id);for(const surface of pane.surfaces)ownership.surfaces.add(surface.id)}}
 const prefix=new URL('../state/browser-fixture-'+randomUUID()+'-',import.meta.url).pathname;
 const info=new URL('../state/browser-fixture-info.json',import.meta.url);
-const log=prefix+'terminal.log';
+const log=prefix+'terminal.log', readerFile=prefix+'reader.jsonl';
 const command=`/usr/bin/python3 -u ${new URL('terminal-fixture.py',import.meta.url).pathname} ${log}`;
 let workspaceId, groupedWorkspaceId, groupId, bridge, server, auth, closing=false, published=false;
 async function cleanup(){
@@ -35,7 +35,7 @@ async function cleanup(){
  const shape=t=>({windows:t.windows.map(w=>({id:w.id,workspaces:w.workspaces.map(ws=>({id:ws.id,title:ws.title,panes:ws.panes.map(p=>({id:p.id,surfaces:p.surfaces.map(s=>({id:s.id,title:s.title}))}))}))}))});
  assert.deepEqual(shape(after),shape(before));assert.deepEqual(rpc('workspace.group.list',{window_id:userWindow.id}).groups,beforeGroups);
  unchanged=true;
- for(const path of [log,log+'-second',...(published?[info]:[])])try{await unlink(path);}catch(error){if(error.code!=='ENOENT')throw error;}
+ for(const path of [log,log+'-second',readerFile,...(published?[info]:[])])try{await unlink(path);}catch(error){if(error.code!=='ENOENT')throw error;}
  passed=true;console.log('Owned browser fixtures removed; existing workspace state unchanged.');
  }finally{await writeFile(new URL('../BROWSER_FIXTURE_CLEANUP.json',import.meta.url),JSON.stringify({passed,time:new Date().toISOString(),existingWorkspaceStateUnchanged:unchanged},null,2)+'\n');}
 }
@@ -60,6 +60,25 @@ if(process.env.POKEMUX_CANARY_GROUP==='1'){
  const group=rpc('workspace.group.create',{window_id:window.id,name:'Pokemux owned group',child_workspace_ids:[workspaceId,groupedWorkspaceId],external_id:randomUUID()}).group;groupId=group.id;ownership.groups.add(groupId);if(!group.is_empty){assert.ok(!beforeWorkspaceIds.has(group.anchor_workspace_id));ownership.workspaces.add(group.anchor_workspace_id)}
 }
 bridge=new CmuxBridge();
+if(process.env.POKEMUX_CANARY_READER==='1'){
+ assert.ok(shellSurfaceId,'Reader needs POKEMUX_CANARY_SHELL=1');
+ const session=randomUUID();
+ const answer=[
+  '## Generation time',
+  'Decoding takes more than half the time.',
+  '| Stage | Duration |\n| --- | ---: |\n| Encoding | 0.4 s |\n| Diffusion | 8.2 s |\n| Decoding | 12.6 s |',
+  '```python\naudio = decode(latents)\n```',
+  'Overlap decoding with the next generation.'
+ ].join('\n\n');
+ const items=[{type:'UserMessage',content:[{type:'text',text:'Where does the time go?'}]},
+  {type:'CommandExecution'},{type:'FileChange'},{type:'AgentMessage',content:[{type:'Text',text:answer}]}];
+ await mkdir(new URL('../state/',import.meta.url),{recursive:true,mode:0o700});
+ await writeFile(readerFile,items.map(item=>JSON.stringify({type:'event_msg',payload:{type:'item_completed',item}})+'\n').join(''),{flag:'wx',mode:0o600});
+ bridge.boundAgent=async target=>{
+  if(target.workspace_id!==workspaceId||target.surface_id!==shellSurfaceId)throw new RequestError(409,'No agent in this fixture tab');
+  return {session,agent:'Codex',file:readerFile};
+ };
+}
 for(const id of [surfaceId,second,shellSurfaceId])if(id)ownership.surfaces.add(id);
 rememberTree(rpc('system.tree',{all_windows:true}));
 const rawRPC=bridge.rpc.bind(bridge);

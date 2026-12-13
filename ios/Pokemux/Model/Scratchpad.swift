@@ -114,8 +114,22 @@ final class Scratchpad: ObservableObject {
     func show(tab new: String) {
         guard new != tab else { return }
         save()
+        carets[tab] = caret
+        caret = carets[new]
         tab = new
         current = others[new] ?? ScratchpadDraft()
+    }
+
+    var caret: NSRange?
+    private var carets = [String: NSRange]()
+
+    func appendDraft(_ passage: String, quoting: Bool) {
+        let addition = quoting ? passage.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n") + "\n\n" : passage
+        if !text.isEmpty && !text.hasSuffix("\n\n") { text += text.hasSuffix("\n") ? "\n" : "\n\n" }
+        text += addition
+        caret = NSRange(location: text.utf16.count, length: 0)
+        save()
+        size = .compact
     }
 
     var isOpen: Bool { size != .stowed }

@@ -1,0 +1,57 @@
+import XCTest
+
+final class ReaderFlowTests: XCTestCase {
+    private func shot(_ name: String) throws {
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(try Fixture.env("PMX_SHOT_DIR"))/\(name).png"))
+    }
+
+    func testReadQuoteCaptureAndReturn() throws {
+        continueAfterFailure = false
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        func menu(_ title: String) {
+            let window = app.windows.firstMatch
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.3)).press(forDuration: 0.05,
+                thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)))
+            XCTAssertTrue(app.buttons[title].waitForExistence(timeout: 3))
+            app.buttons[title].tap()
+        }
+        try shot("terminal")
+        menu("Read conversation")
+        let passage = app.textViews.matching(NSPredicate(format: "value CONTAINS %@", "Overlap decoding")).firstMatch
+        XCTAssertTrue(passage.waitForExistence(timeout: 5))
+        try shot("reader")
+        app.buttons["Search conversation"].tap()
+        let find = app.textFields["Find in conversation"]
+        XCTAssertTrue(find.waitForExistence(timeout: 3))
+        find.typeText("Overlap")
+        try shot("search")
+        app.buttons["Close search"].tap()
+        passage.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.3)).press(forDuration: 0.7)
+        let quote = app.descendants(matching: .any)["Quote"].firstMatch
+        XCTAssertTrue(quote.waitForExistence(timeout: 3))
+        quote.tap()
+        let here = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'This tab'")).firstMatch
+        XCTAssertTrue(here.waitForExistence(timeout: 3))
+        try shot("destinations")
+        here.tap()
+        let draft = app.textViews["scratch-text"]
+        XCTAssertTrue(draft.waitForExistence(timeout: 3))
+        XCTAssertTrue((draft.value as? String)?.contains("> Overlap") == true)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
+        draft.typeText("Why?")
+        try shot("quote")
+        menu("Capture idea")
+        let idea = app.textViews["Idea"]
+        XCTAssertTrue(idea.waitForExistence(timeout: 3))
+        idea.typeText("Preserve quality")
+        try shot("idea")
+        app.buttons["Choose tab"].tap()
+        here.tap()
+        XCTAssertTrue(draft.waitForExistence(timeout: 3))
+        let result = try XCTUnwrap(draft.value as? String)
+        XCTAssertTrue(result.contains("> Overlap") && result.hasSuffix("Preserve quality"))
+        app.buttons["Return to terminal"].tap()
+        XCTAssertTrue(app.buttons["Scratchpad"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.tables["reader-document"].exists)
+    }
+}

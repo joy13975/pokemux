@@ -18,6 +18,7 @@ struct SwipeZones {
 
     enum State: Equatable {
         case idle
+        case jump(JumpDestination, JumpSlot, progress: CGFloat, armed: Bool)
         /// `progress` is the chip's eased fill toward the adjacent tab; `armed` once releasing will switch to it; `pull` fills the chip's
         /// outline from 0 where the tab arms to 1 where the drawer breaks away.
         case tab(direction: Int, progress: CGFloat, armed: Bool, pull: CGFloat)
@@ -26,10 +27,15 @@ struct SwipeZones {
     }
 
     /// `dx` is the finger's travel (positive to the right). `direction` -1 is the previous tab, +1 the next tab.
-    static func state(dx: CGFloat, shortSide: CGFloat, hasPrevious: Bool, hasNext: Bool) -> State {
+    static func state(dx: CGFloat, shortSide: CGFloat, hasPrevious: Bool, hasNext: Bool, dy: CGFloat = 0, choices: [JumpSlot: JumpDestination] = [:]) -> State {
         let distance = abs(dx)
         guard distance > 0, shortSide > 0 else { return .idle }
         let direction = dx > 0 ? -1 : 1
+        let slot: JumpSlot = dx > 0 ? (dy < 0 ? .upperLeft : .lowerLeft) : (dy < 0 ? .upperRight : .lowerRight)
+        if let target = choices[slot], distance >= recognition, abs(dy) >= max(recognition, distance * 0.4) {
+            let fill = min(1, min(distance, abs(dy) / 0.6) / (tab * shortSide))
+            return .jump(target, slot, progress: fill, armed: fill == 1)
+        }
         let hasAdjacent = direction < 0 ? hasPrevious : hasNext
         let start = hasAdjacent ? drawer * shortSide : 0
         if distance >= start {
@@ -88,7 +94,7 @@ struct Momentum {
 
 /// A horizontal swipe on the terminal, reported to the app shell with the finger's travel to the right.
 enum Swipe: Equatable {
-    case moved(CGFloat), ended(CGFloat), cancelled
+    case moved(CGFloat, dy: CGFloat = 0), ended(CGFloat, dy: CGFloat = 0), cancelled
 }
 
 enum SwipeTravel {

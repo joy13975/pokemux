@@ -551,7 +551,9 @@ private struct ActionButton: View {
     private func perform() {
         switch action {
         case .send: sendAndRead()
-        case .hideKeyboard, .showKeyboard: if model.connected { keyboard.toggle(scratchpad: scratchpad) }
+        case .hideKeyboard, .showKeyboard:
+            if model.showingReader, !scratchpad.isOpen { scratchpad.size = .compact; scratchpad.editing = true }
+            else if model.connected { keyboard.toggle(scratchpad: scratchpad) }
         }
     }
 
@@ -717,6 +719,9 @@ private struct ScratchEditor: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: ScratchEditor
         init(_ parent: ScratchEditor) { self.parent = parent }
+        func textViewDidChangeSelection(_ view: UITextView) {
+            if view.text == parent.scratchpad.text { parent.scratchpad.caret = view.selectedRange }
+        }
         func textViewDidChange(_ view: UITextView) { parent.scratchpad.text = view.text }
         func textViewDidBeginEditing(_ view: UITextView) { parent.scratchpad.editing = true }
         func textViewDidEndEditing(_ view: UITextView) { parent.scratchpad.editing = false }
@@ -750,7 +755,11 @@ private struct ScratchEditor: UIViewRepresentable {
         style.maximumLineHeight = style.minimumLineHeight
         let attributes: [NSAttributedString.Key: Any] = [.font: MonoFont.regular(fontSize), .foregroundColor: UIColor(Theme.ink), .paragraphStyle: style]
         view.typingAttributes = attributes
-        if view.text != scratchpad.text { view.attributedText = NSAttributedString(string: scratchpad.text, attributes: attributes) }
+        if view.text != scratchpad.text {
+            let caret = scratchpad.caret
+            view.attributedText = NSAttributedString(string: scratchpad.text, attributes: attributes)
+            if let caret, NSMaxRange(caret) <= scratchpad.text.utf16.count { view.selectedRange = caret }
+        }
         view.onBackspaceAtStart = { [model, keyboard] in model.inputTarget?.send(.key(InputRouting.key("Backspace", modifiers: keyboard.modifiers.consume()))) }
         view.onEscape = { [scratchpad, keyboard] in scratchpad.stow(keyboard: keyboard) }
         view.onSwipe = onSwipe

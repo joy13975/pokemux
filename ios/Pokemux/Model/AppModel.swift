@@ -11,7 +11,7 @@ final class AppModel: ObservableObject {
     @Published var windowId: String?
     /// Switching workspace or tab releases every modifier (INPUT-35).
     @Published var workspaceId: String? { didSet { if workspaceId != oldValue { keyboard.modifiers = ModifierState(); closeDesktop() } } }
-    @Published var surfaceId: String? { didSet { if surfaceId != oldValue { keyboard.modifiers = ModifierState(); closeDesktop(); scratchpad.show(tab: surfaceId ?? ""); readShownTab() }; if let workspaceId, let surfaceId { lastTab[workspaceId] = surfaceId } } }
+    @Published var surfaceId: String? { didSet { if surfaceId != oldValue { keyboard.modifiers = ModifierState(); closeDesktop(); scratchpad.show(tab: surfaceId ?? ""); recordVisit(); readShownTab() }; if let workspaceId, let surfaceId { lastTab[workspaceId] = surfaceId } } }
     /// The tab last shown in each workspace (NAV-29a).
     private var lastTab = [String: String]()
     @Published var sidebarOpen = false { didSet { stowKeyboardForDrawers() } }
@@ -21,6 +21,28 @@ final class AppModel: ObservableObject {
     @Published private(set) var toastHistory: [ToastEntry] = []
     static let toastHistoryLimit = 50
     @Published var dialog: AppDialog?
+    @Published var composition: Composition?
+    @Published private var readerTabs = Set<String>()
+    var showingReader: Bool { surfaceId.map(readerTabs.contains) == true }
+
+    func toggleReader() {
+        guard let session = activeSession, session.surface == surfaceId else { return }
+        keyboard.enterReadMode(scratchpad: scratchpad)
+        session.reading.toggle()
+        if session.reading { readerTabs.insert(session.surface) }
+        else { readerTabs.remove(session.surface) }
+    }
+
+    func prepareReaders(width: CGFloat) async {
+        for target in jumpDestinations {
+            guard !Task.isCancelled else { return }
+            guard let tab = sessions[target.surface], tab.reading, tab !== activeSession else { continue }
+            await tab.reader.load(tab)
+            if let page = tab.reader.page, !Task.isCancelled {
+                ReaderDocument.prepare(page.messages, width: width)
+            }
+        }
+    }
     /// Collapsed groups, kept in memory only (NAV-25).
     @Published var collapsedGroups = Set<String>()
     @Published var search = ""
@@ -36,6 +58,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var updateFailure: String?
     @Published private(set) var swipe = SwipeZones.State.idle { didSet { stowKeyboardForDrawers(); haptics.play(swipeHaptics.events(for: swipe)) } }
     private var swipeHaptics = SwipeHaptics()
+    private var jumpStorage: SavedData<JumpHistory>
+    private var history: JumpHistory
+    private var previousEligible = Set<String>()
+    private var passingThrough = false
+    private var pendingVisit: Task<Void, Never>?
+    private(set) var pullTargets: [JumpSlot: JumpDestination]?
     private let haptics = HapticPlayer()
     /// The newest iOS test run on the Mac, refreshed every `testStatusPoll` while signed in (NAV-9a).
     @Published private(set) var testStatus: TestStatus?
@@ -70,12 +98,16 @@ final class AppModel: ObservableObject {
         #endif
         client = PokemuxClient(origin: origin)
         login = AppLogin(origin: origin)
+        jumpStorage = SavedData(key: "jumpHistory", name: "tab visits", defaults: defaults)
+        let visits = jumpStorage.load()
+        history = visits.value ?? JumpHistory()
         scratchpad = Scratchpad(defaults: defaults)
         let settings = Settings(defaults: defaults)
         self.settings = settings
         floating = FloatingState(settings: settings)
         scratchpad.onOpenChange = { [weak self] open in self?.activeSession?.followsCursor = open }
-        for problem in [scratchpad.startupProblem, settings.startupProblem].compactMap({ $0 }) { toast(problem) }
+        jumpStorage.onProblem = { [weak self] in self?.toast($0) }
+        for problem in [visits.problem, scratchpad.startupProblem, settings.startupProblem].compactMap({ $0 }) { toast(problem) }
         scratchpad.onProblem = { [weak self] in self?.toast($0) }
         settings.onProblem = { [weak self] in self?.toast($0) }
         // A second finger abandons the swipe or pull in progress: any drawer preview returns, nothing opens and no tab switches (GEST-69).
@@ -258,10 +290,13 @@ final class AppModel: ObservableObject {
     func signOut() {
         testStatusTask?.cancel(); testStatusTask = nil; testStatus = nil
         sessions.values.forEach { $0.deactivate() }
+        readerTabs.removeAll()
+        composition = nil
         sessions.removeAll()
         dialog = nil
         closeDrawers()
-        swipe = .idle
+        pendingVisit?.cancel()
+        endEdgePull()
         phase = .signedOut
         if !locked { login.start() }
     }
@@ -296,6 +331,7 @@ final class AppModel: ObservableObject {
             workspaceId = window?.workspaces.first?.id ?? workspaces.first?.id
         }
         let alive = Set(workspaces.flatMap(\.panes).flatMap(\.surfaces).map(\.id))
+        readerTabs.formIntersection(alive)
         for (surface, session) in sessions where !alive.contains(surface) { session.deactivate(); sessions[surface] = nil }
         let tabs = self.tabs
         if surfaceId.flatMap({ id in tabs.first { $0.id == id } }) == nil { surfaceId = workspace.flatMap(openingTab)?.id }
@@ -386,35 +422,84 @@ final class AppModel: ObservableObject {
     }
 
     func endEdgePull() {
-        pulledEdge = nil; edgePullOpens = false
+        pulledEdge = nil; edgePullOpens = false; pullTargets = nil
         swipe = .idle
     }
 
     func closeDrawers() { sidebarOpen = false; menuOpen = false }
 
-    /// A horizontal swipe on the terminal: a short one switches tab on release, a longer one opens the sidebar (right) or the menu (left).
-    func handleSwipe(_ event: Swipe, shortSide: CGFloat) {
-        func state(_ dx: CGFloat) -> SwipeZones.State {
-            SwipeZones.state(dx: dx, shortSide: shortSide, hasPrevious: adjacentTab(-1) != nil, hasNext: adjacentTab(1) != nil)
+    private var availableJumps: [String: JumpDestination] {
+        let excluded = [surfaceId, adjacentTab(-1)?.id, adjacentTab(1)?.id]
+        var result = [String: JumpDestination]()
+        for workspace in windows.flatMap(\.workspaces) {
+            for tab in workspace.panes.flatMap(\.surfaces) where !excluded.contains(tab.id) {
+                result[tab.id] = JumpDestination(workspace: workspace.id, surface: tab.id,
+                    workspaceTitle: workspace.title, title: tabLabel(tab.title))
+            }
         }
-        if contacts.multiTouch, event != .cancelled { swipe = .idle; return }
+        return result
+    }
+
+    private var jumpChoices: [JumpSlot: JumpDestination] {
+        guard let surfaceId else { return [:] }
+        let available = availableJumps
+        return history.choices(from: surfaceId, eligible: Set(available.keys)).compactMapValues { available[$0] }
+    }
+
+    var jumpDestinations: [JumpDestination] {
+        let choices = jumpChoices
+        return JumpSlot.allCases.compactMap { choices[$0] }
+    }
+
+    private func recordVisit() {
+        pendingVisit?.cancel()
+        pullTargets = nil
+        guard let surfaceId else { return }
+        if passingThrough {
+            pendingVisit = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(700))
+                guard !Task.isCancelled else { return }
+                self?.recordVisit()
+            }
+            return
+        }
+        history.visit(surfaceId, eligible: previousEligible)
+        previousEligible = Set(availableJumps.keys)
+        jumpStorage.save(history)
+    }
+
+    func handleSwipe(_ event: Swipe, shortSide: CGFloat) {
+        func state(_ dx: CGFloat, _ dy: CGFloat) -> SwipeZones.State {
+            SwipeZones.state(dx: dx, shortSide: shortSide, hasPrevious: adjacentTab(-1) != nil, hasNext: adjacentTab(1) != nil,
+                dy: dy, choices: pullTargets ?? [:])
+        }
+        if contacts.multiTouch { endEdgePull(); return }
         switch event {
-        case .moved(let dx):
-            swipe = state(dx)
-        case .ended(let dx):
-            // The pull ends and the drawer opens in one transaction, so the drawer carries on from where the finger left it instead of
-            // leaving and sliding in again from its edge.
-            let result = state(dx)
+        case .moved(let dx, let dy):
+            if pullTargets == nil { pullTargets = jumpChoices }
+            swipe = state(dx, dy)
+        case .ended(let dx, let dy):
+            guard pullTargets != nil else { return }
+            let result = state(dx, dy)
             withAnimation(Motion.settle) {
-                swipe = .idle
+                endEdgePull()
                 switch result {
-                case .tab(let direction, _, true, _): surfaceId = adjacentTab(direction)?.id
+                case .jump(let target, _, _, true):
+                    guard availableJumps[target.surface]?.workspace == target.workspace else {
+                        toast("Jump destination no longer available")
+                        return
+                    }
+                    select(workspace: target.workspace, tab: target.surface)
+                case .tab(let direction, _, true, _):
+                    passingThrough = true
+                    surfaceId = adjacentTab(direction)?.id
+                    passingThrough = false
                 case .drawer(let edge, _, true, _): openDrawer(edge)
                 default: break
                 }
             }
         case .cancelled:
-            swipe = .idle
+            endEdgePull()
         }
     }
 
@@ -450,9 +535,11 @@ final class AppModel: ObservableObject {
     /// Selecting a workspace makes it current with its current tab and closes the sidebar (NAV-29).
     func select(workspace id: String, tab: String? = nil) {
         workspaceId = id
-        surfaceId = nil
-        if let tree { apply(tree: tree) }
-        if let tab, workspace?.panes.contains(where: { $0.surfaces.contains { $0.id == tab } }) == true { surfaceId = tab }
+        if let tab, tabs.contains(where: { $0.id == tab }) { surfaceId = tab }
+        else {
+            surfaceId = nil
+            if let tree { apply(tree: tree) }
+        }
         closeDrawers()
     }
 
@@ -531,17 +618,23 @@ final class AppModel: ObservableObject {
 
     /// "New terminal tab": closes the drawer, captures the window and workspace now, then creates the tab (NAV-91, NAV-92).
     func startNewTab() {
-        guard let window, let workspace else { return }
+        guard let workspace else { return }
         closeDrawers()
         dialog = .name(NamePrompt(title: "New terminal tab", text: "Terminal", submit: "Create") { [weak self] name in
             guard let self else { return }
-            var fields: [String: Any] = ["action": "new-tab", "window_id": window.id, "workspace_id": workspace.id, "name": name]
-            if let known = sizing.known { fields["fit"] = ["columns": known.columns, "rows": known.rows, "client_id": sizing.clientId, "generation": sizing.next()] }
-            let created = try await manage(fields)
-            sizing.raise(to: created.viewportGeneration ?? 0)
-            if workspaceId != workspace.id { select(workspace: workspace.id) }
-            if let surface = created.surfaceId { surfaceId = surface }
+            let surface = try await createTerminal(in: workspace.id, name: name)
+            select(workspace: workspace.id, tab: surface)
         })
+    }
+
+    func createTerminal(in workspace: String, name: String) async throws -> String {
+        guard let window = windows.first(where: { $0.workspaces.contains { $0.id == workspace } }) else { throw PokemuxError.badResponse }
+        var fields: [String: Any] = ["action": "new-tab", "window_id": window.id, "workspace_id": workspace, "name": name]
+        if let known = sizing.known { fields["fit"] = ["columns": known.columns, "rows": known.rows, "client_id": sizing.clientId, "generation": sizing.next()] }
+        let created = try await manage(fields)
+        sizing.raise(to: created.viewportGeneration ?? 0)
+        guard let id = created.surfaceId else { throw PokemuxError.badResponse }
+        return id
     }
 
     /// Reopens the tab closed last in the selected workspace, switching to it (NAV-93 to NAV-95).

@@ -1,6 +1,8 @@
 # Which UI test classes a change can break. "path regex (relative to ios/)" TAB "classes", first match per file; the union runs.
 # A changed file under Pokemux/ that matches no line makes every class run, so a missing line costs time, never coverage.
 # ALL = every class, including ConnectionTests. NONE = the file has no UI test (its unit tests run on every regress).
+^Pokemux/(Input/ReaderSwipe|Model/JumpHistory)\.swift$	NavigationTests GestureTests ReaderFlowTests
+^Pokemux/(UI/(Reader[A-Za-z]+|Capture)|Model/Reader)\.swift$	ReaderFlowTests
 ^Pokemux/Terminal/(NativeSelectionView|BlockSelection|BlockSelectionOverlay|TerminalReference|TerminalHit)\.swift$	SelectionTests GestureTests
 ^Pokemux/Terminal/(TerminalCanvasView|GridModel|CellWidth|SymbolFonts|WideRanges|PlainText)\.swift$	PaintTests TextSizeTests SelectionTests GestureTests SafeAreaScreenshotTests
 ^Pokemux/Terminal/TerminalContainerView\.swift$	GestureTests SelectionTests PaintTests TextSizeTests ScratchpadTests

@@ -90,7 +90,7 @@ if [ -n "$tests" ] || [ "$connection" = 1 ]; then
   export POKEMUX_TEST_STATUS_FILE="$work/fixture-test-status.json"
   start_fixture() {
     rm -f "$root"/state/browser-fixture-*
-    (cd "$root" && POKEMUX_CANARY_SHELL=1 POKEMUX_CANARY_GLYPHS=1 exec /opt/homebrew/bin/node tests/browser-fixture.mjs > "$work/fixture-$1.log" 2>&1) & fixture=$!
+    (cd "$root" && POKEMUX_CANARY_SHELL=1 POKEMUX_CANARY_GLYPHS=1 POKEMUX_CANARY_READER=1 exec /opt/homebrew/bin/node tests/browser-fixture.mjs > "$work/fixture-$1.log" 2>&1) & fixture=$!
     for _ in $(seq 60); do [ -f "$root/state/browser-fixture-info.json" ] && break; kill -0 "$fixture" || { cat "$work/fixture-$1.log" >&2; exit 1; }; sleep 1; done
     [ -f "$root/state/browser-fixture-info.json" ] || { echo "the fixture published no info file in 60 s" >&2; exit 1; }
   }

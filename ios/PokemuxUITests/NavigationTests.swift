@@ -190,6 +190,29 @@ final class NavigationTests: XCTestCase {
         try shot("workspace-return")
     }
 
+    func testSteeringReturnsToTheExactTabFromASingleTabWorkspace() throws {
+        let app = try Fixture.launch()
+        continueAfterFailure = false
+        try makeWorkspaces(["PmxTestJump"])
+        tabs(app)[2].tap()
+        Fixture.openSidebar(app)
+        let other = app.staticTexts["PmxTestJump"]
+        XCTAssertTrue(other.waitForExistence(timeout: 10))
+        other.tap()
+        wait(for: [expectation(for: NSPredicate { _, _ in self.tabs(app).count == 1 }, evaluatedWith: nil)], timeout: 5)
+        let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.38, dy: 0.55))
+        let picture = expectation(description: "Armed jump")
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
+            do { try self.shot("jump-armed") } catch { XCTFail(error.localizedDescription) }
+            picture.fulfill()
+        }
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 115, dy: -80)), withVelocity: .slow, thenHoldForDuration: 1.5)
+        wait(for: [picture], timeout: 3)
+        wait(for: [expectation(for: NSPredicate { _, _ in self.tabs(app).count == 3 }, evaluatedWith: nil)], timeout: 5)
+        XCTAssertEqual(selectedTab(app), 2)
+        try shot("jump-return")
+    }
+
     /// navigation.md NAV-46, NAV-50, NAV-55: hold a workspace row, drop it above another, and cmux reorders them. The test makes its own two
     /// workspaces and closes both at the end, so nothing is left in the user's cmux.
     func testDraggingAWorkspaceAboveAnotherReordersThem() throws {
