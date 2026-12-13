@@ -10,6 +10,18 @@ private struct Anchor {
     let offset: CGFloat
 }
 
+private struct ReaderMatch: Equatable {
+    let row: String
+    let range: NSRange
+}
+
+private extension ReaderMessage {
+    @MainActor var textRows: [(id: String, block: ReaderText)] {
+        if role == "tool" { return [(id + ":detail", ReaderText(ReaderPart(kind: .text, body: AttributedString(text))))] }
+        return ReaderText.prepare(text).enumerated().map { (id + ":part-\($0.offset)", $0.element) }
+    }
+}
+
 @Observable private final class ReadingProgress {
     @ObservationIgnored var anchor: Anchor? {
         didSet { if (oldValue == nil) != (anchor == nil) { following = anchor == nil } }
@@ -39,9 +51,10 @@ struct ReaderDocument: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if position.searching { search }
-            ReaderScroll(document: self)
+        let matches = matches
+        return VStack(spacing: 0) {
+            if position.searching { search(count: matches.count) }
+            ReaderScroll(document: self, matches: matches)
             if !progress.following || progress.back != nil {
                 let latest = !progress.following
                 Button { progress.table?.jump() } label: {
@@ -53,9 +66,8 @@ struct ReaderDocument: View {
         .onChange(of: position.searching) { _, shown in if !shown { progress.query = ""; progress.match = 0 } }
     }
 
-    private var search: some View {
+    private func search(count: Int) -> some View {
         @Bindable var state = progress
-        let count = matches.count
         return HStack(spacing: 0) {
             TextField("Find in conversation", text: $state.query)
                 .font(.system(size: 16)).foregroundStyle(Theme.ink)
@@ -84,19 +96,21 @@ struct ReaderDocument: View {
         .padding(.leading, ReaderText.margin).background(Theme.chrome)
     }
 
-    fileprivate var matches: [String] {
-        let query = position.progress.query
-        return query.isEmpty ? [] : messages.filter { message in
-            if message.role == "tool" { return message.text.localizedCaseInsensitiveContains(query) }
-            return ReaderText.prepare(message.text).contains { $0.value.string.localizedCaseInsensitiveContains(query) }
-        }.map(\.id)
+    private var matches: [ReaderMatch] {
+        guard position.searching, !progress.query.isEmpty else { return [] }
+        return messages.flatMap { message in
+            message.textRows.flatMap { row in
+                row.block.ranges(matching: progress.query).map { ReaderMatch(row: row.id, range: $0) }
+            }
+        }
     }
 }
 
 private struct ReaderScroll: UIViewRepresentable {
     let document: ReaderDocument
+    let matches: [ReaderMatch]
     func makeUIView(context: Context) -> ReaderTable { ReaderTable(document) }
-    func updateUIView(_ table: ReaderTable, context: Context) { table.show(document) }
+    func updateUIView(_ table: ReaderTable, context: Context) { table.show(document, matches: matches) }
 }
 
 private final class ReaderTable: UITableView, UITableViewDataSource, UITableViewDelegate {
@@ -109,7 +123,10 @@ private final class ReaderTable: UITableView, UITableViewDataSource, UITableView
     private var progress: ReadingProgress { document.position.progress }
     private var lastSize = CGSize.zero
     private var query = ""
-    private var result: String?
+    private var result: ReaderMatch?
+    private var matches = [String: [ReaderMatch]]()
+    private weak var selectingCell: ReaderCell?
+    private var pending: (document: ReaderDocument, matches: [ReaderMatch])?
     private var restoring = false
 
     init(_ value: ReaderDocument) {
@@ -131,25 +148,34 @@ private final class ReaderTable: UITableView, UITableViewDataSource, UITableView
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func show(_ value: ReaderDocument) {
-        let matches = value.matches
-        let found = matches.isEmpty ? nil : matches[progress.match % matches.count]
-        let searchChanged = found != result || query != progress.query
+    func show(_ value: ReaderDocument, matches: [ReaderMatch]) {
+        if selectingCell?.hasSelection == true {
+            pending = (value, matches)
+            return
+        }
+        pending = nil
+        let nextQuery = value.position.searching ? value.position.progress.query : ""
+        let found = matches.isEmpty ? nil : matches[value.position.progress.match % matches.count]
+        let searchChanged = found != result || query != nextQuery
         let changed = rows.isEmpty || value.messages != document.messages || (value.loadOlder == nil) != (document.loadOlder == nil)
         document = value
         guard changed || searchChanged else { return }
-        query = progress.query
+        query = nextQuery
         result = found
+        self.matches = Dictionary(grouping: matches, by: \.row)
         rebuild()
-        if searchChanged, let found, let row = rows.first(where: {
-            guard $0.message == found, case .text(let text) = $0.item else { return false }
-            return text.value.string.localizedCaseInsensitiveContains(query)
-        }) ?? rows.first(where: { $0.message == found }) {
-            let anchor = Anchor(id: row.id, offset: 0)
+        if searchChanged, let found {
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.result == found else { return }
-                self.progress.anchor = anchor
+                guard let self, self.result == found, self.selectingCell?.hasSelection != true,
+                      let index = self.rows.firstIndex(where: { $0.id == found.row }) else { return }
+                self.progress.anchor = Anchor(id: found.row, offset: 0)
                 self.restore()
+                self.layoutIfNeeded()
+                let path = IndexPath(row: index, section: 0)
+                if let offset = (self.cellForRow(at: path) as? ReaderCell)?.reveal(found.range) {
+                    self.progress.anchor = Anchor(id: found.row, offset: offset)
+                    self.restore()
+                }
                 if self.contentOffset.y >= self.bottom - 1 { self.progress.anchor = nil }
             }
         }
@@ -168,13 +194,13 @@ private final class ReaderTable: UITableView, UITableViewDataSource, UITableView
                 add("tools", .tools(tools))
                 if progress.expanded.contains(id) || !query.isEmpty {
                     for tool in tools {
-                        rows.append(Row(id: "\(tool.id):detail", message: tool.id, item: .text(ReaderText(ReaderPart(kind: .text, body: AttributedString(tool.text))))))
+                        for row in tool.textRows { rows.append(Row(id: row.id, message: tool.id, item: .text(row.block))) }
                     }
                 }
                 continue
             }
             add("author", .author(message.role == "user" ? "You" : "Assistant"))
-            for (i, block) in ReaderText.prepare(message.text).enumerated() { add("part-\(i)", .text(block)) }
+            for row in message.textRows { rows.append(Row(id: row.id, message: id, item: .text(row.block))) }
             for (i, source) in (message.images ?? []).enumerated() {
                 if let encoded = source.split(separator: ",", maxSplits: 1).last,
                    let data = Data(base64Encoded: String(encoded)), let image = UIImage(data: data) {
@@ -226,6 +252,19 @@ private final class ReaderTable: UITableView, UITableViewDataSource, UITableView
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { rows.count }
 
+    private func endSelection(in cell: ReaderCell) {
+        guard selectingCell === cell else { return }
+        selectingCell = nil
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.selectingCell?.hasSelection != true, let pending = self.pending else { return }
+            self.show(pending.document, matches: pending.matches)
+        }
+    }
+
+    func tableView(_ tableView: UITableView, didEndDisplaying cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        if let cell = cell as? ReaderCell { endSelection(in: cell) }
+    }
+
     func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
         switch rows[indexPath.row].item {
         case .text(let text): return text.size(width: bounds.width).height + ReaderText.margin + (text.wide ? 2 * ReaderText.inset : 0)
@@ -238,7 +277,11 @@ private final class ReaderTable: UITableView, UITableViewDataSource, UITableView
         let row = rows[indexPath.row]
         if case .text(let text) = row.item {
             let cell = (dequeueReusableCell(withIdentifier: "text") as? ReaderCell) ?? ReaderCell(style: .default, reuseIdentifier: "text")
-            cell.show(text, width: bounds.width, id: row.id, document: document, query: query)
+            cell.show(text, width: bounds.width, id: row.id, document: document, matches: matches[row.id] ?? [], selected: result)
+            cell.selectionChanged = { [weak self] cell in
+                if cell.hasSelection { self?.selectingCell = cell }
+                else { self?.endSelection(in: cell) }
+            }
             return cell
         }
         let cell = dequeueReusableCell(withIdentifier: "label") ?? UITableViewCell(style: .default, reuseIdentifier: "label")
@@ -280,6 +323,8 @@ private final class ReaderCell: UITableViewCell, UITextViewDelegate {
     private var quote: ((String) -> Void)?
     private var open: ((String) -> Void)?
     private var onPan: ((CGFloat) -> Void)?
+    var selectionChanged: ((ReaderCell) -> Void)?
+    var hasSelection: Bool { text.selectedRange.length > 0 }
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -301,7 +346,8 @@ private final class ReaderCell: UITableViewCell, UITextViewDelegate {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func show(_ block: ReaderText, width: CGFloat, id: String, document: ReaderDocument, query: String) {
+    func show(_ block: ReaderText, width: CGFloat, id: String, document: ReaderDocument, matches: [ReaderMatch], selected: ReaderMatch?) {
+        selectionChanged = nil
         quote = document.quote
         open = document.openReference
         let progress = document.position.progress
@@ -312,9 +358,8 @@ private final class ReaderCell: UITableViewCell, UITextViewDelegate {
         scroller.frame = CGRect(x: ReaderText.margin, y: ReaderText.inset, width: max(0, width - 2 * ReaderText.margin), height: size.height + 2 * padding)
         text.frame = CGRect(origin: CGPoint(x: padding, y: padding), size: size)
         text.attributedText = block.value
-        if !query.isEmpty {
-            let range = (block.value.string as NSString).localizedStandardRange(of: query)
-            if range.location != NSNotFound { text.textStorage.addAttribute(.backgroundColor, value: UIColor(Theme.action), range: range) }
+        for match in matches {
+            text.textStorage.addAttribute(.backgroundColor, value: UIColor(match == selected ? Theme.blue.opacity(0.4) : Theme.action), range: match.range)
         }
         onPan = nil
         scroller.contentSize = CGSize(width: size.width + 2 * padding, height: scroller.bounds.height)
@@ -322,6 +367,17 @@ private final class ReaderCell: UITableViewCell, UITextViewDelegate {
         scroller.contentOffset.x = min(progress.horizontal[id] ?? 0, max(0, scroller.contentSize.width - scroller.bounds.width))
         onPan = { progress.horizontal[id] = $0 }
     }
+
+    func reveal(_ range: NSRange) -> CGFloat? {
+        guard let start = text.position(from: text.beginningOfDocument, offset: range.location),
+              let end = text.position(from: start, offset: range.length),
+              let selection = text.textRange(from: start, to: end) else { return nil }
+        let rect = text.firstRect(for: selection)
+        scroller.scrollRectToVisible(text.convert(rect, to: scroller), animated: false)
+        return text.convert(rect, to: self).minY
+    }
+
+    func textViewDidChangeSelection(_ textView: UITextView) { selectionChanged?(self) }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         if scrollView === scroller { onPan?(max(0, scrollView.contentOffset.x)) }

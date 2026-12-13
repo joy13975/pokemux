@@ -35,7 +35,7 @@ struct ReaderPane: View {
                 }.padding(14).background(Theme.raised)
             }
             if let page = reader.page {
-                ReaderDocument(model: model, messages: page.messages, position: $reader.position,
+                ReaderDocument(model: model, messages: page.displayMessages, position: $reader.position,
                                quote: { model.composition = .quote($0) },
                                openReference: { value in
                     if let reference = TerminalReference.parse(value) { terminal.open(reference) }

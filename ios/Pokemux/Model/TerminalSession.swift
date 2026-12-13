@@ -37,6 +37,15 @@ final class TerminalSession: ObservableObject {
     var reading = false
     var viewport: (offset: CGPoint, zoom: CGFloat?, following: Bool)?
     private var queuedBinding: String?
+    private enum InputBinding: Equatable {
+        case terminal, reader(String), unavailable
+
+        var session: String? { if case .reader(let session) = self { session } else { nil } }
+    }
+    private var inputBinding: InputBinding {
+        guard reading else { return .terminal }
+        return reader.binding.map(InputBinding.reader) ?? .unavailable
+    }
 
     func readerPage(_ fields: [String: String]) async throws -> ReaderPage {
         try await client.action("reader", workspace: workspace, surface: surface, fields, as: ReaderPage.self)
@@ -376,21 +385,22 @@ final class TerminalSession: ObservableObject {
     var holdsInterrupt: ((TerminalSession) -> Bool)?
 
     /// Input is dropped, not queued, while the connection is down (INPUT-100).
-    func send(_ input: Input) {
+    func send(_ input: Input) { send(input, binding: inputBinding) }
+
+    private func send(_ input: Input, binding: InputBinding) {
         let steps = InputQueue.steps(input)
-        if steps.count > 1 { steps.forEach(send); return }
+        if steps.count > 1 { for step in steps { send(step, binding: binding) }; return }
         queued += 1
         guard connected else { finish(1, failed: true); return }
-        if case .key(let key) = input, InputRouting.isInterrupt(key), holdsInterrupt?(self) == true { finish(1, failed: true); return }
-        // Input other than a scroll or click ends any selection (the terminal resumes painting) and turns cursor following on (INPUT-25, TERM-82).
-        switch input { case .scroll, .mouse: break; default: followsCursor = true; view?.closeSelection() }
-        let binding = reading ? reader.binding : nil
-        guard (!reading || binding != nil), queue.isEmpty || queuedBinding == binding else {
+        guard binding != .unavailable, queue.isEmpty || queuedBinding == binding.session else {
             toast("Wait for the agent to reconnect before sending.")
             finish(1, failed: true)
             return
         }
-        queuedBinding = binding
+        if case .key(let key) = input, InputRouting.isInterrupt(key), holdsInterrupt?(self) == true { finish(1, failed: true); return }
+        // Input other than a scroll or click ends any selection (the terminal resumes painting) and turns cursor following on (INPUT-25, TERM-82).
+        switch input { case .scroll, .mouse: break; default: followsCursor = true; view?.closeSelection() }
+        queuedBinding = binding.session
         queue.append(input)
         guard !draining else { return }
         draining = true
@@ -407,8 +417,17 @@ final class TerminalSession: ObservableObject {
 
     /// Queues inputs behind everything already queued and reports whether all of them were delivered.
     func deliver(_ inputs: [Input]) async -> Bool {
+        await deliver(inputs, binding: inputBinding)
+    }
+
+    func pinDelivery() -> @MainActor ([Input]) async -> Bool {
+        let binding = inputBinding
+        return { await self.deliver($0, binding: binding) }
+    }
+
+    private func deliver(_ inputs: [Input], binding: InputBinding) async -> Bool {
         let after = queued
-        inputs.forEach(send)
+        for input in inputs { send(input, binding: binding) }
         let through = queued
         if finished >= through { return lastFailure <= after }   // dropped on the spot: nothing is left to wait for
         return await withCheckedContinuation { continuation in waiters.append((after, through, { continuation.resume(returning: $0) })) }
@@ -456,6 +475,7 @@ final class TerminalSession: ObservableObject {
     private func drain() async {
         while !queue.isEmpty {
             if case .scroll(let lines, let col, let row)? = queue.first {
+                let binding = queuedBinding
                 queue.removeFirst()
                 // A reversal or a step for another cell waits until every earlier step has been answered, so overlapping requests cannot swap them.
                 if let last = lastScroll, last != ScrollRun(sign: lines.signum(), col: col, row: row) { while scrollsInFlight > 0 { try? await Task.sleep(for: .milliseconds(5)) } }
@@ -464,7 +484,9 @@ final class TerminalSession: ObservableObject {
                 scrollsInFlight += 1
                 lastScrollStart = .now
                 Task {
-                    do { try await client.action("scroll", workspace: workspace, surface: surface, ["delta_lines": lines, "col": col, "row": row], as: PokemuxClient.Empty.self); finish(1, failed: false) }
+                    var fields: [String: Any] = ["delta_lines": lines, "col": col, "row": row]
+                    fields["reader_session"] = binding
+                    do { try await client.action("scroll", workspace: workspace, surface: surface, fields, as: PokemuxClient.Empty.self); finish(1, failed: false) }
                     catch { finish(1, failed: true); lostConnection(error) }
                     scrollsInFlight -= 1
                 }

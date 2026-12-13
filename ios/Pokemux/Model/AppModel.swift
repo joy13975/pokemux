@@ -325,7 +325,7 @@ final class AppModel: ObservableObject {
         #endif
         let workspaces = tree.windows.flatMap(\.workspaces)
         if windowId.flatMap({ id in tree.windows.first { $0.id == id } }) == nil {
-            windowId = (workspaceId.flatMap { id in tree.windows.first { $0.workspaces.contains { $0.id == id } } } ?? tree.windows.first)?.id
+            windowId = (workspaceId.flatMap(window(owning:)) ?? tree.windows.first)?.id
         }
         if workspaceId.flatMap({ id in workspaces.first { $0.id == id } }) == nil {
             workspaceId = window?.workspaces.first?.id ?? workspaces.first?.id
@@ -344,17 +344,19 @@ final class AppModel: ObservableObject {
     /// The tab on screen while the app is in front has been read: cmux marks its notices and its workspace's read, so the dots and the inbox
     /// clear on every device (NAV-81).
     func readShownTab() {
-        guard desktop == nil, UIApplication.shared.applicationState == .active, let window, let workspace, let tab = surfaceId,
-              !reading.contains(tab), SidebarLayout.readingClears(tab, in: workspace.id, notifications: tree?.notifications ?? []) else { return }
+        guard desktop == nil, UIApplication.shared.applicationState == .active, let workspaceId, let owner = window(owning: workspaceId),
+              let tab = currentTab?.id, !reading.contains(tab),
+              SidebarLayout.readingClears(tab, in: workspaceId, notifications: tree?.notifications ?? []) else { return }
         reading.insert(tab)
         Task {
             defer { reading.remove(tab) }
-            do { try await manage(["action": "read-tab", "window_id": window.id, "workspace_id": workspace.id, "surface_id": tab]) } catch { toast(error.localizedDescription) }
+            do { try await manage(["action": "read-tab", "window_id": owner.id, "workspace_id": workspaceId, "surface_id": tab]) } catch { toast(error.localizedDescription) }
         }
     }
 
     var windows: [TreeWindow] { tree?.windows ?? [] }
     var window: TreeWindow? { windows.first { $0.id == windowId } ?? windows.first }
+    private func window(owning workspace: String) -> TreeWindow? { windows.first { $0.workspaces.contains { $0.id == workspace } } }
     var workspace: TreeWorkspace? { windows.flatMap(\.workspaces).first { $0.id == workspaceId } }
     /// Every tab of the workspace, terminal or not: panes in cmux order, tabs in cmux order, empty panes skipped (NAV-61).
     var tabs: [TreeSurface] { workspace?.panes.filter { !$0.surfaces.isEmpty }.flatMap(\.surfaces) ?? [] }
@@ -628,7 +630,7 @@ final class AppModel: ObservableObject {
     }
 
     func createTerminal(in workspace: String, name: String) async throws -> String {
-        guard let window = windows.first(where: { $0.workspaces.contains { $0.id == workspace } }) else { throw PokemuxError.badResponse }
+        guard let window = window(owning: workspace) else { throw PokemuxError.badResponse }
         var fields: [String: Any] = ["action": "new-tab", "window_id": window.id, "workspace_id": workspace, "name": name]
         if let known = sizing.known { fields["fit"] = ["columns": known.columns, "rows": known.rows, "client_id": sizing.clientId, "generation": sizing.next()] }
         let created = try await manage(fields)
@@ -639,7 +641,7 @@ final class AppModel: ObservableObject {
 
     /// Reopens the tab closed last in the selected workspace, switching to it (NAV-93 to NAV-95).
     func recoverClosedTab() async {
-        guard let window, let workspaceId, !recovering else { return }
+        guard let workspaceId, let window = window(owning: workspaceId), !recovering else { return }
         recovering = true
         defer { recovering = false }
         do {

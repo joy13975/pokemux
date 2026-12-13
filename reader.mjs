@@ -33,7 +33,7 @@ function claudeRecord(record) {
   const images = message.content.filter(c => c.type === 'image' && c.source.type === 'base64')
     .map(c => 'data:' + c.source.media_type + ';base64,' + c.source.data);
   const calls = message.content.filter(c => c.type === 'tool_use').map(c => c.name);
-  return calls.length && !text && !images.length ? { role: 'tool', text: calls.join(', ') } : { role, text, images };
+  return { role, text, images, calls };
 }
 
 function validImage(url) {
@@ -47,6 +47,13 @@ export async function readerPage({ session, agent, file }, before, previousRevis
   const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const { size, mtimeMs, ino } = await handle.stat();
+    if (previousRevision !== undefined) {
+      if (typeof previousRevision !== 'string') throw new RequestError(400, 'Invalid Reader revision');
+      const [previousSession, previousInode, previousSize] = previousRevision.split(':');
+      if (previousSession !== session || previousInode !== String(ino) || !(Number(previousSize) <= size)) {
+        throw new RequestError(409, 'Conversation changed. Reopen Reader.');
+      }
+    }
     const revision = before === undefined ? [session, ino, size, mtimeMs].join(':') : undefined;
     if (revision && revision === previousRevision) return { session, agent, revision, messages: [], unchanged: true };
     const end = before === undefined ? size : Number(before);
@@ -77,8 +84,13 @@ export async function readerPage({ session, agent, file }, before, previousRevis
       if (!message) continue;
       images = [];
       const attached = message.images?.filter(validImage);
-      if (!message.text && !attached?.length) continue;
-      messages.push({ id: String(start + offset), role: message.role, text: message.text ?? '', ...(attached?.length ? { images: attached } : {}) });
+      if (!message.text && !attached?.length) {
+        if (!message.calls?.length) continue;
+        message.role = 'tool';
+        message.text = message.calls.join(', ');
+      }
+      messages.push({ id: String(start + offset), role: message.role, text: message.text ?? '',
+        ...(attached?.length ? { images: attached } : {}), ...(message.calls?.length ? { calls: message.calls } : {}) });
     }
     const page = messages.slice(-80);
     const cursor = messages.length > page.length ? page[0].id : start ? String(start + data.indexOf(10) + 1) : undefined;

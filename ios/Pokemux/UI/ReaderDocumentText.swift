@@ -91,6 +91,21 @@ import UIKit
         measurement = (width, size)
         return size
     }
+
+    func ranges(matching query: String) -> [NSRange] {
+        guard !query.isEmpty else { return [] }
+        let text = value.string as NSString
+        var ranges = [NSRange]()
+        var start = 0
+        while start < text.length {
+            let range = text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive],
+                                   range: NSRange(location: start, length: text.length - start), locale: .current)
+            guard range.location != NSNotFound else { break }
+            ranges.append(range)
+            start = NSMaxRange(range)
+        }
+        return ranges
+    }
 }
 
 private extension ReaderPart.Kind {

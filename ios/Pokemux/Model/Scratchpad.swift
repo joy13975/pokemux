@@ -257,6 +257,7 @@ final class Scratchpad: ObservableObject {
     @discardableResult
     func send(to session: (any InputTarget)?, pressEnter: Bool, keyboard: KeyboardState) async -> Bool {
         guard canSend(to: session), let session else { return false }
+        let deliver = session.pinDelivery()
         save()
         _ = keyboard.modifiers.consume()
         let sent = text, from = history.index, sentAttachments = attachments, sentTab = tab
@@ -264,11 +265,11 @@ final class Scratchpad: ObservableObject {
         defer { sending = false }
         var accepted = [ScratchpadAttachment]()
         for image in sentAttachments {
-            if await session.deliver([.image(image.data, type: image.type)]) { accepted.append(image) }
+            if await deliver([.image(image.data, type: image.type)]) { accepted.append(image) }
         }
         let imagesDone = accepted.count == sentAttachments.count
         var pasted = false
-        if imagesDone && !sent.isEmpty { pasted = await session.deliver([.paste(sent)]) }
+        if imagesDone && !sent.isEmpty { pasted = await deliver([.paste(sent)]) }
         if pasted || !accepted.isEmpty {
             let words = pasted ? sent : ""
             if sentTab == tab { current.finishSend(words, from: from, attachments: accepted) }
@@ -283,7 +284,7 @@ final class Scratchpad: ObservableObject {
             onProblem?(accepted.isEmpty ? "Paste unconfirmed. Check the terminal before retrying." : "Images sent. Paste unconfirmed. Check the terminal.")
             return false
         }
-        if pressEnter, !(await session.deliver([.key("Enter")])) {
+        if pressEnter, !(await deliver([.key("Enter")])) {
             onProblem?("Content pasted. Enter unconfirmed. Check the terminal.")
             return false
         }

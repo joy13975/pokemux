@@ -65,7 +65,7 @@ if(process.env.POKEMUX_CANARY_READER==='1'){
  const session=randomUUID();
  const answer=[
   '## Generation time',
-  'Decoding takes more than half the time.',
+  'Decoding takes more than half the time. Decoding is the bottleneck.',
   '| Stage | Duration |\n| --- | ---: |\n| Encoding | 0.4 s |\n| Diffusion | 8.2 s |\n| Decoding | 12.6 s |',
   '```python\naudio = decode(latents)\n```',
   'Overlap decoding with the next generation.'
@@ -82,10 +82,10 @@ if(process.env.POKEMUX_CANARY_READER==='1'){
 for(const id of [surfaceId,second,shellSurfaceId])if(id)ownership.surfaces.add(id);
 rememberTree(rpc('system.tree',{all_windows:true}));
 const rawRPC=bridge.rpc.bind(bridge);
-bridge.rpc=async(method,params)=>{
+bridge.rpc=async(method,params,beforeSend)=>{
  // A notice is named only by its ID, so its workspace is looked up before marking it read.
  if(method==='notification.mark_read'){assert.deepEqual(Object.keys(params??{}),['id'],'Fixture marks one notice read by ID');const notice=(await rawRPC('notification.list',{})).notifications.find(n=>n.id===params.id);assert.ok(notice&&ownership.workspaces.has(notice.workspace_id),'Fixture can mark only its own notices read');return rawRPC(method,params)}
- validateFixtureRPC(method,params,ownership);const result=await rawRPC(method,params);
+ validateFixtureRPC(method,params,ownership);const result=await rawRPC(method,params,beforeSend);
  if(method==='workspace.create'){assert.ok(!beforeWorkspaceIds.has(result.workspace_id));ownership.workspaces.add(result.workspace_id)}
  if(method==='workspace.group.create'){const group=result.group;assert.ok(group?.id&&!beforeGroups.some(g=>g.id===group.id));ownership.groups.add(group.id);if(!group.is_empty){assert.ok(!beforeWorkspaceIds.has(group.anchor_workspace_id));ownership.workspaces.add(group.anchor_workspace_id)}}
  if(result.surface_id&&['workspace.create','surface.create'].includes(method))ownership.surfaces.add(result.surface_id);
