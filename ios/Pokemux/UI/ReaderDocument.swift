@@ -16,6 +16,7 @@ struct ReaderMatch: Equatable {
 }
 
 private extension ReaderMessage {
+    var toolGroupID: String { id + ":tools" }
     var toolDetailID: String { id + ":detail" }
 
     @MainActor var textRows: [(id: String, block: ReaderText)] {
@@ -30,7 +31,7 @@ private extension ReaderMessage {
     }
     private(set) var following = true
     fileprivate var back: Anchor?
-    var expanded = Set<String>()
+    fileprivate var expandedTools = Set<String>()
     @ObservationIgnored var horizontal: [String: CGFloat] = [:]
     var query = ""
     var match = 0
@@ -117,10 +118,11 @@ private struct ReaderScroll: UIViewRepresentable {
 
 final class ReaderTable: UITableView, UITableViewDataSource, UITableViewDelegate {
     enum Item {
-        case earlier, author(String), text(ReaderText), photo(UIImage), tools([ReaderMessage])
+        case earlier, author(String), text(ReaderText), photo(UIImage), tools([ReaderMessage], expanded: Bool)
     }
     struct Row { let id: String, message: String, item: Item }
     private var rows = [Row]()
+    private var toolGroupRows = [String: (index: Int, keepsOffset: Bool)]()
     private var document: ReaderDocument
     private var progress: ReadingProgress { document.position.progress }
     private var lastSize = CGSize.zero
@@ -185,6 +187,7 @@ final class ReaderTable: UITableView, UITableViewDataSource, UITableViewDelegate
 
     private func rebuild(retaining detail: String? = nil) {
         rows.removeAll(keepingCapacity: true)
+        toolGroupRows.removeAll(keepingCapacity: true)
         if document.loadOlder != nil { rows.append(Row(id: "earlier", message: "", item: .earlier)) }
         var remaining = document.messages[...]
         while let message = remaining.popFirst() {
@@ -193,22 +196,18 @@ final class ReaderTable: UITableView, UITableViewDataSource, UITableViewDelegate
             if message.role == "tool" {
                 var tools = [message]
                 while remaining.first?.role == "tool" { tools.append(remaining.removeFirst()) }
-                let groupID = "\(id):tools"
-                rows.append(Row(id: groupID, message: id, item: .tools(tools)))
-                if let detail, tools.contains(where: { $0.toolDetailID == detail }) {
-                    progress.expanded.insert(id)
+                if let detail, let tool = tools.first(where: { $0.toolDetailID == detail }) {
+                    progress.expandedTools.insert(tool.id)
                 }
-                if progress.expanded.contains(id) || !query.isEmpty {
-                    for tool in tools {
+                let expanded = !query.isEmpty || !progress.expandedTools.isDisjoint(with: tools.lazy.map(\.id))
+                let groupIndex = rows.count
+                rows.append(Row(id: message.toolGroupID, message: id, item: .tools(tools, expanded: expanded)))
+                for tool in tools {
+                    toolGroupRows[tool.toolGroupID] = (groupIndex, true)
+                    if expanded {
                         for row in tool.textRows { rows.append(Row(id: row.id, message: tool.id, item: .text(row.block))) }
-                    }
-                } else {
-                    let group = Anchor(id: groupID, offset: 0)
-                    if let anchor = progress.anchor, tools.contains(where: { $0.toolDetailID == anchor.id }) {
-                        progress.anchor = group
-                    }
-                    if let back = progress.back, tools.contains(where: { $0.toolDetailID == back.id }) {
-                        progress.back = group
+                    } else {
+                        toolGroupRows[tool.toolDetailID] = (groupIndex, false)
                     }
                 }
                 continue
@@ -245,8 +244,11 @@ final class ReaderTable: UITableView, UITableViewDataSource, UITableViewDelegate
         restoring = true
         defer { restoring = false }
         if let anchor = progress.anchor {
-            guard let index = rows.firstIndex(where: { $0.id == anchor.id }) else { return }
-            contentOffset.y = max(0, min(bottom, rectForRow(at: IndexPath(row: index, section: 0)).minY + anchor.offset))
+            let exact = rows.firstIndex(where: { $0.id == anchor.id })
+            let group = toolGroupRows[anchor.id]
+            guard let index = exact ?? group?.index else { return }
+            let offset = exact != nil || group?.keepsOffset == true ? anchor.offset : 0
+            contentOffset.y = max(0, min(bottom, rectForRow(at: IndexPath(row: index, section: 0)).minY + offset))
         } else { contentOffset.y = bottom }
     }
 
@@ -310,11 +312,11 @@ final class ReaderTable: UITableView, UITableViewDataSource, UITableViewDelegate
                     Text(role).font(.subheadline.weight(.semibold)).foregroundStyle(role == "You" ? Theme.blue : Theme.muted)
                     Theme.line.frame(height: 1)
                 }
-            case .tools(let tools):
-                let expanded = progress.expanded.contains(row.message) || !query.isEmpty
+            case .tools(let tools, let expanded):
                 Button { [weak self] in
                     guard let self else { return }
-                    if expanded { self.progress.expanded.remove(row.message) } else { self.progress.expanded.insert(row.message) }
+                    if expanded { self.progress.expandedTools.subtract(tools.lazy.map(\.id)) }
+                    else { self.progress.expandedTools.insert(row.message) }
                     self.rebuild()
                 } label: {
                     HStack {

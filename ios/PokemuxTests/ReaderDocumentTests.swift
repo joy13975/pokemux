@@ -52,6 +52,53 @@ final class ReaderDocumentTests: XCTestCase {
     }
 
     @MainActor
+    func testPrependingToolCallsPreservesTheOpenGroupAndBackPosition() async {
+        let output = "Saved tool output"
+        let tool = ReaderMessage(id: "saved", role: "tool", text: output, images: nil)
+        let latest = ReaderMessage(id: "latest", role: "assistant", text: String(repeating: "Result. ", count: 180), images: nil)
+        let earlier = [
+            ReaderMessage(id: "earlier", role: "assistant", text: "Earlier results", images: nil),
+            ReaderMessage(id: "previous", role: "tool", text: "Previous tool", images: nil),
+        ]
+        let model = AppModel(defaults: .empty(#function))
+        for savedAsBack in [false, true] {
+            var position = ReaderPosition(searching: true)
+            var messages = [tool, latest]
+            position.progress.query = output
+            func document() -> ReaderDocument {
+                ReaderDocument(model: model, messages: messages, position: Binding(get: { position }, set: { position = $0 }),
+                               quote: { _ in }, openReference: { _ in }, loadOlder: {})
+            }
+            let table = ReaderTable(document())
+            table.frame.size = CGSize(width: 393, height: 240)
+            func show() {
+                let value = document()
+                table.show(value, matches: value.matches)
+                table.layoutIfNeeded()
+            }
+            show()
+            await withCheckedContinuation { (painted: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { painted.resume() }
+            }
+            if savedAsBack { table.jump() }
+            position.searching = false
+            show()
+            if savedAsBack {
+                position.searching = true
+                position.progress.query = "No match"
+                show()
+            }
+
+            messages = earlier + messages
+            show()
+            if savedAsBack { table.jump() }
+
+            XCTAssertTrue(table.visibleCells.contains(where: { readerText(in: $0)?.text == output }),
+                          savedAsBack ? "Back returns to the saved tool" : "The tool stays expanded and in view")
+        }
+    }
+
+    @MainActor
     func testSearchMarksEachSelectedOccurrenceInRenderedText() throws {
         let passage = "Decoding takes more than half the time. Decoding is the bottleneck."
         let stage = "Decoding stage"
