@@ -65,7 +65,7 @@ struct InputDock: View {
             shortcutDock
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { dockHeight = $0 }
             ScratchpadLayer(model: model, settings: model.settings, keyboard: keyboard, scratchpad: scratchpad, space: space, dockAbove: dockHeight,
-                            shortcuts: shortcutsButton)
+                            shortcuts: { shortcutsButton(iconZone: $0) })
         }
         .padding(.horizontal, gutter)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { dockWidth = $0 }
@@ -108,11 +108,11 @@ struct InputDock: View {
 
     /// The strip's handle, as wide as one strip key so it stands under the first column: a tap shows or stows the strip, and a pull up shows
     /// it and then the keys panel, as a pull on the strip does (INPUT-52 to INPUT-55). Blue on wash while the strip is out.
-    private var shortcutsButton: some View {
+    private func shortcutsButton(iconZone: CGFloat) -> some View {
         let open = keyboard.stripShown
-        return WebIcon(name: .shortcuts, size: 21)
-            .foregroundStyle(open ? Theme.blue : Theme.ink)
-            .frame(width: DockMetrics.keyWidth(dockWidth: dockWidth, gutter: gutter), height: DockMetrics.barHeight)
+        return Color.clear
+            .overlay(alignment: .bottom) { WebIcon(name: .shortcuts, size: 21).foregroundStyle(open ? Theme.blue : Theme.ink).frame(maxWidth: .infinity, maxHeight: iconZone) }
+            .frame(width: DockMetrics.keyWidth(dockWidth: dockWidth, gutter: gutter))
             .background(open ? Theme.wash : Theme.raised, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line, lineWidth: 1))
             .contentShape(Rectangle())

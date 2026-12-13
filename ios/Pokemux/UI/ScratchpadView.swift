@@ -4,7 +4,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// `.scratchpad`: the dock's bottom row. Stowed, a box between the Shortcuts button and the action button shows the draft's first line;
-/// open, the box grows up into the grip and the editor, and the action button grows with it (scratchpad.md "Layout").
+/// open, the box grows up into the grip and the editor, and the buttons either side grow with it (scratchpad.md "Layout").
 struct ScratchpadLayer<Shortcuts: View>: View {
     @ObservedObject var model: AppModel
     @ObservedObject var settings: Settings
@@ -13,7 +13,8 @@ struct ScratchpadLayer<Shortcuts: View>: View {
     let space: CGFloat
     /// The shortcut dock's height above the Scratchpad.
     let dockAbove: CGFloat
-    let shortcuts: Shortcuts
+    /// The Shortcuts button, given the height from the row's bottom that holds its icon.
+    let shortcuts: (_ iconZone: CGFloat) -> Shortcuts
     @State private var pull: CGFloat?
     @State private var editorLink = EditorLink()
     @State private var choosingPhotos = false
@@ -28,6 +29,8 @@ struct ScratchpadLayer<Shortcuts: View>: View {
     private var around: CGFloat { dockAbove + DockMetrics.gripHeight + 2 * DockMetrics.padding }
     /// SCRATCH-24 and SCRATCH-25: three lines, and the most that still leaves the top bar and two terminal lines above.
     private var compact: CGFloat { max(0, min(3 * line + 16 + (scratchpad.attachments.isEmpty ? 0 : AttachmentStrip.height), space - around)) }
+    /// The buttons keep their icons within the compact box's height from the bottom, where the thumb is.
+    private var thumbZone: CGFloat { DockMetrics.gripHeight + compact }
     private var maximized: CGFloat { max(compact, space - around - 2 * (TerminalCanvasView.blockPadding + line)) }
     private var restingHeight: CGFloat {
         switch scratchpad.size { case .stowed: 0; case .compact: compact; case .maximized: maximized }
@@ -41,7 +44,7 @@ struct ScratchpadLayer<Shortcuts: View>: View {
     var body: some View {
         let _ = scratchpad.stops = (compact, maximized)
         HStack(alignment: .bottom, spacing: DockMetrics.gap) {
-            shortcuts
+            shortcuts(thumbZone).frame(height: boxHeight)
             box
             // The open options rise above the action button's top and over the box (SCRATCH-31).
             actionButton.zIndex(1)
@@ -102,9 +105,8 @@ struct ScratchpadLayer<Shortcuts: View>: View {
         return images == 0 ? nil : images == 1 ? "1 image" : "\(images) images"
     }
 
-    /// The action button stands as tall as the box beside it, its icon or label within the compact box's height from the bottom.
     private var actionButton: some View {
-        ActionButton(model: model, keyboard: keyboard, scratchpad: scratchpad, itemHeight: min(40, (space - 69) / 5), thumbZone: DockMetrics.gripHeight + compact,
+        ActionButton(model: model, keyboard: keyboard, scratchpad: scratchpad, itemHeight: min(40, (space - 69) / 5), thumbZone: thumbZone,
                      pastes: { editorLink.view?.paste(nil) }, choosesPhotos: { choosingPhotos = true }, choosesFiles: { choosingFiles = true },
                      pulled: { pulled(up: $0, vertical: $1) }, released: { released(up: $0) })
             .frame(width: DockMetrics.actionWidth, height: boxHeight)
