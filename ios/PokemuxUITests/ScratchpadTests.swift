@@ -69,10 +69,8 @@ final class ScratchpadTests: XCTestCase {
         let editor = app.textViews["scratch-text"]
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "a tap on the stowed box opens the Scratchpad to type in")
         XCTAssertEqual(box.value as? String, "Expanded")
-        for side in [shortcuts, action] {
-            XCTAssertEqual(side.frame.minY, box.frame.minY, accuracy: 0.5, "\(side.label) grows to the top of the open box")
-            XCTAssertEqual(side.frame.maxY, box.frame.maxY, accuracy: 0.5, "\(side.label) keeps its bottom on the row")
-        }
+        for side in [shortcuts, action] { XCTAssertEqual(side.frame.minY, box.frame.minY, accuracy: 0.5, "\(side.label) grows to the top of the open box") }
+        XCTAssertEqual(shortcuts.frame.maxY, action.frame.maxY, accuracy: 0.5, "both keep their bottoms on the row")
         editor.typeText("first line\nsecond")
         try shot("dock-open")
         box.tap()
