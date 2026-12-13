@@ -11,7 +11,7 @@ test('authenticated binary image upload preserves bytes and target, with text li
  const target={workspace_id:randomUUID(),surface_id:randomUUID()},bridge=new CmuxBridge(),writes=[];
  bridge.connected=true;bridge.rpc=async(method,params)=>{if(method==='surface.health')return {workspace_id:target.workspace_id,surfaces:[{id:target.surface_id,type:'terminal'}]};writes.push({method,params});return {ok:true}};
  let allowed=true;
- const auth={origin:'http://localhost',session:()=>({authenticated:allowed}),require(){if(!allowed)throw new RequestError(401,'Locked');return {}},sameOrigin(req){if(req.headers.origin!==this.origin)throw new RequestError(403,'Wrong origin')}};
+ const auth={origin:'http://localhost',session:()=>({authenticated:allowed}),require(){if(!allowed)throw new RequestError(401,'Locked');return {}},async renew(){},sameOrigin(req){if(req.headers.origin!==this.origin)throw new RequestError(403,'Wrong origin')}};
  const app=application({bridge,auth});await new Promise(r=>app.listen(0,'127.0.0.1',r));auth.origin=`http://localhost:${app.address().port}`;
  const image=await readFile(new URL('../app-icon.png',import.meta.url)),path='/api/image?'+new URLSearchParams({workspace:target.workspace_id,surface:target.surface_id});
  const post=(route,body,headers={})=>fetch(auth.origin+route,{method:'POST',headers:{origin:auth.origin,'Content-Type':'image/png',...headers},body});

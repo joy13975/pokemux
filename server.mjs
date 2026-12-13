@@ -157,7 +157,7 @@ export function application({ bridge, auth, updates, desktop = new DesktopEngine
           if (!requested || /[\0\r\n]/u.test(requested)) throw new RequestError(400, 'Select a full Mac file path');
           let selected = requested.startsWith('~/') ? join(homedir(), requested.slice(2)) : requested;
           if (!isAbsolute(selected)) {
-            const folder = (await bridge.closedTab({ workspace_id: url.searchParams.get('workspace'), surface_id: url.searchParams.get('surface') })).workingDirectory;
+            const folder = await bridge.tabFolder({ workspace_id: url.searchParams.get('workspace'), surface_id: url.searchParams.get('surface') });
             if (!folder) throw new RequestError(404, 'Selected file is unavailable on the Mac');
             selected = resolve(folder, selected);
           }

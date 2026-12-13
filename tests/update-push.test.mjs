@@ -7,7 +7,7 @@ async function listen(t, updates, restart = () => {}) {
   const bridge = new EventEmitter();
   bridge.connected = true; bridge.connect = async () => {}; bridge.observeMetadata = () => {}; bridge.target = async () => {};
   bridge.watch = (_target, deliver) => { deliver({ format: 'cmux.render-grid.v1', full: true, render_epoch: 'e', render_revision: 1, rows: 1, columns: 4, row_spans: [] }); return () => {}; };
-  const auth = { require: () => ({ authenticated: true }), session: () => ({ authenticated: true }), sameOrigin: () => {} };
+  const auth = { require: () => ({ authenticated: true }), renew: async () => {}, session: () => ({ authenticated: true }), sameOrigin: () => {} };
   const server = application({ bridge, auth, updates, restart });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   auth.origin = 'http://127.0.0.1:' + server.address().port;

@@ -11,11 +11,11 @@ test('selected files require the live terminal and session; images preview witho
  const directory=await mkdtemp(join(tmpdir(),'pokemux-selected-')),image=join(directory,'画面 (1).png'),svg=join(directory,'active.svg'),source=await readFile(new URL('../app-icon.png',import.meta.url));
  await writeFile(image,source);await writeFile(svg,'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>');
  const target={workspace_id:randomUUID(),surface_id:randomUUID()},bridge=new CmuxBridge();bridge.connected=true;
- let folder=directory;bridge.workingDirectory=async tty=>{assert.equal(tty,'ttys099');return folder};
+ let folder=directory;bridge.ttyProcesses=async tty=>{assert.equal(tty,'ttys099');return [{pid:'1',command:'-zsh'}]};bridge.workingDirectory=async()=>folder;
  bridge.rpc=async(method)=>{
   if(method==='system.tree')return {windows:[{workspaces:[{id:target.workspace_id,panes:[{surfaces:[{id:target.surface_id,type:'terminal',title:'t',tty:'ttys099'}]}]}]}]};
   assert.equal(method,'surface.health');return {workspace_id:target.workspace_id,surfaces:[{id:target.surface_id,type:'terminal'}]}};
- let allowed=true;const auth={origin:'http://localhost',session:()=>({authenticated:allowed}),require(){if(!allowed)throw new RequestError(401,'Locked');return {}}};
+ let allowed=true;const auth={origin:'http://localhost',session:()=>({authenticated:allowed}),require(){if(!allowed)throw new RequestError(401,'Locked');return {}},async renew(){}};
  const app=application({bridge,auth});await new Promise(r=>app.listen(0,'127.0.0.1',r));auth.origin=`http://localhost:${app.address().port}`;
  const get=(path,ids=target)=>fetch(auth.origin+'/api/file?'+new URLSearchParams({workspace:ids.workspace_id,surface:ids.surface_id,path}));
  try{

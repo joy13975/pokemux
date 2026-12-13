@@ -182,7 +182,7 @@ export class CmuxBridge extends EventEmitter {
       if (!workspace) throw new RequestError(404, 'Workspace no longer exists');
       const closed = this.closedTabs.get(workspace.id)?.at(-1);
       if (!closed) throw new RequestError(409, 'No closed tabs to recover in this workspace');
-      const created = await this.rpc('surface.create', { workspace_id: workspace.id, type: 'terminal', focus: false, ...(closed.workingDirectory ? { working_directory: closed.workingDirectory } : {}) });
+      const created = await this.rpc('surface.create', { workspace_id: workspace.id, type: 'terminal', focus: false, ...(closed.workingDirectory ? { working_directory: closed.workingDirectory } : {}), ...(closed.resume ? { initial_input: closed.resume + '\r' } : {}) });
       this.closedTabs.get(workspace.id).pop();
       await this.rpc('surface.action', { workspace_id: workspace.id, surface_id: created.surface_id, action: 'rename', title: closed.title });
       // cmux lists a new surface a moment after creating it; the client reloads the tree as soon as this answers.
@@ -287,19 +287,31 @@ export class CmuxBridge extends EventEmitter {
     }, 'cmux did not finish closing the tab or workspace.');
     return result;
   }
-  /** What a recovered tab needs from the tab about to close: its name and the folder its shell is in. */
+  /** What a recovered tab needs from the tab about to close: its name, the folder its shell is in, and cmux's command to resume the agent still running in it. */
   async closedTab({ workspace_id, surface_id }) {
+    const { title, processes } = await this.tab({ workspace_id, surface_id });
+    if (!processes.length) return { title };
+    // cmux keeps an agent's record after the agent quits, so only an agent still running on the tab is resumed.
+    const { restore_record: agent } = await this.rpc('surface.resume.get', { workspace_id, surface_id });
+    const running = agent?.legacy_command && processes.some(p => p.command === agent.launch_command?.executable_path);
+    return { title, workingDirectory: await this.workingDirectory(processes), ...(running ? { resume: agent.legacy_command.trim() } : {}) };
+  }
+  async tabFolder(target) { return this.workingDirectory((await this.tab(target)).processes); }
+  async tab({ workspace_id, surface_id }) {
     const tree = await this.rpc('system.tree', { all_windows: true });
     const surface = tree.windows.flatMap(w => w.workspaces).find(w => w.id === workspace_id)?.panes.flatMap(p => p.surfaces).find(s => s.id === surface_id);
     if (!surface) throw new RequestError(404, 'Terminal is no longer in this workspace');
-    return { title: surface.title, workingDirectory: surface.tty ? await this.workingDirectory(surface.tty) : undefined };
+    return { title: surface.title, processes: surface.tty ? await this.ttyProcesses(surface.tty) : [] };
   }
-  /** The folder of the first shell on a terminal device; undefined when no shell is running on it. */
-  async workingDirectory(tty) {
-    const { stdout: processes } = await promisify(execFile)('/bin/ps', ['-t', tty, '-o', 'pid=,comm=']);
-    const shell = processes.split('\n').map(line => line.trim().split(/\s+/)).find(([, command]) => /(?:^|\/)-?(?:zsh|bash|fish|sh)$/.test(command ?? ''));
+  async ttyProcesses(tty) {
+    const { stdout } = await promisify(execFile)('/bin/ps', ['-t', tty, '-o', 'pid=,comm=']);
+    return stdout.split('\n').map(line => line.trim().match(/^(\d+)\s+(.+)$/)).filter(Boolean).map(([, pid, command]) => ({ pid, command }));
+  }
+  /** The folder of the first shell among a terminal's processes; undefined when no shell is running on it. */
+  async workingDirectory(processes) {
+    const shell = processes.find(p => /(?:^|\/)-?(?:zsh|bash|fish|sh)$/.test(p.command));
     if (!shell) return undefined;
-    const { stdout } = await promisify(execFile)('/usr/sbin/lsof', ['-a', '-d', 'cwd', '-p', shell[0], '-Fn']);
+    const { stdout } = await promisify(execFile)('/usr/sbin/lsof', ['-a', '-d', 'cwd', '-p', shell.pid, '-Fn']);
     return stdout.split('\n').find(line => line.startsWith('n'))?.slice(1);
   }
   async reopenNativeTab() {
