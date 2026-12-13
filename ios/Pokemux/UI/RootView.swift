@@ -1,7 +1,9 @@
 import SwiftUI
 
 struct RootView: View {
-    @StateObject private var model = AppModel()
+    @State private var focusDraft: String?
+    @ObservedObject private var capture = CaptureRequest.shared
+    @StateObject private var model = AppModel(defaults: .standard)
     @State private var width: CGFloat = 390
     @State private var paneHeight: CGFloat = 0
     @Environment(\.scenePhase) private var scenePhase
@@ -110,6 +112,9 @@ struct RootView: View {
                 SwipeChip(label: direction < 0 ? "Previous tab" : "Next tab", progress: progress, armed: armed, pull: pull, edge: direction < 0 ? .leading : .trailing)
                     .frame(maxWidth: .infinity, alignment: direction < 0 ? .leading : .trailing)
             }
+            if case .jump(_, let slot, let progress, let armed) = model.swipe {
+                jumpChips(slot, progress: progress, armed: armed)
+            }
             DialogLayer(model: model)
             if let notice = model.notice {
                 Toast(text: notice).frame(maxHeight: .infinity, alignment: .bottom)
@@ -119,11 +124,49 @@ struct RootView: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .preferredColorScheme(.dark)
+        .sheet(item: $model.composition, onDismiss: {
+            if let focusDraft, focusDraft == model.surfaceId { model.scratchpad.editing = true }
+            focusDraft = nil
+        }) { CaptureSheet(model: model, composition: $0, focusDraft: $focusDraft) }
+        .onChange(of: capture.pending, initial: true) { _, pending in
+            if pending {
+                model.closeDrawers()
+                model.closeDesktop()
+                model.composition = .idea
+                capture.pending = false
+            }
+        }
+        .task(id: scenePhase == .active ? model.surfaceId : nil) {
+            if scenePhase == .active { await model.prepareReaders(width: width) }
+        }
         .task { await model.start() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { model.activeSession?.foregrounded(); model.desktop?.foregrounded(); model.readShownTab() }
             else if phase == .background { model.activeSession?.backgrounded(); model.desktop?.backgrounded() }
         }
+    }
+
+    private func jumpChips(_ selected: JumpSlot, progress: CGFloat, armed: Bool) -> some View {
+        let leading = selected.leading
+        let edge: ChipEdge = leading ? .leading : .trailing
+        let direction = leading ? -1 : 1
+        return VStack(alignment: leading ? .leading : .trailing, spacing: 8) {
+            ForEach([true, false], id: \.self) { upper in
+                let slot: JumpSlot = leading ? (upper ? .upperLeft : .lowerLeft) : (upper ? .upperRight : .lowerRight)
+                if !upper, model.adjacentTab(direction) != nil {
+                    SwipeChip(label: leading ? "Previous tab" : "Next tab", progress: progress, armed: false, pull: 0, edge: edge)
+                }
+                if let target = model.pullTargets?[slot] {
+                    let active = selected == slot
+                    SwipeChip(label: "\(target.workspaceTitle), \(target.title)", progress: progress, armed: active && armed,
+                        pull: active ? progress : 0, edge: edge, target: target, upper: upper, active: active)
+                        .frame(maxWidth: width * 0.7, alignment: leading ? .leading : .trailing)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: leading ? .leading : .trailing)
+        .allowsHitTesting(false)
+        .transition(.move(edge: leading ? .leading : .trailing))
     }
 
     @ViewBuilder private var content: some View {
@@ -152,7 +195,7 @@ struct RootView: View {
                             }
                         }
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { paneHeight = $0 }
-                        .overlay { if !model.blockSelecting { FloatingLayer(model: model, floating: model.floating, keyboard: model.keyboard, scratchpad: model.scratchpad, settings: model.settings) } }
+                        .overlay { if !model.blockSelecting && !model.showingReader { FloatingLayer(model: model, floating: model.floating, keyboard: model.keyboard, scratchpad: model.scratchpad, settings: model.settings) } }
                     } else {
                         Spacer(minLength: 0)
                         Text("No terminal in this workspace").foregroundStyle(Theme.muted)
@@ -196,7 +239,7 @@ struct TerminalPane: View {
     @ObservedObject private var session: TerminalSession
     @ObservedObject private var keyboard: KeyboardState
     @ObservedObject private var settings: Settings
-    private let model: AppModel
+    @ObservedObject private var model: AppModel
 
     init(model: AppModel, workspace: String, surface: String) {
         self.model = model
@@ -208,7 +251,11 @@ struct TerminalPane: View {
     var body: some View {
         VStack(spacing: 0) {
             if session.lost { ConnectionNotice() }
-            TerminalScreen(session: session, keyboard: keyboard, settings: model.settings.record, holdFit: { [model] in model.scratchpad.isOpen }, onSelection: { [model] in model.selectionChanged($0) }, onSwipe: { [weak model] event, shortSide in model?.handleSwipe(event, shortSide: shortSide) }, contacts: model.contacts)
+            if model.showingReader {
+                ReaderPane(model: model, terminal: session, reader: session.reader)
+            } else {
+                TerminalScreen(session: session, keyboard: keyboard, settings: model.settings.record, holdFit: { [model] in model.scratchpad.isOpen }, onSelection: { [model] in model.selectionChanged($0) }, onSwipe: { [weak model] event, shortSide in model?.handleSwipe(event, shortSide: shortSide) }, contacts: model.contacts)
+            }
         }
         .background {
             Color(red: Double(session.grid.background.red) / 255, green: Double(session.grid.background.green) / 255, blue: Double(session.grid.background.blue) / 255)
@@ -325,24 +372,47 @@ struct ChipOutline: Shape {
 /// `.swipe-chip`: the tab switch's pull indicator, on the edge the pull lies toward; it shows an arrow in a tab pointing the way of the
 /// switch, turns action-blue once releasing will do it, and its outline fills (`pull`) with the pull's progress toward that.
 struct SwipeChip: View {
-    /// The accessible name; the chip shows no text.
     let label: String
     let progress: CGFloat
     let armed: Bool
     let pull: CGFloat
     let edge: ChipEdge
+    var target: JumpDestination?
+    var upper = false
+    var active = false
 
     var body: some View {
         let leading = edge == .leading
         let shape = UnevenRoundedRectangle(topLeadingRadius: leading ? 0 : 28, bottomLeadingRadius: leading ? 0 : 28, bottomTrailingRadius: leading ? 28 : 0, topTrailingRadius: leading ? 28 : 0)
-        WebIcon(name: leading ? .tabPrevious : .tabNext, size: 24)
+        Group {
+            if let target {
+                HStack(spacing: 10) {
+                    if leading { arrow }
+                    VStack(alignment: leading ? .leading : .trailing, spacing: 0) {
+                        Text(target.workspaceTitle).font(.system(size: 13)).foregroundStyle(armed ? .white : Theme.muted)
+                        Text(target.title).font(.system(size: 15, weight: .semibold))
+                    }
+                    .lineLimit(1)
+                    if !leading { arrow }
+                }
+            } else {
+                WebIcon(name: leading ? .tabPrevious : .tabNext, size: 24)
+            }
+        }
             .padding(.leading, leading ? 14 : 22).padding(.trailing, leading ? 22 : 14)
             .frame(height: 56)
-            .pullIndicator(shape, outline: ChipOutline(edge: edge), progress: progress, armed: armed, pull: pull, gaugeOnlyWhenArmed: true)
+            .pullIndicator(shape, outline: ChipOutline(edge: edge), progress: progress, armed: armed, pull: pull, gaugeOnlyWhenArmed: !active)
             .offset(x: (1 - progress) * (leading ? -40 : 40))
             .allowsHitTesting(false)
             .accessibilityElement()
             .accessibilityLabel(label)
-            .accessibilityIdentifier("swipe-chip")
+            .accessibilityIdentifier(target == nil ? "swipe-chip" : "jump-chip")
+    }
+
+    private var arrow: some View {
+        Image(systemName: upper ? "arrow.up" : "arrow.down")
+            .font(.system(size: 17, weight: .semibold))
+            .rotationEffect(.degrees((edge == .leading) == upper ? -45 : 45))
+            .frame(width: 24, height: 24)
     }
 }

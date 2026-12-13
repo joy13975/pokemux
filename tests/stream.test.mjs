@@ -9,7 +9,7 @@ test('SSE cold attach delivers ordered full snapshots and releases its local rea
   const waiting = new Promise(resolve => replay = resolve);
   const baseline = { format:'cmux.render-grid.v1', surface_id:'owned', render_epoch:'owned-epoch', full:true, render_revision:1, rows:3, columns:20, row_spans:[{row:0,column:0,text:'before'}] };
   bridge.rpc = async (method, params) => { requested = params; return ++count === 1 ? waiting : {workspace_id:'owned',surface_id:'owned',render_grid:{...baseline, render_revision:2, row_spans:[{row:0,column:0,text:'after'}]}}; };
-  const auth = { origin: 'http://localhost', session: () => ({ authenticated: true }), require: () => ({ authenticated: true }) };
+  const auth = { origin: 'http://localhost', session: () => ({ authenticated: true }), require: () => ({ authenticated: true }), renew: async () => {} };
   const server = application({ bridge, auth }); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   auth.origin = `http://localhost:${server.address().port}`;
   const abort = new AbortController();
@@ -37,7 +37,7 @@ test('an SSE request disconnected during target validation never starts a termin
   const entered = new Promise(resolve => enteredTarget = resolve);
   bridge.target = () => { enteredTarget(); return new Promise(resolve => releaseTarget = resolve); };
   bridge.watch = () => { readers++; return () => readers--; };
-  const auth = { origin:'http://localhost', session:()=>({authenticated:true}), require:()=>({authenticated:true}) };
+  const auth = { origin:'http://localhost', session:()=>({authenticated:true}), require:()=>({authenticated:true}), renew: async () => {} };
   const server = application({bridge,auth}); await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   auth.origin = `http://localhost:${server.address().port}`;
   const abort = new AbortController();
@@ -54,7 +54,7 @@ test('large cold replay remains connected and delivers subsequent terminal chang
   const bridge = new CmuxBridge(); bridge.connected = true; bridge.target = async () => {}; bridge.connect = async () => {}; bridge.observeMetadata = () => {};
   let captures=0;
   bridge.rpc = async () => ({workspace_id:'owned',surface_id:'owned',render_grid:{format:'cmux.render-grid.v1',surface_id:'owned',render_epoch:'large',render_revision:++captures,full:true,rows:3,columns:80,history_rows:4000,scrollback_rows:4000,scrollback_spans:Array.from({length:4000},(_,row)=>({row,column:0,text:'x'.repeat(80)})),row_spans:[{row:0,column:0,text:captures===1?'before':'after'}]}});
-  const auth={origin:'http://localhost',session:()=>({authenticated:true}),require:()=>({authenticated:true})};
+  const auth={origin:'http://localhost',session:()=>({authenticated:true}),require:()=>({authenticated:true}), renew: async () => {}};
   const server=application({bridge,auth}); await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));auth.origin=`http://localhost:${server.address().port}`;
   const abort=new AbortController(),timeout=setTimeout(()=>abort.abort(),3000);
   try {
@@ -70,7 +70,7 @@ test('a phone viewport can reconnect cmux before the stream comes back',async()=
  bridge.connected=false;
  bridge.rpc=async method=>{assert.equal(method,'system.ping');return {pong:true}};
  bridge.action=async data=>{assert.equal(bridge.connected,true);assert.equal(data.action,'viewport');return {columns:52,rows:42}};
- const auth={origin:'http://localhost',require:()=>({authenticated:true}),sameOrigin(){}};
+ const auth={origin:'http://localhost',require:()=>({authenticated:true}), renew: async () => {},sameOrigin(){}};
  const server=application({bridge,auth});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  auth.origin=`http://localhost:${server.address().port}`;
@@ -218,7 +218,7 @@ test('a handshake that never settles returns pending with the claim state intact
 
 const readyGrid = revision => ({format:'cmux.render-grid.v1',surface_id:'owned',render_epoch:'owned-epoch',full:true,render_revision:revision,rows:3,columns:20,row_spans:[{row:0,column:0,text:'ready'}]});
 async function attachStream(bridge, { query = '', headers = {} } = {}) {
-  const auth = { origin:'http://localhost', session:()=>({authenticated:true}), require:()=>({authenticated:true}) };
+  const auth = { origin:'http://localhost', session:()=>({authenticated:true}), require:()=>({authenticated:true}), renew: async () => {} };
   const server = application({bridge,auth}); await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   auth.origin = `http://localhost:${server.address().port}`;
   const abort = new AbortController(), timeout = setTimeout(()=>abort.abort(),3000);

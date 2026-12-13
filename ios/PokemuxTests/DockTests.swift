@@ -67,4 +67,9 @@ final class DockMetricsTests: XCTestCase {
         XCTAssertEqual(DockMetrics.keyWidth(dockWidth: 402, gutter: 0), 47.5)
         XCTAssertEqual(DockMetrics.keyWidth(dockWidth: 874, gutter: 54), (758 - 14 * 2) / 15)
     }
+
+    /// A grid laid out before its width is measured asks for a 0 wide key; an infinite one crashed SwiftUI's layout.
+    func testAnUnmeasuredWidthGivesZeroWideKeys() {
+        XCTAssertEqual(DockMetrics.keyWidth(dockWidth: 8, gutter: 0), 0)
+    }
 }

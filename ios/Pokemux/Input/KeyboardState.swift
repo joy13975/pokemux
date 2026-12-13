@@ -9,10 +9,14 @@ final class KeyboardState: ObservableObject {
     @Published var modifiers = ModifierState()
     /// The shortcut strip; phones start with it stowed and the choice is not saved (INPUT-51).
     @Published var stripShown = false
-    /// The keys panel above the strip and the category it shows (input.md INPUT-58 to INPUT-60).
-    enum PanelSection: String, CaseIterable { case keys = "Keys", snippets = "Snippets", customize = "Customize" }
-    @Published var panelOpen = false { didSet { if panelOpen { stripShown = true; if !oldValue { panelSection = .keys } } } }
-    @Published var panelSection = PanelSection.keys
+    /// The keys panel above the strip, with the shortcut library (input.md INPUT-58, INPUT-109). Closing it ends arranging.
+    @Published var panelOpen = false { didSet { if panelOpen { stripShown = true } else { panelExpanded = false; arranging = false } } }
+    /// The open panel was pulled up by its handle past its resting height (INPUT-56).
+    @Published var panelExpanded = false
+    /// The strip is being arranged: its keys wiggle and drag, and the panel shows the library to drag from (INPUT-110).
+    @Published var arranging = false { didSet { if arranging { panelOpen = true } else { dragging = nil } } }
+    /// The library id of the key being dragged while arranging.
+    var dragging: String?
     /// The system keyboard is on screen, for the terminal or the Scratchpad.
     @Published private(set) var visible = false
     private(set) var keyboardHeight: CGFloat = 0
@@ -32,6 +36,20 @@ final class KeyboardState: ObservableObject {
 
     /// The keyboard toggle shows as pressed.
     var active: Bool { wanted || visible }
+
+    /// What pressing a strip, panel or floating key sends: a modifier key cycles its modifier and sends nothing, a key goes out with the
+    /// armed modifiers in front, and a text shortcut pastes its text, then Enter when it asks for it (INPUT-36, INPUT-63, INPUT-71).
+    /// One-shot modifiers are used up either way.
+    func press(_ key: ShortcutKeys.Key) -> [TerminalSession.Input] {
+        switch key.content {
+        case .key(let name):
+            if let modifier = Modifier(rawValue: name) { modifiers.tap(modifier); return [] }
+            return [.key(InputRouting.key(name, modifiers: modifiers.consume()))]
+        case .text(let text, let pressEnter):
+            _ = modifiers.consume()
+            return [.paste(text)] + (pressEnter ? [.key("Enter")] : [])
+        }
+    }
 
     /// Hiding from the toggle ends typing and releases every modifier, locks included (INPUT-8).
     func hide() {

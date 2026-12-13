@@ -33,6 +33,24 @@ final class TerminalSession: ObservableObject {
     private var fitPendingOnStream = false
     private var paused = false
     private var menuStartedFit = false
+    let reader = ReaderState()
+    var reading = false
+    var viewport: (offset: CGPoint, zoom: CGFloat?, following: Bool)?
+    private var queuedBinding: String?
+    private enum InputBinding: Equatable {
+        case terminal, reader(String), unavailable
+
+        var session: String? { if case .reader(let session) = self { session } else { nil } }
+    }
+    private var inputBinding: InputBinding {
+        guard reading else { return .terminal }
+        return reader.binding.map(InputBinding.reader) ?? .unavailable
+    }
+
+    func readerPage(_ fields: [String: String]) async throws -> ReaderPage {
+        try await client.action("reader", workspace: workspace, surface: surface, fields, as: ReaderPage.self)
+    }
+
     private var queue = [Input]()
     private var draining = false
     /// Inputs ever queued and ever finished (delivered or dropped), and the last finished input that failed; `deliver` waits on them.
@@ -40,6 +58,9 @@ final class TerminalSession: ObservableObject {
     private var scrollsInFlight = 0, lastScrollStart = ContinuousClock.now
     private struct ScrollRun: Equatable { var sign: Int, col: Int, row: Int }
     private var lastScroll: ScrollRun?
+    private var awaitingFrame = true
+    @Published private var holdingFrame = false
+    var updating: Bool { awaitingFrame || holdingFrame }
     private var liveStamp = 0, paintedStamp = 0
     /// The painted grid is the latest frame (a selection needs the screen as the terminal last drew it, TERM-107).
     var paintedIsCurrent: Bool { paintedStamp == liveStamp }
@@ -193,6 +214,7 @@ final class TerminalSession: ObservableObject {
     }
 
     private func setConnected(_ value: Bool, lost isLost: Bool = false) {
+        awaitingFrame = true
         connected = value
         lost = value ? false : (isLost || lost)
         onConnection?(value)
@@ -207,7 +229,11 @@ final class TerminalSession: ObservableObject {
             restartLease(claim: !fitPendingOnStream)
         case "terminal.render_grid":
             let frame = try client.decode(RenderFrame.self, from: event.data)
-            if try live.apply(frame) { liveStamp += 1; paintIfPhoneSized() }
+            let changed = try live.apply(frame)
+            guard changed || (awaitingFrame && live.matches(frame)) else { return }
+            awaitingFrame = false
+            if changed { liveStamp += 1 }
+            paintIfPhoneSized()
         case "phone.fit":
             let answer = try client.decode(PhoneFitEvent.self, from: event.data)
             fitPendingOnStream = false
@@ -237,9 +263,13 @@ final class TerminalSession: ObservableObject {
     /// While a fit is active, a frame of another size is not painted: the last phone-sized frame stays until one matches (TERM-135).
     private func paintIfPhoneSized() {
         if let fitted, live.columns != fitted.columns || live.rows != fitted.rows {
-            if FrameHold.holds(columns: live.columns, rows: live.rows, fitted: fitted, fittedFor: Date().timeIntervalSince(max(fittedAt, wantedAt))) { return }
+            if FrameHold.holds(columns: live.columns, rows: live.rows, fitted: fitted, fittedFor: Date().timeIntervalSince(max(fittedAt, wantedAt))) {
+                if !holdingFrame { holdingFrame = true }
+                return
+            }
             if !announcedMismatch { announcedMismatch = true; toast("cmux has not resized the terminal to the phone fit (\(live.columns) × \(live.rows), not \(fitted.columns) × \(fitted.rows))") }
         }
+        if holdingFrame { holdingFrame = false }
         grid = live.snapshot()
         paintedStamp = liveStamp
         revision += 1
@@ -270,7 +300,7 @@ final class TerminalSession: ObservableObject {
 
     private func pause() {
         paused = true; leaseTask?.cancel(); leaseTask = nil
-        fitted = nil; grid = live.snapshot(); revision += 1
+        fitted = nil; paintIfPhoneSized()
     }
 
     private func runLease(fit: StreamFit, claim initialClaim: Bool) async {
@@ -355,14 +385,22 @@ final class TerminalSession: ObservableObject {
     var holdsInterrupt: ((TerminalSession) -> Bool)?
 
     /// Input is dropped, not queued, while the connection is down (INPUT-100).
-    func send(_ input: Input) {
+    func send(_ input: Input) { send(input, binding: inputBinding) }
+
+    private func send(_ input: Input, binding: InputBinding) {
         let steps = InputQueue.steps(input)
-        if steps.count > 1 { steps.forEach(send); return }
+        if steps.count > 1 { for step in steps { send(step, binding: binding) }; return }
         queued += 1
         guard connected else { finish(1, failed: true); return }
+        guard binding != .unavailable, queue.isEmpty || queuedBinding == binding.session else {
+            toast("Wait for the agent to reconnect before sending.")
+            finish(1, failed: true)
+            return
+        }
         if case .key(let key) = input, InputRouting.isInterrupt(key), holdsInterrupt?(self) == true { finish(1, failed: true); return }
         // Input other than a scroll or click ends any selection (the terminal resumes painting) and turns cursor following on (INPUT-25, TERM-82).
         switch input { case .scroll, .mouse: break; default: followsCursor = true; view?.closeSelection() }
+        queuedBinding = binding.session
         queue.append(input)
         guard !draining else { return }
         draining = true
@@ -379,8 +417,17 @@ final class TerminalSession: ObservableObject {
 
     /// Queues inputs behind everything already queued and reports whether all of them were delivered.
     func deliver(_ inputs: [Input]) async -> Bool {
+        await deliver(inputs, binding: inputBinding)
+    }
+
+    func pinDelivery() -> @MainActor ([Input]) async -> Bool {
+        let binding = inputBinding
+        return { await self.deliver($0, binding: binding) }
+    }
+
+    private func deliver(_ inputs: [Input], binding: InputBinding) async -> Bool {
         let after = queued
-        inputs.forEach(send)
+        for input in inputs { send(input, binding: binding) }
         let through = queued
         if finished >= through { return lastFailure <= after }   // dropped on the spot: nothing is left to wait for
         return await withCheckedContinuation { continuation in waiters.append((after, through, { continuation.resume(returning: $0) })) }
@@ -428,6 +475,7 @@ final class TerminalSession: ObservableObject {
     private func drain() async {
         while !queue.isEmpty {
             if case .scroll(let lines, let col, let row)? = queue.first {
+                let binding = queuedBinding
                 queue.removeFirst()
                 // A reversal or a step for another cell waits until every earlier step has been answered, so overlapping requests cannot swap them.
                 if let last = lastScroll, last != ScrollRun(sign: lines.signum(), col: col, row: row) { while scrollsInFlight > 0 { try? await Task.sleep(for: .milliseconds(5)) } }
@@ -436,7 +484,9 @@ final class TerminalSession: ObservableObject {
                 scrollsInFlight += 1
                 lastScrollStart = .now
                 Task {
-                    do { try await client.action("scroll", workspace: workspace, surface: surface, ["delta_lines": lines, "col": col, "row": row], as: PokemuxClient.Empty.self); finish(1, failed: false) }
+                    var fields: [String: Any] = ["delta_lines": lines, "col": col, "row": row]
+                    fields["reader_session"] = binding
+                    do { try await client.action("scroll", workspace: workspace, surface: surface, fields, as: PokemuxClient.Empty.self); finish(1, failed: false) }
                     catch { finish(1, failed: true); lostConnection(error) }
                     scrollsInFlight -= 1
                 }
@@ -446,18 +496,24 @@ final class TerminalSession: ObservableObject {
             while scrollsInFlight > 0 { try? await Task.sleep(for: .milliseconds(5)) }
             guard !queue.isEmpty else { break }
             let before = queue.count
+            let binding = queuedBinding
             let next = InputQueue.takeNext(from: &queue)
             let taken = before - queue.count
+            func deliverAction(_ action: String, _ fields: [String: Any]) async throws {
+                var payload = fields
+                payload["reader_session"] = binding
+                try await client.action(action, workspace: workspace, surface: surface, payload, as: PokemuxClient.Empty.self)
+            }
             do {
                 switch next {
-                case .text(let text): try await client.action("input", workspace: workspace, surface: surface, ["text": text], as: PokemuxClient.Empty.self)
+                case .text(let text): try await deliverAction("input", ["text": text])
                 case .key(let key):
-                    try await client.action("key", workspace: workspace, surface: surface, ["key": key], as: PokemuxClient.Empty.self)
+                    try await deliverAction("key", ["key": key])
                     onKeyDelivered?(key)
-                case .paste(let text): try await client.action("paste", workspace: workspace, surface: surface, ["text": text], as: PokemuxClient.Empty.self)
+                case .paste(let text): try await deliverAction("paste", ["text": text])
                 case .scroll: break
-                case .mouse(let col, let row): try await client.action("mouse", workspace: workspace, surface: surface, ["col": col, "row": row], as: PokemuxClient.Empty.self)
-                case .image(let data, let type): try await client.uploadImage(data, contentType: type, workspace: workspace, surface: surface)
+                case .mouse(let col, let row): try await deliverAction("mouse", ["col": col, "row": row])
+                case .image(let data, let type): try await client.uploadImage(data, contentType: type, workspace: workspace, surface: surface, readerSession: binding)
                 }
                 finish(taken, failed: false)
             } catch {

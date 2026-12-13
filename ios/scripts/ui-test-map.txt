@@ -1,13 +1,15 @@
 # Which UI test classes a change can break. "path regex (relative to ios/)" TAB "classes", first match per file; the union runs.
 # A changed file under Pokemux/ that matches no line makes every class run, so a missing line costs time, never coverage.
 # ALL = every class, including ConnectionTests. NONE = the file has no UI test (its unit tests run on every regress).
+^Pokemux/(Input/ReaderSwipe|Model/JumpHistory)\.swift$	NavigationTests GestureTests ReaderFlowTests
+^Pokemux/(UI/(Reader[A-Za-z]+|Capture)|Model/Reader)\.swift$	ReaderFlowTests
 ^Pokemux/Terminal/(NativeSelectionView|BlockSelection|BlockSelectionOverlay|TerminalReference|TerminalHit)\.swift$	SelectionTests GestureTests
 ^Pokemux/Terminal/(TerminalCanvasView|GridModel|CellWidth|SymbolFonts|WideRanges|PlainText)\.swift$	PaintTests TextSizeTests SelectionTests GestureTests SafeAreaScreenshotTests
 ^Pokemux/Terminal/TerminalContainerView\.swift$	GestureTests SelectionTests PaintTests TextSizeTests ScratchpadTests
 ^Pokemux/Input/(KeyboardState|InputRouting|TerminalInputView|ShortcutKeys|KeyRepeat)\.swift$	KeyboardTests KeysPanelTests ScratchpadTests TextSizeTests
 ^Pokemux/Input/(GestureMath|SwipeHaptics|ContactMonitor|HapticPlayer)\.swift$	GestureTests NavigationTests FloatingTests
 ^Pokemux/Input/(SendPull|EditorSwipe|Clipboard)\.swift$	ScratchpadTests TextSizeTests
-^Pokemux/UI/ScratchpadView\.swift$	ScratchpadTests TextSizeTests
+^Pokemux/UI/(ScratchpadView|PullArrow)\.swift$	ScratchpadTests TextSizeTests
 ^Pokemux/Model/Scratchpad\.swift$	ScratchpadTests
 ^Pokemux/(UI/(FloatingControls|FloatingGeometry)|Model/FloatingState)\.swift$	FloatingTests GestureTests
 ^Pokemux/UI/(KeysPanel|InputDock|StripPull)\.swift$	KeysPanelTests ScratchpadTests GestureTests

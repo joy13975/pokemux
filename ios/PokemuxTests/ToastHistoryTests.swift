@@ -5,7 +5,7 @@ import XCTest
 @MainActor
 final class ToastHistoryTests: XCTestCase {
     func testTheHistoryKeepsTheFiftyNewestToastsNewestFirst() {
-        let model = AppModel()
+        let model = AppModel(defaults: .empty(#function))
         for n in 1...51 { model.toast("toast \(n)") }
         XCTAssertEqual(model.toastHistory.count, 50)
         XCTAssertEqual(model.toastHistory.first?.text, "toast 51")
@@ -13,7 +13,7 @@ final class ToastHistoryTests: XCTestCase {
     }
 
     func testAToastIsRecordedWithTheTimeItWasShown() {
-        let model = AppModel()
+        let model = AppModel(defaults: .empty(#function))
         let before = Date()
         model.toast("Copied")
         let entry = try! XCTUnwrap(model.toastHistory.first)

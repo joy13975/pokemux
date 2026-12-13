@@ -9,8 +9,13 @@ protocol InputTarget: AnyObject {
     var onKeyDelivered: ((String) -> Void)? { get set }
     func send(_ input: TerminalSession.Input)
     func deliver(_ inputs: [TerminalSession.Input]) async -> Bool
+    func pinDelivery() -> @MainActor ([TerminalSession.Input]) async -> Bool
     /// The floating Zoom toggle (floating.md FLOAT-51, FLOAT-59).
     func toggleZoom()
+}
+
+extension InputTarget {
+    func pinDelivery() -> @MainActor ([TerminalSession.Input]) async -> Bool { deliver }
 }
 
 extension TerminalSession: InputTarget {

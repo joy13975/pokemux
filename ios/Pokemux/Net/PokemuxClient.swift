@@ -111,9 +111,10 @@ final class PokemuxClient: @unchecked Sendable {
     }
 
     /// Uploads an image; the server saves it on the Mac and types its path into the terminal.
-    func uploadImage(_ data: Data, contentType: String, workspace: String, surface: String) async throws {
+    func uploadImage(_ data: Data, contentType: String, workspace: String, surface: String, readerSession: String? = nil) async throws {
         var components = URLComponents(url: origin.appendingPathComponent("api/image"), resolvingAgainstBaseURL: false)!
         components.queryItems = [.init(name: "workspace", value: workspace), .init(name: "surface", value: surface)]
+        if let readerSession { components.queryItems?.append(.init(name: "reader_session", value: readerSession)) }
         var request = URLRequest(url: components.url!)
         request.httpMethod = "POST"
         request.setValue(origin.absoluteString, forHTTPHeaderField: "Origin")

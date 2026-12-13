@@ -40,9 +40,11 @@ function closedTabBridge(){
  let closed=0;
  bridge.tree=async()=>({windows:[window]});
  bridge.target=async params=>({surfaces:[{id:'x',type:'terminal'},{id:params.surface_id,type:'terminal'}]});
- bridge.workingDirectory=async tty=>({ttys001:'/work/build',ttys002:'/work/logs',ttys003:'/work/other'})[tty];
+ bridge.ttyProcesses=async tty=>bridge.processes?.[tty]??[{pid:tty,command:'-zsh'}];
+ bridge.workingDirectory=async processes=>({ttys001:'/work/build',ttys002:'/work/logs',ttys003:'/work/other'})[processes[0].pid];
  bridge.rpc=async(method,params)=>{
   calls.push({method,params});
+  if(method==='surface.resume.get')return {restore_record:bridge.agents?.[params.surface_id]??null};
   if(method==='system.tree'){closed++;return {windows:[{...window,workspaces:window.workspaces.map(w=>({...w,panes:[{surfaces:[...w.panes[0].surfaces.filter(s=>!bridge.gone?.has(s.id)),...(bridge.made??[]).filter(s=>s.workspace===w.id&&!bridge.gone?.has(s.id))]}]}))}]}}
   if(method==='surface.close'){(bridge.gone??=new Set()).add(params.surface_id);return params}
   if(method==='surface.create'){const id='new-'+params.workspace_id;(bridge.made??=[]).push({id,type:'terminal',workspace:params.workspace_id,title:undefined});return {pane_id:'pane',surface_id:id}}
@@ -64,6 +66,21 @@ test('recovering in a workspace reopens the tab closed last there, with its name
   await bridge.manage({action:'recover-tab',window_id:'window',workspace_id:'a'});
   assert.equal(calls.filter(c=>c.method==='surface.create').at(-1).params.working_directory,'/work/build');
   await assert.rejects(bridge.manage({action:'recover-tab',window_id:'window',workspace_id:'a'}),e=>e.status===409&&e.message==='No closed tabs to recover in this workspace');
+ }finally{bridge.close()}
+});
+
+test('a tab closed with its agent running reopens with cmux resuming that agent; one whose agent had quit reopens as a shell',async()=>{
+ const {bridge,calls}=closedTabBridge(),agent={launch_command:{executable_path:'/bin/codex'},legacy_command:"cd -- '/work/build' && codex resume s1\n"};
+ bridge.agents={a1:agent,a2:{...agent,legacy_command:'codex resume s2\n'}};
+ bridge.processes={ttys001:[{pid:'ttys001',command:'-zsh'},{pid:'9',command:'/bin/codex'}]};
+ const created=()=>calls.filter(c=>c.method==='surface.create').at(-1).params;
+ try{
+  await bridge.action({action:'close',workspace_id:'a',surface_id:'a1'});
+  await bridge.action({action:'close',workspace_id:'a',surface_id:'a2'});
+  await bridge.manage({action:'recover-tab',window_id:'window',workspace_id:'a'});
+  assert.equal(created().initial_input,undefined,'a quit agent stays quit');
+  await bridge.manage({action:'recover-tab',window_id:'window',workspace_id:'a'});
+  assert.equal(created().initial_input,"cd -- '/work/build' && codex resume s1\r");
  }finally{bridge.close()}
 });
 

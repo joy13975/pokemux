@@ -33,7 +33,7 @@ final class AppLoginTests: XCTestCase {
 final class SignOutTests: XCTestCase {
     /// Lock sits in the drawer, so a drawer left open would sit over the sign-in screen; and the user who just locked did not ask to sign in.
     func testLockClosesTheDrawersAndWaitsForTheUserToSignInAgain() async {
-        let model = AppModel()
+        let model = AppModel(defaults: .empty(#function))
         model.openDrawer(.left)
         XCTAssertTrue(model.sidebarOpen)
         await model.logout()

@@ -10,12 +10,16 @@ struct SwipeHaptics {
     /// A ramp step smaller than this is not worth sending to the motor.
     private static let rampStep: CGFloat = 0.02
 
-    private enum Zone { case none, tab, drawer }
+    private enum Zone: Equatable { case none, tab, drawer, jump(JumpSlot) }
     private var zone = Zone.none
     private var lastRamp: CGFloat = 0
 
     mutating func events(for state: SwipeZones.State) -> [Event] {
         switch state {
+        case .jump(_, let slot, _, true):
+            defer { zone = .jump(slot) }
+            if zone == .jump(slot) { return [] }
+            return zone == .tab ? [.stop, .tabGate] : [.tabGate]
         case .tab(_, _, true, let pull):
             let strength = Self.rampLow + min(1, max(0, pull)) * (Self.rampHigh - Self.rampLow)
             if zone != .tab { zone = .tab; lastRamp = strength; return [.tabGate, .ramp(strength)] }
@@ -24,7 +28,7 @@ struct SwipeHaptics {
             return [.ramp(strength)]
         case .drawer(_, _, true, _):
             defer { zone = .drawer }
-            switch zone { case .tab: return [.stop, .drawerGate]; case .none: return [.drawerGate]; case .drawer: return [] }
+            switch zone { case .tab: return [.stop, .drawerGate]; case .none, .jump: return [.drawerGate]; case .drawer: return [] }
         default:
             defer { zone = .none }
             return zone == .tab ? [.stop] : []

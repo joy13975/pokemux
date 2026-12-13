@@ -154,6 +154,30 @@ final class FrameHoldSessionTests: XCTestCase {
         """)
     }
 
+    func testReleasingSizingShowsTheHeldOutputAndEndsTheWait() throws {
+        let tab = session { _ in }
+        tab.adopt(fit: StreamFit(columns: 12, rows: 3))
+        try tab.handle(frame(columns: 10, rows: 3))
+        XCTAssertTrue(tab.updating)
+        tab.releaseSizing()
+        XCTAssertEqual(tab.grid.columns, 10)
+        XCTAssertFalse(tab.updating)
+    }
+
+    func testReopeningNeedsAFrameEvenWhenTheScreenHasNotChanged() throws {
+        let tab = session { _ in }
+        let snapshot = frame(columns: 10, rows: 3)
+        try tab.handle(snapshot)
+        try tab.handle(SSEEvent(name: "open", data: ""))
+        XCTAssertTrue(tab.updating)
+        try tab.handle(snapshot)
+        XCTAssertFalse(tab.updating)
+        tab.adopt(fit: StreamFit(columns: 12, rows: 3))
+        XCTAssertTrue(tab.updating)
+        tab.adopt(fit: StreamFit(columns: 10, rows: 3))
+        XCTAssertFalse(tab.updating)
+    }
+
     /// cmux applies a requested size and streams its frames before the answer to the request reaches the phone.
     func testAFrameOfTheSizeJustAskedForIsHeldUntilTheAnswerArrivesAndIsNotToasted() async throws {
         var toasts = [String]()

@@ -139,6 +139,10 @@ final class GridModel {
         return copy
     }
 
+    func matches(_ frame: RenderFrame) -> Bool {
+        frame.renderEpoch == epoch && frame.renderRevision == revision
+    }
+
     /// Applies a frame; returns false when it is stale and changes nothing.
     @discardableResult
     func apply(_ frame: RenderFrame) throws -> Bool {

@@ -16,9 +16,7 @@ final class SettingsTests: XCTestCase {
 
     func testSettingsApplyAtOnceTheShortcutRowsTheCtrlCConfirmationAndTheFunctionSlots() throws {
         let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
-        Fixture.showKeyboard(app)
-        app.typeText("clear; cat -v\n")
-        Fixture.hideKeyboard(app)
+        try Fixture.input("clear; cat -v\r", to: "PMX_SHELL_SURFACE")
         Fixture.showShortcuts(app)
         let before = app.buttons["key-Tab"].frame.minY - app.buttons["key-Esc"].frame.minY
         XCTAssertGreaterThan(before, 0, "two rows by default: Tab is under Esc")

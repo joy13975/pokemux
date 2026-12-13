@@ -20,10 +20,8 @@ final class FloatingTests: XCTestCase {
         XCTAssertTrue(joystick.exists, "the cursor joystick is on screen")
         try shot("float-0-rest")
 
-        Fixture.showKeyboard(app)
-        app.typeText("clear; cat -v\n")
+        try Fixture.input("clear; cat -v\r", to: "PMX_SHELL_SURFACE")
         Thread.sleep(forTimeInterval: 1.5)
-        Fixture.hideKeyboard(app)
 
         // Tap opens the pills; Paste pastes the clipboard once, with no Return.
         UIPasteboard.general.string = "pasted_by_pill"
@@ -35,9 +33,7 @@ final class FloatingTests: XCTestCase {
         try shot("float-1b-after-paste")
 
         // Zoom toggle shows the whole grid, and a second press returns to the saved text size.
-        Fixture.showKeyboard(app)
-        app.typeText("0123456789012345678901234567890123456789012345678901234567890123456789\n")
-        Fixture.hideKeyboard(app)
+        try Fixture.input("0123456789012345678901234567890123456789012345678901234567890123456789\r", to: "PMX_SHELL_SURFACE")
         try shot("float-1c-before-zoom")
         handle.tap(); app.buttons["Zoom toggle"].tap()
         Thread.sleep(forTimeInterval: 1)
@@ -48,7 +44,8 @@ final class FloatingTests: XCTestCase {
 
         // The Keyboard pill opens the keyboard without touching the terminal.
         handle.tap()
-        (app.buttons["Show keyboard"].exists ? app.buttons["Show keyboard"] : app.otherElements["Show keyboard"]).tap()
+        // The dock's action button also reads "Show keyboard" (SCRATCH-39a); this is the pill.
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Show keyboard' AND identifier != 'dock-action'")).firstMatch.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the Show keyboard pill opens the keyboard")
         try shot("float-2-keyboard")
 

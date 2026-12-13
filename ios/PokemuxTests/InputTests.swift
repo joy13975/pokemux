@@ -282,7 +282,7 @@ final class ContactMonitorTests: XCTestCase {
 @MainActor
 final class AbandonedSwipeTests: XCTestCase {
     func testASecondFingerClearsAPullInProgressAndTheRestOfTheContactDoesNothing() {
-        let model = AppModel()
+        let model = AppModel(defaults: .empty(#function))
         model.pullEdge(.left, distance: 90, opens: true)
         model.contacts.down(1)
         model.contacts.down(2)

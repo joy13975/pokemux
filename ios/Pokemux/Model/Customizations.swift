@@ -5,9 +5,28 @@ import Foundation
 struct Customizations: Codable, Equatable {
     static let defaultsKey = "cmux-pocket-customizations"
 
-    /// A custom shortcut: a name and the key or chord it sends. New ids are the creation time in milliseconds (INPUT-72).
-    struct Shortcut: Codable, Equatable, Identifiable { var id: String; var name: String; var key: String }
-    struct Snippet: Codable, Equatable, Identifiable { var id: String; var name: String; var text: String }
+    /// A custom shortcut: a name and either the key or chord it sends, or text it pastes, then Enter when `pressEnter`. New ids are the
+    /// creation time in milliseconds (INPUT-72).
+    struct Shortcut: Codable, Equatable, Identifiable {
+        enum Content: Equatable { case key(String), text(String, pressEnter: Bool) }
+        var id: String
+        var name: String
+        private var key: String?
+        private var text: String?
+        private var pressEnter: Bool?
+
+        init(id: String, name: String, content: Content) {
+            self.id = id; self.name = name
+            switch content {
+            case .key(let key): self.key = key
+            case .text(let text, let pressEnter): self.text = text; self.pressEnter = pressEnter
+            }
+        }
+
+        var content: Content { key.map(Content.key) ?? .text(text ?? "", pressEnter: pressEnter ?? false) }
+    }
+    /// Text shortcuts were saved apart, as snippets, before they joined the shortcuts; read only to carry them over.
+    private struct Snippet: Codable, Equatable { var id: String; var name: String; var text: String }
 
     var floatingPosition: [Double]?
     var joystickPosition: [Double]?
@@ -16,9 +35,12 @@ struct Customizations: Codable, Equatable {
     var floatingTransparency: Int?
     var floatingButtonsTransparency: Int?
     var dismissedUpdate: String?
-    var shortcuts: [Shortcut]?
-    var snippets: [Snippet]?
-    var groupOrder: [[String]]?
+    private var shortcuts: [Shortcut]?
+    private var snippets: [Snippet]?
+    /// The strip's order before the strip held any library key; read only to build the strip of a record that has none (INPUT-74).
+    private var groupOrder: [[String]]?
+    /// The strip's keys in order, as library ids (INPUT-109); absent means the strip an older record showed.
+    private var strip: [String]?
     private var _blockSelection: Bool?
     private var _shortcutRows: Int?
     private var _typingSize: Int?
@@ -31,7 +53,7 @@ struct Customizations: Codable, Equatable {
     private var _desktopPinchSensitivity: Double?
 
     private enum CodingKeys: String, CodingKey {
-        case shortcuts, snippets, groupOrder, _blockSelection = "blockSelection", floatingPosition, joystickPosition, lastShortcut, floatingFunctions, floatingTransparency, floatingButtonsTransparency, dismissedUpdate
+        case shortcuts, snippets, groupOrder, strip, _blockSelection = "blockSelection", floatingPosition, joystickPosition, lastShortcut, floatingFunctions, floatingTransparency, floatingButtonsTransparency, dismissedUpdate
         case _shortcutRows = "shortcutRows", _typingSize = "typingSize", _restoreOverview = "restoreOverview"
         case _confirmInterrupt = "confirmInterrupt", _scrollSensitivity = "scrollSensitivity", _scrollInertia = "scrollInertia"
         case _desktopCursorSize = "desktopCursorSize", _desktopPanSensitivity = "desktopPanSensitivity", _desktopPinchSensitivity = "desktopPinchSensitivity"
@@ -92,8 +114,16 @@ struct Customizations: Codable, Equatable {
     /// The pills and wings opacity; with only the older shared value saved, it starts equal to it (NAV-103).
     var buttonsOpacity: Double { 1 - Double(Self.percent(floatingButtonsTransparency ?? floatingTransparency)) / 100 }
 
-    var customShortcuts: [Shortcut] { shortcuts ?? [] }
-    var customSnippets: [Snippet] { snippets ?? [] }
+    /// Every custom shortcut, older snippets included as text shortcuts that keep their ids, which floating slots name (FLOAT-64).
+    var customShortcuts: [Shortcut] {
+        (shortcuts ?? []) + (snippets ?? []).map { Shortcut(id: $0.id, name: $0.name, content: .text($0.text, pressEnter: false)) }
+    }
+
+    /// The strip's library ids in order.
+    var stripIds: [String] {
+        strip ?? ShortcutKeys.order(saved: groupOrder).flatMap { ShortcutKeys.defaults[$0] }.map { ShortcutKeys.Key($0).id }
+            + customShortcuts.map(ShortcutKeys.Key.init(shortcut:)).filter { $0.key != nil }.map(\.id)
+    }
 
     /// The five slot actions, with saved lists from older versions migrated (FLOAT-66).
     var floatingFunctionList: [String] {
@@ -106,60 +136,69 @@ struct Customizations: Codable, Equatable {
     }
 }
 
-// MARK: Editing shortcuts, snippets and the strip's group order (input.md INPUT-64 to INPUT-70)
+// MARK: Editing shortcuts and arranging the strip (input.md INPUT-66 to INPUT-70, INPUT-109)
 
 extension Customizations {
     enum EditError: LocalizedError {
-        case incomplete, badKey, tooMany
+        case incomplete, badKey
 
         var errorDescription: String? {
             switch self {
             case .incomplete: "Name and content are required."
             case .badKey: "Use a key or chord such as Enter, Ctrl-C, Alt-Enter, Cmd-Left, or a single character."
-            case .tooMany: "The custom group allows up to 10 shortcuts."
             }
         }
     }
 
     private static func milliseconds(_ date: Date) -> String { String(Int((date.timeIntervalSince1970 * 1000).rounded())) }
 
-    /// Adds a shortcut (`id` nil) or replaces one, trimming the name to 32 characters and the key to 40.
-    mutating func saveShortcut(id: String?, name: String, key: String, now: Date = Date()) throws {
-        let name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(32)), key = String(key.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
-        guard !name.isEmpty, !key.isEmpty else { throw EditError.incomplete }
-        guard ShortcutKeys.isValid(key) else { throw EditError.badKey }
+    /// Adds a shortcut (`id` nil) at the end of the library and the strip, or replaces one. The name is trimmed to 32 characters and a key
+    /// to 40; text is kept exactly as typed but must hold something besides whitespace.
+    mutating func saveShortcut(id: String?, name: String, content: Shortcut.Content, now: Date = Date()) throws {
+        let name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(32))
+        let content: Shortcut.Content = switch content {
+        case .key(let key): .key(String(key.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40)))
+        case .text: content
+        }
+        switch content {
+        case .key(let key):
+            guard !name.isEmpty, !key.isEmpty else { throw EditError.incomplete }
+            guard ShortcutKeys.isValid(key) else { throw EditError.badKey }
+        case .text(let text, _):
+            guard !name.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw EditError.incomplete }
+        }
+        let placed = stripIds
         var list = customShortcuts
         if let id, let index = list.firstIndex(where: { $0.id == id }) {
-            list[index] = Shortcut(id: id, name: name, key: key)
+            list[index] = Shortcut(id: id, name: name, content: content)
+            strip = placed
         } else {
-            guard list.count < 10 else { throw EditError.tooMany }
-            list.append(Shortcut(id: Self.milliseconds(now), name: name, key: key))
+            let added = Shortcut(id: Self.milliseconds(now), name: name, content: content)
+            list.append(added)
+            strip = placed + [ShortcutKeys.Key(shortcut: added).id]
         }
         shortcuts = list
+        snippets = nil
     }
 
-    mutating func deleteShortcut(id: String) { shortcuts = customShortcuts.filter { $0.id != id } }
-
-    /// A snippet's text is kept exactly as typed, but it must hold something besides whitespace.
-    mutating func saveSnippet(id: String?, name: String, text: String, now: Date = Date()) throws {
-        let name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(32))
-        guard !name.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw EditError.incomplete }
-        var list = customSnippets
-        if let id, let index = list.firstIndex(where: { $0.id == id }) { list[index] = Snippet(id: id, name: name, text: text) }
-        else { list.append(Snippet(id: Self.milliseconds(now), name: name, text: text)) }
-        snippets = list
+    mutating func deleteShortcut(id: String) {
+        strip = stripIds.filter { $0 != ShortcutKeys.Key.customId(id) }
+        shortcuts = customShortcuts.filter { $0.id != id }
+        snippets = nil
     }
 
-    mutating func deleteSnippet(id: String) { snippets = customSnippets.filter { $0.id != id } }
-
-    /// The default groups in their current order, as arrays of key names (what `groupOrder` saves).
-    var stripGroups: [[String]] { ShortcutKeys.order(saved: groupOrder).map { ShortcutKeys.defaults[$0] } }
-
-    /// Moves a strip group up or down one place and saves the whole order.
-    mutating func moveGroup(at index: Int, by step: Int) {
-        var groups = stripGroups
-        guard groups.indices.contains(index), groups.indices.contains(index + step) else { return }
-        groups.swapAt(index, index + step)
-        groupOrder = groups
+    /// Puts a library key on the strip at `index`, moving it there when it is already on it.
+    mutating func place(_ id: String, at index: Int) {
+        var ids = stripIds
+        if let from = ids.firstIndex(of: id) {
+            ids.remove(at: from)
+            ids.insert(id, at: min(from < index ? index - 1 : index, ids.count))
+        } else {
+            ids.insert(id, at: min(index, ids.count))
+        }
+        strip = ids
     }
+
+    /// Takes a key off the strip; it stays in the library.
+    mutating func unplace(_ id: String) { strip = stripIds.filter { $0 != id } }
 }

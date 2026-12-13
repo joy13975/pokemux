@@ -94,8 +94,8 @@ final class Scratchpad: ObservableObject {
     /// Set when the saved drafts could not be read and were set aside.
     let startupProblem: String?
 
-    init() {
-        let store = SavedData<[String: ScratchpadHistory]>(key: Self.defaultsKey, name: "Scratchpad drafts")
+    init(defaults: UserDefaults) {
+        let store = SavedData<[String: ScratchpadHistory]>(key: Self.defaultsKey, name: "Scratchpad drafts", defaults: defaults)
         let loaded = store.load()
         saved = store
         startupProblem = loaded.problem
@@ -114,8 +114,22 @@ final class Scratchpad: ObservableObject {
     func show(tab new: String) {
         guard new != tab else { return }
         save()
+        carets[tab] = caret
+        caret = carets[new]
         tab = new
         current = others[new] ?? ScratchpadDraft()
+    }
+
+    var caret: NSRange?
+    private var carets = [String: NSRange]()
+
+    func appendDraft(_ passage: String, quoting: Bool) {
+        let addition = quoting ? passage.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n") + "\n\n" : passage
+        if !text.isEmpty && !text.hasSuffix("\n\n") { text += text.hasSuffix("\n") ? "\n" : "\n\n" }
+        text += addition
+        caret = NSRange(location: text.utf16.count, length: 0)
+        save()
+        size = .compact
     }
 
     var isOpen: Bool { size != .stowed }
@@ -128,6 +142,14 @@ final class Scratchpad: ObservableObject {
         if editing, keyboard.visible { keyboard.wanted = true }
         editing = false
         size = .stowed
+    }
+
+    /// A tap on the stowed Scratchpad opens it to write in: the keyboard comes up for the editor, taken over from the terminal if the
+    /// terminal had it (SCRATCH-19a).
+    func compose(keyboard: KeyboardState) {
+        size = .compact
+        keyboard.wanted = false
+        editing = true
     }
 
     /// One step up or down, as a pull or an arrow key moves it (SCRATCH-13, SCRATCH-16).
@@ -223,26 +245,49 @@ final class Scratchpad: ObservableObject {
         save()
     }
 
-    /// Delivers the attachments in strip order, pastes the draft, then presses Enter if asked. Attachments and draft stay when delivery
-    /// fails; history moves on only for a sent draft.
-    /// Whether everything reached the terminal.
+    /// Keeps the draft as the previous history entry, as a send would, without sending it, and empties the editor. Attachments stay.
+    func stash() {
+        guard !sending, !text.isEmpty else { return }
+        save()
+        current.finishSend(text, from: history.index, attachments: [])
+        save()
+    }
+
+    /// Retire each confirmed part on its original tab so retrying never repeats a confirmed paste.
     @discardableResult
     func send(to session: (any InputTarget)?, pressEnter: Bool, keyboard: KeyboardState) async -> Bool {
         guard canSend(to: session), let session else { return false }
+        let deliver = session.pinDelivery()
         save()
         _ = keyboard.modifiers.consume()
         let sent = text, from = history.index, sentAttachments = attachments, sentTab = tab
         sending = true
-        // The words and Enter go only once every image has reached the terminal, so a refused image leaves nothing half sent.
-        let words: [TerminalSession.Input] = (sent.isEmpty ? [] : [.paste(sent)]) + (pressEnter ? [.key("Enter")] : [])
-        var delivered = true
-        if !sentAttachments.isEmpty { delivered = await session.deliver(sentAttachments.map { .image($0.data, type: $0.type) }) }
-        if delivered, !words.isEmpty { delivered = await session.deliver(words) }
-        sending = false
-        guard delivered else { return false }
-        // The user may have moved to another tab while the send was running; the tab it was sent from is the one that changes.
-        if sentTab == tab { current.finishSend(sent, from: from, attachments: sentAttachments) } else { others[sentTab]?.finishSend(sent, from: from, attachments: sentAttachments) }
-        save()
+        defer { sending = false }
+        var accepted = [ScratchpadAttachment]()
+        for image in sentAttachments {
+            if await deliver([.image(image.data, type: image.type)]) { accepted.append(image) }
+        }
+        let imagesDone = accepted.count == sentAttachments.count
+        var pasted = false
+        if imagesDone && !sent.isEmpty { pasted = await deliver([.paste(sent)]) }
+        if pasted || !accepted.isEmpty {
+            let words = pasted ? sent : ""
+            if sentTab == tab { current.finishSend(words, from: from, attachments: accepted) }
+            else { others[sentTab]?.finishSend(words, from: from, attachments: accepted) }
+            save()
+        }
+        guard imagesDone else {
+            if !accepted.isEmpty { onProblem?("\(accepted.count) of \(sentAttachments.count) images confirmed. Check the terminal before retrying.") }
+            return false
+        }
+        guard sent.isEmpty || pasted else {
+            onProblem?(accepted.isEmpty ? "Paste unconfirmed. Check the terminal before retrying." : "Images sent. Paste unconfirmed. Check the terminal.")
+            return false
+        }
+        if pressEnter, !(await deliver([.key("Enter")])) {
+            onProblem?("Content pasted. Enter unconfirmed. Check the terminal.")
+            return false
+        }
         return true
     }
 }

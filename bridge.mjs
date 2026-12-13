@@ -1,5 +1,5 @@
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { createInterface } from 'node:readline';
 import { createConnection } from 'node:net';
@@ -7,7 +7,8 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { readFile, writeFile, mkdir, rename, mkdtemp, rm } from 'node:fs/promises';
+import { glob, readFile, writeFile, mkdir, rename, mkdtemp, rm } from 'node:fs/promises';
+import { readerPage } from './reader.mjs';
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export const maxImageBytes = 10 * 1024 * 1024;
 export function imageKind(bytes) {
@@ -60,23 +61,30 @@ class LocalSocket extends EventEmitter {
     return this.ready;
   }
   // A read cmux answers `rate_limited` waits one interval and asks again.
-  async rpc(method, params) {
+  async rpc(method, params, beforeSend) {
     const deadline = Date.now() + 15000;
     for (;;) {
-      try { return await this.send(method, params, deadline); }
+      try { return await this.send(method, params, deadline, beforeSend); }
       catch (error) {
         if (error.cmuxCode !== 'rate_limited' || Date.now() + cmuxReadInterval >= deadline) throw error;
         await new Promise(resolve => setTimeout(resolve, cmuxReadInterval));
       }
     }
   }
-  async send(method, params, deadline) {
+  async send(method, params, deadline, beforeSend) {
     await this.open();
+    const socket = this.socket;
+    if (beforeSend) {
+      await beforeSend();
+      if (socket !== this.socket || socket.destroyed) throw new RequestError(502, 'cmux local socket closed');
+    }
     const id = randomUUID();
+    const timedOut = () => new RequestError(504, `cmux ${method} timed out`);
+    if (Date.now() >= deadline) throw timedOut();
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { reject(new RequestError(504, `cmux ${method} timed out`)); this.pending.delete(id); this.socket.destroy(); }, deadline - Date.now());
+      const timer = setTimeout(() => { reject(timedOut()); this.pending.delete(id); socket.destroy(); }, deadline - Date.now());
       this.pending.set(id, { resolve, reject, timer, method });
-      this.socket.write(JSON.stringify({ id, method, params }) + '\n');
+      socket.write(JSON.stringify({ id, method, params }) + '\n');
     });
   }
   close() { this.socket?.destroy(); }
@@ -93,7 +101,7 @@ export class CmuxBridge extends EventEmitter {
     super(); this.socketPath = socketPath; this.local = new LocalSocket(socketPath);
     this.local.on('disconnected', () => { this.connected = false; this.emit('disconnected'); });
   }
-  rpc(method, params) { return this.local.rpc(method, params); }
+  rpc(method, params, beforeSend) { return this.local.rpc(method, params, beforeSend); }
   async initialize() { await this.connect(); this.observeMetadata(); }
   async status() { await this.connect(); return { connected: true }; }
   async connect() { await this.rpc('system.ping', {}); this.connected = true; }
@@ -182,7 +190,7 @@ export class CmuxBridge extends EventEmitter {
       if (!workspace) throw new RequestError(404, 'Workspace no longer exists');
       const closed = this.closedTabs.get(workspace.id)?.at(-1);
       if (!closed) throw new RequestError(409, 'No closed tabs to recover in this workspace');
-      const created = await this.rpc('surface.create', { workspace_id: workspace.id, type: 'terminal', focus: false, ...(closed.workingDirectory ? { working_directory: closed.workingDirectory } : {}) });
+      const created = await this.rpc('surface.create', { workspace_id: workspace.id, type: 'terminal', focus: false, ...(closed.workingDirectory ? { working_directory: closed.workingDirectory } : {}), ...(closed.resume ? { initial_input: closed.resume + '\r' } : {}) });
       this.closedTabs.get(workspace.id).pop();
       await this.rpc('surface.action', { workspace_id: workspace.id, surface_id: created.surface_id, action: 'rename', title: closed.title });
       // cmux lists a new surface a moment after creating it; the client reloads the tree as soon as this answers.
@@ -287,19 +295,56 @@ export class CmuxBridge extends EventEmitter {
     }, 'cmux did not finish closing the tab or workspace.');
     return result;
   }
-  /** What a recovered tab needs from the tab about to close: its name and the folder its shell is in. */
+  /** What a recovered tab needs from the tab about to close: its name, the folder its shell is in, and cmux's command to resume the agent still running in it. */
   async closedTab({ workspace_id, surface_id }) {
+    const { title, processes } = await this.tab({ workspace_id, surface_id });
+    if (!processes.length) return { title };
+    // cmux keeps an agent's record after the agent quits, so only an agent still running on the tab is resumed.
+    const { restore_record: agent } = await this.rpc('surface.resume.get', { workspace_id, surface_id });
+    const running = agent?.legacy_command && processes.some(p => p.command === agent.launch_command?.executable_path);
+    return { title, workingDirectory: await this.workingDirectory(processes), ...(running ? { resume: agent.legacy_command.trim() } : {}) };
+  }
+  async tabFolder(target) { return this.workingDirectory((await this.tab(target)).processes); }
+  async tab({ workspace_id, surface_id }) {
     const tree = await this.rpc('system.tree', { all_windows: true });
     const surface = tree.windows.flatMap(w => w.workspaces).find(w => w.id === workspace_id)?.panes.flatMap(p => p.surfaces).find(s => s.id === surface_id);
     if (!surface) throw new RequestError(404, 'Terminal is no longer in this workspace');
-    return { title: surface.title, workingDirectory: surface.tty ? await this.workingDirectory(surface.tty) : undefined };
+    return { title: surface.title, processes: surface.tty ? await this.ttyProcesses(surface.tty) : [] };
   }
-  /** The folder of the first shell on a terminal device; undefined when no shell is running on it. */
-  async workingDirectory(tty) {
-    const { stdout: processes } = await promisify(execFile)('/bin/ps', ['-t', tty, '-o', 'pid=,comm=']);
-    const shell = processes.split('\n').map(line => line.trim().split(/\s+/)).find(([, command]) => /(?:^|\/)-?(?:zsh|bash|fish|sh)$/.test(command ?? ''));
+  async ttyProcesses(tty) {
+    const { stdout } = await promisify(execFile)('/bin/ps', ['-ww', '-t', tty, '-o', 'pid=,tpgid=,lstart=,comm='], { env: { LC_ALL: 'C', TZ: 'UTC' } });
+    return stdout.split('\n').map(line => line.trim().match(/^(\d+)\s+(-?\d+)\s+(.{24})\s+(.+)$/)).filter(Boolean)
+      .map(([, pid, group, started, command]) => ({ pid, foreground: pid === group, started, command }));
+  }
+  async boundAgent(target) {
+    const unavailable = new RequestError(409, 'Reader needs a live local Claude Code or Codex session in this tab.');
+    const { resume_binding: binding } = await this.rpc('surface.resume.get', target);
+    const session = binding?.checkpoint_id;
+    if (binding?.execution_location !== 'local' || !uuid.test(session) || !['codex','claude'].includes(binding.kind)) throw unavailable;
+    const { processes } = await this.tab(target);
+    const leader = processes.find(p => p.foreground);
+    if (!leader) throw unavailable;
+    if (binding.kind === 'codex') {
+      if (basename(leader.command) !== 'codex') throw unavailable;
+      const { stdout } = await promisify(execFile)('/usr/sbin/lsof', ['-nP', '-a', '-p', leader.pid, '-Fn']);
+      const root = join(homedir(), '.codex', 'sessions') + '/';
+      const file = stdout.split('\n').find(line => line.startsWith('n' + root) && line.endsWith('-' + session + '.jsonl'));
+      if (!file) throw unavailable;
+      return { session, agent: 'Codex', file: file.slice(1) };
+    }
+    const home = join(homedir(), '.claude');
+    const live = await loadJSON(join(home, 'sessions', leader.pid + '.json'), null);
+    if (live?.sessionId !== session || String(live.pid) !== leader.pid || live.procStart !== leader.started) throw unavailable;
+    const projects = join(home, 'projects');
+    const files = await Array.fromAsync(glob('*/' + session + '.jsonl', { cwd: projects }));
+    if (files.length !== 1) throw unavailable;
+    return { session, agent: 'Claude', file: join(projects, files[0]) };
+  }
+  /** The folder of the first shell among a terminal's processes; undefined when no shell is running on it. */
+  async workingDirectory(processes) {
+    const shell = processes.find(p => /(?:^|\/)-?(?:zsh|bash|fish|sh)$/.test(p.command));
     if (!shell) return undefined;
-    const { stdout } = await promisify(execFile)('/usr/sbin/lsof', ['-a', '-d', 'cwd', '-p', shell[0], '-Fn']);
+    const { stdout } = await promisify(execFile)('/usr/sbin/lsof', ['-a', '-d', 'cwd', '-p', shell.pid, '-Fn']);
     return stdout.split('\n').find(line => line.startsWith('n'))?.slice(1);
   }
   async reopenNativeTab() {
@@ -412,25 +457,25 @@ export class CmuxBridge extends EventEmitter {
     const operation = prior.then(async () => {
       const health = await this.target(body);
       const target = { workspace_id: body.workspace_id, surface_id: body.surface_id };
-      if (body.action === 'viewport') return this.leasePhoneViewport(target, body);
-      if (body.action === 'reorder') {
-        if (!uuid.test(body.reference_surface_id || '') || body.reference_surface_id === body.surface_id || typeof body.after !== 'boolean') throw new RequestError(400, 'A sibling tab and reorder direction are required');
-        const source = health.surfaces.find(s => s.id === body.surface_id), sibling = health.surfaces.find(s => s.id === body.reference_surface_id);
-        if (!sibling) throw new RequestError(404, 'Reference tab is no longer in this workspace');
-        if (source.pane_id !== sibling.pane_id) throw new RequestError(400, 'Tabs must be in the same pane');
-        return this.rpc('surface.reorder', { ...target, [body.after ? 'after_surface_id' : 'before_surface_id']: body.reference_surface_id, focus: false });
-      }
+      const checkReader = async () => {
+        const agent = await this.boundAgent(target);
+        if ((body.reader_session !== undefined || body.before !== undefined || body.reader_revision !== undefined) && agent.session !== body.reader_session) throw new RequestError(409, 'The agent changed. Reopen Reader.');
+        return agent;
+      };
+      if (body.action === 'reader') return readerPage(await checkReader(), body.before, body.reader_revision);
+      const beforeSend = body.reader_session === undefined ? undefined : checkReader;
+      const write = (method, params) => this.rpc(method, { ...target, ...params }, beforeSend);
       if (body.action === 'mouse') {
         const { col, row } = body;
         if (!Number.isInteger(col) || col < 0 || !Number.isInteger(row) || row < 0) throw new RequestError(400, 'Invalid mouse geometry');
-        const result = await this.rpc('terminal.mouse', { ...target, col, row });
+        const result = await write('terminal.mouse', { col, row });
         this.emit('input', target);
         return result;
       }
       if (body.action === 'scroll') {
         const { delta_lines, col, row } = body;
         if (!Number.isFinite(delta_lines) || !delta_lines || Math.abs(delta_lines) > 100 || !Number.isInteger(col) || col < 0 || !Number.isInteger(row) || row < 0) throw new RequestError(400, 'Invalid scroll geometry');
-        const result = await this.rpc('terminal.scroll', { ...target, delta_lines, col, row });
+        const result = await write('terminal.scroll', { delta_lines, col, row });
         this.emit('input', target);
         return result;
       }
@@ -439,20 +484,21 @@ export class CmuxBridge extends EventEmitter {
         if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > maxImageBytes) throw new RequestError(400, 'Image is empty or exceeds the upload limit');
         const kind = imageKind(bytes);
         if (!kind || kind.type !== body.type) throw new RequestError(400, 'Paste a PNG, JPEG, GIF or WebP image with a matching content type');
+        if (beforeSend) await beforeSend();
         const directory = await mkdtemp(join(tmpdir(), 'pokemux-image-')), file = join(directory, 'image.' + kind.extension);
         try {
           await writeFile(file, bytes, { mode: 0o600, flag: 'wx' });
           const path = /[\r\n]/u.test(file) ? "'" + file.replaceAll("'", "'\\''") + "'" : file.replace(/[\\ ()[\]{}<>"'`!#$&;|*?~\t]/gu, '\\$&');
           // A space after the path keeps the next image path, or the words typed next, from running into it.
           const text = path + ' ';
-          const result = await this.rpc('terminal.input', { ...target, text });
+          const result = await write('terminal.input', { text });
           this.emit('input', target);
           return result;
         } catch (error) { await rm(directory, { recursive: true }); throw error; }
       }
       if (body.action === 'input' || body.action === 'paste') {
         if (typeof body.text !== 'string' || Buffer.byteLength(body.text) > 65536) throw new RequestError(400, 'Input must be text of at most 64 KiB');
-        const result = await this.rpc(body.action === 'paste' ? 'terminal.paste' : 'terminal.input', { ...target, text: body.text, ...(body.action === 'paste' ? { submit_key: 'none' } : {}) });
+        const result = await write(body.action === 'paste' ? 'terminal.paste' : 'terminal.input', { text: body.text, ...(body.action === 'paste' ? { submit_key: 'none' } : {}) });
         this.emit('input', target);
         return result;
       }
@@ -468,9 +514,18 @@ export class CmuxBridge extends EventEmitter {
           if(parts.includes('Ctrl')){const code=text.toUpperCase().charCodeAt(0);if(text===' '||code>=64&&code<=95)text=String.fromCharCode(code&31);else if(text==='?')text='\x7f';}
           sequence='\x1b'+text;
         }
-        const result = await this.rpc(sequence?'terminal.input':'surface.send_key',sequence?{...target,text:sequence}:{...target,key:body.key});
+        const result = await write(sequence?'terminal.input':'surface.send_key',sequence?{text:sequence}:{key:body.key});
         this.emit('input', target);
         return result;
+      }
+      if (beforeSend) await beforeSend();
+      if (body.action === 'viewport') return this.leasePhoneViewport(target, body);
+      if (body.action === 'reorder') {
+        if (!uuid.test(body.reference_surface_id || '') || body.reference_surface_id === body.surface_id || typeof body.after !== 'boolean') throw new RequestError(400, 'A sibling tab and reorder direction are required');
+        const source = health.surfaces.find(s => s.id === body.surface_id), sibling = health.surfaces.find(s => s.id === body.reference_surface_id);
+        if (!sibling) throw new RequestError(404, 'Reference tab is no longer in this workspace');
+        if (source.pane_id !== sibling.pane_id) throw new RequestError(400, 'Tabs must be in the same pane');
+        return this.rpc('surface.reorder', { ...target, [body.after ? 'after_surface_id' : 'before_surface_id']: body.reference_surface_id, focus: false });
       }
       if (body.action === 'close') {
         if (health.surfaces.length === 1) return this.closeTarget('workspace.close', { workspace_id: target.workspace_id, force: true });

@@ -23,6 +23,8 @@ enum PokemuxConfig {
         let origin = Self.origin
         guard let cookie = HTTPCookie(properties: [.name: "pokemux", .value: value, .domain: origin.host ?? "localhost", .path: "/", .originURL: origin])
         else { fatalError("Could not build the debug session cookie") }
+        // A cookie set here cannot replace the HttpOnly one an earlier run's server renewed (NAV-120), so that one goes first.
+        for stale in HTTPCookieStorage.shared.cookies(for: origin) ?? [] where stale.name == "pokemux" { HTTPCookieStorage.shared.deleteCookie(stale) }
         HTTPCookieStorage.shared.setCookie(cookie)
     }
 

@@ -24,6 +24,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
     private var wheelPansLocally = false
     private var localPanFinger = CGPoint.zero
     private var swipeStartOffset: CGFloat = 0
+    private var swipeStartY: CGFloat = 0
     /// Every wheel step of a drag and its coast targets the cell where the finger first touched (GEST-56).
     private var wheelStart = CGPoint.zero
     private var momentum: Momentum?
@@ -108,6 +109,7 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         for pan in [swipePan, wheelPan] { pan.delegate = self; addGestureRecognizer(pan); tap.require(toFail: pan) }
         pinch.addTarget(self, action: #selector(pinched))
         addGestureRecognizer(pinch)
+        scrollView.isDirectionalLockEnabled = true
         swipePan.addTarget(self, action: #selector(swiped))
         wheelPan.addTarget(self, action: #selector(wheeled))
     }
@@ -124,8 +126,6 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         return session?.grid.wheelMode == true && !horizontal
     }
 
-    /// The scroll view may pan sideways with the swipe, since a wide terminal pans before it pulls a tab or drawer (GEST-9); the swipe and the
-    /// wheel never share a contact with it otherwise, so a horizontal swipe does not also scroll vertically (GEST-8, GEST-50).
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         let scroll = scrollView.panGestureRecognizer
         if recognizer === swipePan && other === scroll || recognizer === scroll && other === swipePan { return true }
@@ -149,12 +149,21 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
 
     @objc private func swiped(_ pan: UIPanGestureRecognizer) {
         let shortSide = min(window?.bounds.width ?? bounds.width, window?.bounds.height ?? bounds.height)
-        if pan.state == .began { swipeStartOffset = scrollView.contentOffset.x; session?.followsCursor = false }
+        if pan.state == .began {
+            swipeStartOffset = scrollView.contentOffset.x
+            swipeStartY = 0
+            session?.followsCursor = false
+        }
+        let delta = pan.translation(in: self)
         let maxOffset = max(0, scrollView.contentSize.width - bounds.width)
-        let travel = SwipeTravel.overscroll(dx: pan.translation(in: self).x, startOffset: swipeStartOffset, maxOffset: maxOffset)
+        let travel = SwipeTravel.overscroll(dx: delta.x, startOffset: swipeStartOffset, maxOffset: maxOffset)
+        if travel == 0 { swipeStartY = delta.y }
+        let dy = delta.y - swipeStartY
         switch pan.state {
-        case .changed: onSwipe?(.moved(travel), shortSide)
-        case .ended: onSwipe?(.ended(travel), shortSide)
+        case .began, .changed:
+            if session?.grid.wheelMode == true { scrollView.contentOffset.x = min(maxOffset, max(0, swipeStartOffset - delta.x)) }
+            onSwipe?(.moved(travel, dy: dy), shortSide)
+        case .ended: onSwipe?(.ended(travel, dy: dy), shortSide)
         case .cancelled, .failed: onSwipe?(.cancelled, shortSide)
         default: break
         }
@@ -221,7 +230,14 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
 
     override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
-        if newWindow == nil { stopMomentum(); closeSelection() }
+        if newWindow == nil {
+            stopMomentum()
+            closeSelection()
+            if bounds.height > 0 {
+                let atEnd = scrollView.contentOffset.y + bounds.height >= scrollView.contentSize.height - 1
+                session?.viewport = (scrollView.contentOffset, manualSize, atEnd)
+            }
+        }
     }
 
     /// The cell is taken where the finger landed, as the web client does, so a layout shift during the tap cannot move the click.
@@ -410,6 +426,13 @@ final class TerminalContainerView: UIView, UIScrollViewDelegate, UIGestureRecogn
         if wasAtBottom, scrollView.contentSize.height > bounds.height { pinToBottomOnRender = true }
         scheduleViewportReport()
         render()
+        if let viewport = session?.viewport, bounds.height > 0 {
+            session?.viewport = nil
+            manualSize = viewport.zoom
+            let end = max(0, scrollView.contentSize.height - bounds.height)
+            scrollView.contentOffset = CGPoint(x: min(viewport.offset.x, max(0, scrollView.contentSize.width - bounds.width)),
+                                               y: viewport.following ? end : min(viewport.offset.y, end))
+        }
     }
 
     /// Cell counts that fit the visible area, asked of the lease after the layout settles (the keyboard animates through many sizes). The

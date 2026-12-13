@@ -9,7 +9,7 @@ struct SavedData<Value: Codable> {
     var onProblem: ((String) -> Void)?
     private var saveFailing = false
 
-    init(key: String, name: String, defaults: UserDefaults = .standard) {
+    init(key: String, name: String, defaults: UserDefaults) {
         self.key = key
         self.name = name
         self.defaults = defaults

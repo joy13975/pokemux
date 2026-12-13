@@ -9,6 +9,10 @@ struct AppMenu: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 section("Terminal", last: false) {
+                    if model.currentTab?.type == "terminal" {
+                        action(model.showingReader ? "Show terminal" : "Read conversation") { close(); model.toggleReader() }
+                    }
+                    action("Capture idea") { close(); model.composition = .idea }
                     action("New terminal tab") { model.startNewTab() }
                     action(model.recovering ? "Recovering…" : "Recover last closed tab", enabled: model.connected && !model.recovering) { Task { await model.recoverClosedTab() } }
                     action("Keyboard shortcuts") { close(); model.keyboard.panelOpen = true }

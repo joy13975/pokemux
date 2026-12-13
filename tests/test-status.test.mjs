@@ -44,7 +44,7 @@ for (const [name, contents] of [
 }
 
 async function get(t, testStatusFile) {
-  const auth = { require: () => ({ authenticated: true }), session: () => ({ authenticated: true }), sameOrigin: () => {} };
+  const auth = { require: () => ({ authenticated: true }), renew: async () => {}, session: () => ({ authenticated: true }), sameOrigin: () => {} };
   const server = application({ bridge: new EventEmitter(), auth, updates: null, testStatusFile });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   auth.origin = 'http://127.0.0.1:' + server.address().port;

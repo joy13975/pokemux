@@ -31,6 +31,9 @@ struct TopBar: View {
                     .accessibilityLabel("Open sidebar")
             }
             TabStrip(model: model)
+            if let session = model.activeSession, session.surface == model.surfaceId {
+                TerminalProgress(session: session)
+            }
             if showsButtons {
                 Button { withAnimation(Motion.settle) { model.openDrawer(.right) } } label: { Image(systemName: "ellipsis") }
                     .buttonStyle(IconButtonStyle())
@@ -41,6 +44,31 @@ struct TopBar: View {
         .background(alignment: .bottom) {
             Theme.chrome.overlay(alignment: .bottom) { Theme.line.frame(height: 1) }
                 .ignoresSafeArea(edges: [.top, .horizontal])
+        }
+    }
+}
+
+private struct TerminalProgress: View {
+    @ObservedObject var session: TerminalSession
+    @State private var visible = false
+
+    var body: some View {
+        let pending = session.updating && !session.lost
+        Color.clear.frame(width: 0, height: 0)
+            .task(id: pending) {
+                visible = false
+                guard pending else { return }
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled else { return }
+                visible = true
+            }
+        if visible && pending {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small).tint(Theme.blue)
+                Text("Updating…").font(.system(size: 11)).foregroundStyle(Theme.muted)
+                    .accessibilityLabel("Updating terminal")
+            }
+            .padding(.horizontal, 12)
         }
     }
 }
@@ -85,7 +113,7 @@ struct TabStrip: View {
             Text(tabLabel(tab.title)).lineLimit(1)
             if unread { Circle().fill(Theme.amber).frame(width: 6, height: 6).accessibilityLabel("Unread notification") }
         }
-        .font(.system(size: 11, weight: selected ? .semibold : .regular))
+        .font(.system(size: 13, weight: selected ? .semibold : .regular))
         .foregroundStyle(selected ? Theme.ink : Theme.muted)
         .padding(.horizontal, 12)
         .frame(minHeight: 45)

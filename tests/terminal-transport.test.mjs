@@ -19,7 +19,7 @@ async function listen(t) {
   bridge.observeMetadata = () => {};
   bridge.target = async () => {};
   bridge.watch = (_target, deliver) => { deliver(grid); return () => {}; };
-  const auth = {require: () => ({authenticated: true}), session: () => ({authenticated: true})};
+  const auth = {require: () => ({authenticated: true}), renew: async () => {}, session: () => ({authenticated: true})};
   const server = application({bridge, auth});
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   auth.origin = 'http://127.0.0.1:' + server.address().port;
