@@ -11,7 +11,9 @@ final class AppModel: ObservableObject {
     @Published var windowId: String?
     /// Switching workspace or tab releases every modifier (INPUT-35).
     @Published var workspaceId: String? { didSet { if workspaceId != oldValue { keyboard.modifiers = ModifierState(); closeDesktop() } } }
-    @Published var surfaceId: String? { didSet { if surfaceId != oldValue { keyboard.modifiers = ModifierState(); closeDesktop(); scratchpad.show(tab: surfaceId ?? ""); readShownTab() } } }
+    @Published var surfaceId: String? { didSet { if surfaceId != oldValue { keyboard.modifiers = ModifierState(); closeDesktop(); scratchpad.show(tab: surfaceId ?? ""); readShownTab() }; if let workspaceId, let surfaceId { lastTab[workspaceId] = surfaceId } } }
+    /// The tab last shown in each workspace (NAV-29a).
+    private var lastTab = [String: String]()
     @Published var sidebarOpen = false { didSet { stowKeyboardForDrawers() } }
     @Published var menuOpen = false { didSet { stowKeyboardForDrawers() } }
     /// The one toast: a new message replaces it and it hides 2500 ms after the latest (NAV-133).
@@ -296,10 +298,7 @@ final class AppModel: ObservableObject {
         let alive = Set(workspaces.flatMap(\.panes).flatMap(\.surfaces).map(\.id))
         for (surface, session) in sessions where !alive.contains(surface) { session.deactivate(); sessions[surface] = nil }
         let tabs = self.tabs
-        if surfaceId.flatMap({ id in tabs.first { $0.id == id } }) == nil {
-            let pane = workspace?.panes.first { !$0.surfaces.isEmpty }
-            surfaceId = pane?.selectedSurfaceId.flatMap { id in tabs.first { $0.id == id } }?.id ?? pane?.surfaces.first?.id
-        }
+        if surfaceId.flatMap({ id in tabs.first { $0.id == id } }) == nil { surfaceId = workspace.flatMap(openingTab)?.id }
         readShownTab()
     }
 
@@ -421,6 +420,14 @@ final class AppModel: ObservableObject {
 
     func needsAttention(_ workspace: TreeWorkspace) -> Bool {
         SidebarLayout.needsAttention(workspace, notifications: tree?.notifications ?? [])
+    }
+
+    /// The tab a workspace opens on: the one last shown there while it is still open, else cmux's selected tab in its first pane with tabs
+    /// (NAV-29, NAV-29a).
+    private func openingTab(of workspace: TreeWorkspace) -> TreeSurface? {
+        let surfaces = workspace.panes.flatMap(\.surfaces), pane = workspace.panes.first { !$0.surfaces.isEmpty }
+        return [lastTab[workspace.id], pane?.selectedSurfaceId].compactMap { $0 }.lazy.compactMap { id in surfaces.first { $0.id == id } }.first
+            ?? pane?.surfaces.first
     }
 
     func hasUnread(tab: String, in workspace: String) -> Bool {
@@ -599,8 +606,7 @@ final class AppModel: ObservableObject {
             guard let workspace = tree.windows.flatMap(\.workspaces).first(where: { $0.id == note.workspaceId }) else { return nil }
             let surfaces = workspace.panes.flatMap(\.surfaces)
             let tab = note.surfaceId.flatMap { id in surfaces.first { $0.id == id } }
-                ?? (workspace.id == workspaceId ? currentTab : nil)
-                ?? workspace.panes.compactMap(\.selectedSurfaceId).compactMap { id in surfaces.first { $0.id == id } }.first ?? surfaces.first
+                ?? (workspace.id == workspaceId ? currentTab : nil) ?? openingTab(of: workspace)
             return tab.map { InboxRow(workspace: workspace, tab: $0, title: note.title) }
         }
     }
