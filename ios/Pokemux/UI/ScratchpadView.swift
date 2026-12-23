@@ -17,6 +17,15 @@ struct ScratchpadLayer<Shortcuts: View>: View {
     let shortcuts: (_ iconZone: CGFloat) -> Shortcuts
     @State private var pull: CGFloat?
     @State private var editorLink = EditorLink()
+    @State private var catalogTab: String?
+    private var completionTab: String? {
+        scratchpad.editing && model.desktop == nil ? model.surfaceId : nil
+    }
+    private var matches: [CompletionCatalog.Match] {
+        guard let tab = completionTab, tab == catalogTab,
+              !scratchpad.menuOpen, !scratchpad.sending else { return [] }
+        return editorLink.matches
+    }
     @State private var choosingPhotos = false
     @State private var choosingFiles = false
     @GestureState private var gripTouch = false
@@ -26,7 +35,7 @@ struct ScratchpadLayer<Shortcuts: View>: View {
     private var fontSize: CGFloat { CGFloat(model.settings.record.typingSize) }
     private var line: CGFloat { fontSize * TerminalCanvasView.leading }
     /// The dock's height around the editor: the strip above, the grip, and the row's padding.
-    private var around: CGFloat { dockAbove + DockMetrics.gripHeight + 2 * DockMetrics.padding }
+    private var around: CGFloat { dockAbove + (matches.isEmpty ? 0 : DockMetrics.keyHeight + DockMetrics.gap) + DockMetrics.gripHeight + 2 * DockMetrics.padding }
     /// SCRATCH-24 and SCRATCH-25: three lines, and the most that still leaves the top bar and two terminal lines above.
     private var compact: CGFloat { max(0, min(3 * line + 16 + (scratchpad.attachments.isEmpty ? 0 : AttachmentStrip.height), space - around)) }
     /// The buttons keep their icons within the compact box's height from the bottom, where the thumb is.
@@ -43,14 +52,67 @@ struct ScratchpadLayer<Shortcuts: View>: View {
 
     var body: some View {
         let _ = scratchpad.stops = (compact, maximized)
-        HStack(alignment: .bottom, spacing: DockMetrics.gap) {
-            shortcuts(thumbZone).frame(height: boxHeight)
-            box
-            // The open options rise above the action button's top and over the box (SCRATCH-31).
-            actionButton.zIndex(1)
+        VStack(spacing: DockMetrics.gap) {
+            if !matches.isEmpty { completionStrip }
+            HStack(alignment: .bottom, spacing: DockMetrics.gap) {
+                shortcuts(thumbZone).frame(height: boxHeight)
+                box
+                // The open options rise above the action button's top and over the box (SCRATCH-31).
+                actionButton.zIndex(1)
+            }
+        }
+        .task(id: completionTab) {
+            editorLink.catalog = nil
+            guard let tab = completionTab, let workspace = model.workspaceId else { return }
+            do {
+                let result = try await model.client.action("completions", workspace: workspace, surface: tab, as: CompletionCatalog.self)
+                guard !Task.isCancelled, tab == completionTab else { return }
+                catalogTab = tab
+                editorLink.catalog = result
+            } catch {
+                if !Task.isCancelled { model.toast("Autocomplete unavailable. " + error.localizedDescription) }
+            }
         }
         .padding(DockMetrics.padding)
         .background(Theme.chrome)
+    }
+
+    private var completionStrip: some View {
+        let draft = scratchpad.text
+        let caret = editorLink.cursor
+        let tab = completionTab
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: DockMetrics.gap) {
+                ForEach(matches, id: \.name) { match in
+                    Button {
+                        guard let view = editorLink.view, view.isFirstResponder, view.markedTextRange == nil,
+                              tab == completionTab, view.text == draft, view.selectedRange == caret,
+                              let start = view.position(from: view.beginningOfDocument, offset: match.range.location),
+                              let end = view.position(from: start, offset: match.range.length),
+                              let range = view.textRange(from: start, to: end) else { return }
+                        view.replace(range, withText: match.insert)
+                        view.selectedRange = NSRange(location: match.range.location + match.insert.utf16.count, length: 0)
+                        view.scrollRangeToVisible(view.selectedRange)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(match.name).font(.mono(fontSize)).foregroundStyle(Theme.blue).truncationMode(.middle)
+                            if !match.detail.isEmpty {
+                                Text(match.detail).font(.caption2).foregroundStyle(Theme.muted)
+                            }
+                        }
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .frame(minWidth: DockMetrics.minKeyWidth, maxWidth: editorLink.view?.window.map { $0.bounds.width - DockMetrics.actionWidth })
+                        .frame(height: DockMetrics.keyHeight)
+                        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("complete-" + match.name)
+                }
+            }
+        }
+        .frame(height: DockMetrics.keyHeight)
+        .id(matches.first?.name)
     }
 
     private var box: some View {
@@ -601,7 +663,21 @@ private extension View {
 }
 
 /// Reaches the editor from the Send options, which live outside the text view.
-private final class EditorLink {
+@Observable private final class EditorLink {
+    private(set) var cursor: NSRange?
+    private(set) var matches: [CompletionCatalog.Match] = []
+    var catalog: CompletionCatalog? { didSet { refresh() } }
+
+    func refresh() {
+        guard let view, view.isFirstResponder, view.markedTextRange == nil, let catalog else {
+            cursor = nil
+            matches = []
+            return
+        }
+        cursor = view.selectedRange
+        matches = catalog.matches(view.text, caret: view.selectedRange)
+    }
+
     weak var view: ScratchEditor.TextView?
 }
 
@@ -720,10 +796,13 @@ private struct ScratchEditor: UIViewRepresentable {
         var parent: ScratchEditor
         init(_ parent: ScratchEditor) { self.parent = parent }
         func textViewDidChangeSelection(_ view: UITextView) {
-            if view.text == parent.scratchpad.text { parent.scratchpad.caret = view.selectedRange }
+            if view.text == parent.scratchpad.text {
+                parent.scratchpad.caret = view.selectedRange
+                parent.link.refresh()
+            }
         }
-        func textViewDidChange(_ view: UITextView) { parent.scratchpad.text = view.text }
-        func textViewDidBeginEditing(_ view: UITextView) { parent.scratchpad.editing = true }
+        func textViewDidChange(_ view: UITextView) { parent.scratchpad.text = view.text; textViewDidChangeSelection(view) }
+        func textViewDidBeginEditing(_ view: UITextView) { parent.scratchpad.editing = true; textViewDidChangeSelection(view) }
         func textViewDidEndEditing(_ view: UITextView) { parent.scratchpad.editing = false }
     }
 

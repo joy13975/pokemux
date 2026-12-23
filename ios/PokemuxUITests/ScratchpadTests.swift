@@ -3,6 +3,28 @@ import XCTest
 
 /// Drives the Scratchpad on the fixture's shell tab; scripts/sim-ui.sh's caller reads the tab afterwards to see what arrived.
 final class ScratchpadTests: XCTestCase {
+    func testTapCompletionKeepsEditing() throws {
+        continueAfterFailure = false
+        let app = try Fixture.launch(surfaceKey: "PMX_SHELL_SURFACE")
+        app.buttons["Scratchpad"].tap()
+        let editor = app.textViews["scratch-text"]
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        editor.typeText("/mo")
+        let model = app.buttons["complete-/model"]
+        XCTAssertTrue(model.waitForExistence(timeout: 3))
+        try shot("commands")
+        model.tap()
+        XCTAssertEqual(editor.value as? String, "/model ")
+        editor.typeText("check @ScratchpadView")
+        let file = app.buttons["complete-ios/Pokemux/UI/ScratchpadView.swift"]
+        XCTAssertTrue(file.waitForExistence(timeout: 3))
+        try shot("files")
+        file.tap()
+        XCTAssertEqual(editor.value as? String, "/model check ios/Pokemux/UI/ScratchpadView.swift ")
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        try shot("completed")
+    }
+
     private func shot(_ name: String) throws {
         try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(try Fixture.env("PMX_SHOT_DIR"))/\(name).png"))
     }

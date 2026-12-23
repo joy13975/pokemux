@@ -149,7 +149,7 @@ export function application({ bridge, auth, updates, desktop = new DesktopEngine
         if (req.method === 'GET' && path === '/api/events') { await bridge.connect(); bridge.observeMetadata(); }
         const terminalAction = req.method === 'POST' && path === '/api/action';
         const command = terminalAction ? await body(req) : null;
-        if (!bridge.connected && command?.action === 'viewport') await bridge.connect();
+        if (!bridge.connected && ['viewport', 'completions'].includes(command?.action)) await bridge.connect();
         if (!bridge.connected) throw new RequestError(409, 'Connect the cmux host first');
         if (req.method === 'GET' && path === '/api/file') {
           await bridge.target({ workspace_id: url.searchParams.get('workspace'), surface_id: url.searchParams.get('surface') });
