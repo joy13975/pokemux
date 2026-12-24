@@ -1,5 +1,5 @@
 import { homedir, tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { createInterface } from 'node:readline';
 import { createConnection } from 'node:net';
@@ -8,6 +8,15 @@ import { isDeepStrictEqual, promisify } from 'node:util';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { glob, readFile, writeFile, mkdir, rename, mkdtemp, rm } from 'node:fs/promises';
+import { completionCatalog } from './completions.mjs';
+const shellCommand = /(?:^|\/)-?(?:zsh|bash|fish|sh|dash|ksh|tcsh|csh|nu)$/;
+const isClaude = command => basename(command) === 'claude' || dirname(command).endsWith('/.local/share/claude/versions');
+function foregroundCodex(processes, leader) {
+  // A wrapped Codex TUI can run its transcript writer as a sibling app-server.
+  if (isClaude(leader.command)) return [];
+  return processes.filter(p => basename(p.command) === 'codex' &&
+    (p === leader || (leader.group && p.group === leader.group && p.group === p.terminalGroup)));
+}
 import { readerPage } from './reader.mjs';
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export const maxImageBytes = 10 * 1024 * 1024;
@@ -312,9 +321,9 @@ export class CmuxBridge extends EventEmitter {
     return { title: surface.title, processes: surface.tty ? await this.ttyProcesses(surface.tty) : [] };
   }
   async ttyProcesses(tty) {
-    const { stdout } = await promisify(execFile)('/bin/ps', ['-ww', '-t', tty, '-o', 'pid=,tpgid=,lstart=,comm='], { env: { LC_ALL: 'C', TZ: 'UTC' } });
-    return stdout.split('\n').map(line => line.trim().match(/^(\d+)\s+(-?\d+)\s+(.{24})\s+(.+)$/)).filter(Boolean)
-      .map(([, pid, group, started, command]) => ({ pid, foreground: pid === group, started, command }));
+    const { stdout } = await promisify(execFile)('/bin/ps', ['-ww', '-t', tty, '-o', 'pid=,pgid=,tpgid=,lstart=,comm='], { env: { LC_ALL: 'C', TZ: 'UTC' } });
+    return stdout.split('\n').map(line => line.trim().match(/^(\d+)\s+(\d+)\s+(-?\d+)\s+(.{24})\s+(.+)$/)).filter(Boolean)
+      .map(([, pid, group, terminalGroup, started, command]) => ({ pid, group, terminalGroup, foreground: pid === terminalGroup, started, command }));
   }
   async boundAgent(target) {
     const unavailable = new RequestError(409, 'Reader needs a live local Claude Code or Codex session in this tab.');
@@ -340,11 +349,23 @@ export class CmuxBridge extends EventEmitter {
     if (files.length !== 1) throw unavailable;
     return { session, agent: 'Claude', file: join(projects, files[0]) };
   }
+  async completionContext(target) {
+    const { processes } = await this.tab(target);
+    const leader = processes.find(p => p.foreground);
+    if (!leader) return;
+    const codex = foregroundCodex(processes, leader);
+    const agent = codex.length ? 'Codex' : isClaude(leader.command) ? 'Claude' : shellCommand.test(leader.command) ? 'Shell' : null;
+    if (!agent) return;
+    const owner = codex.length && !codex.includes(leader) ? codex[0] : leader;
+    return { agent, cwd: await this.processDirectory(owner) };
+  }
   /** The folder of the first shell among a terminal's processes; undefined when no shell is running on it. */
   async workingDirectory(processes) {
-    const shell = processes.find(p => /(?:^|\/)-?(?:zsh|bash|fish|sh)$/.test(p.command));
-    if (!shell) return undefined;
-    const { stdout } = await promisify(execFile)('/usr/sbin/lsof', ['-a', '-d', 'cwd', '-p', shell.pid, '-Fn']);
+    const shell = processes.find(p => shellCommand.test(p.command));
+    if (shell) return this.processDirectory(shell);
+  }
+  async processDirectory(owner) {
+    const { stdout } = await promisify(execFile)('/usr/sbin/lsof', ['-a', '-d', 'cwd', '-p', owner.pid, '-Fn']);
     return stdout.split('\n').find(line => line.startsWith('n'))?.slice(1);
   }
   async reopenNativeTab() {
@@ -457,6 +478,11 @@ export class CmuxBridge extends EventEmitter {
     const operation = prior.then(async () => {
       const health = await this.target(body);
       const target = { workspace_id: body.workspace_id, surface_id: body.surface_id };
+      if (body.action === 'completions') {
+        const context = await this.completionContext(target);
+        if (!context?.cwd) return {agent:null, commands:[], files:[]};
+        return completionCatalog(context.agent, context.cwd);
+      }
       const checkReader = async () => {
         const agent = await this.boundAgent(target);
         if ((body.reader_session !== undefined || body.before !== undefined || body.reader_revision !== undefined) && agent.session !== body.reader_session) throw new RequestError(409, 'The agent changed. Reopen Reader.');
@@ -540,6 +566,7 @@ export class CmuxBridge extends EventEmitter {
       }
       throw new RequestError(400, 'Unknown terminal action');
     });
+    if (body.action === 'completions') return operation;
     const settled = operation.then(() => {}, () => {}); this.queues.set(body.surface_id, settled);
     try { return await operation; }
     finally { if (this.queues.get(body.surface_id) === settled) this.queues.delete(body.surface_id); }

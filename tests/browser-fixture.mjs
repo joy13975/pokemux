@@ -74,6 +74,10 @@ if(process.env.POKEMUX_CANARY_READER==='1'){
   {type:'CommandExecution'},{type:'FileChange'},{type:'AgentMessage',content:[{type:'Text',text:answer}]}];
  await mkdir(new URL('../state/',import.meta.url),{recursive:true,mode:0o700});
  await writeFile(readerFile,items.map(item=>JSON.stringify({type:'event_msg',payload:{type:'item_completed',item}})+'\n').join(''),{flag:'wx',mode:0o600});
+ bridge.completionContext=async target=>{
+  if(target.workspace_id!==workspaceId || ![surfaceId,shellSurfaceId].includes(target.surface_id))return;
+  return {agent:target.surface_id===surfaceId?'Claude':'Codex',cwd:new URL('../',import.meta.url).pathname};
+ };
  bridge.boundAgent=async target=>{
   if(target.workspace_id!==workspaceId||target.surface_id!==shellSurfaceId)throw new RequestError(409,'No agent in this fixture tab');
   return {session,agent:'Codex',file:readerFile};
